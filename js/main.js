@@ -1,7 +1,8 @@
-// Router: #/ landing + projects · footer pages #/youtube #/editors #/pricing · #/p/:id vibe workspace · #/studio/:id[/page] pro editor
+// Router: #/ landing + projects · #/next redesign mockup · footer pages #/youtube #/editors #/pricing · #/p/:id vibe workspace · #/studio/:id[/page] pro editor
 import { S, loadProject, hydrateMedia, saveProjectNow } from './store.js';
 import { engine } from './engine.js';
 import { mountLanding } from './landing.js';
+import { mountLandingNext } from './landing-next.js';
 import { mountCreators, mountEditors, mountPricing } from './marketing.js';
 import { mountVibe } from './vibe.js';
 import { mountStudio } from './studio.js';
@@ -52,6 +53,9 @@ async function route() {
     } else if (page === '/editors') {
       document.title = 'Zhorts for video editors — Don\'t just edit. Vibe edit.';
       dispose = mountEditors(app);
+    } else if (page === '/next') {
+      document.title = 'Zhorts — Describe the edit. Get the timeline.';
+      dispose = mountLandingNext(app, { open: nav.open });
     } else if (page === '/pricing') {
       document.title = 'Pricing — Zhorts';
       dispose = mountPricing(app);
