@@ -35,7 +35,7 @@ export function mountLanding(root, { open }) {
     <div class="landing-glow"></div>
     <nav class="nav">
       <a class="brand" href="#/">${LOGO_SVG(26)}${WORDMARK}</a>
-      <div class="links"><a href="#templates">Templates</a><a href="#projects">Projects</a><a href="#" data-learn>Learn</a><a href="#" data-studio-info>Studio</a></div>
+      <div class="links"><a href="#/app" data-scroll="templates">Templates</a><a href="#/app" data-scroll="projects">Projects</a><a href="#" data-studio-info>Studio</a><a href="#/pricing">Pricing</a><a href="#" data-learn>Learn</a></div>
       <div class="spacer"></div>
       <button class="btn ghost" data-settings>${I.key} Connect Claude</button>
       <button class="btn primary" data-focus>Get started</button>
@@ -110,6 +110,7 @@ export function mountLanding(root, { open }) {
   root.querySelectorAll('[data-sug]').forEach(b => (b.onclick = () => { ta.value = b.dataset.sug; upd(); ta.focus(); }));
   $('[data-settings]', root).onclick = openSettings;
   $('[data-focus]', root).onclick = () => ta.focus();
+  root.querySelectorAll('[data-scroll]').forEach(a => (a.onclick = e => { e.preventDefault(); $('#' + a.dataset.scroll, root)?.scrollIntoView({ behavior: 'smooth' }); }));
   $('[data-learn]', root).onclick = e => { e.preventDefault(); toast('Type what you want, then keep chatting to refine. Open Studio for full control.', 'info', 4200); };
   // Studio: open the most recent project in the pro editor, or a fresh empty one.
   $('[data-studio-info]', root).onclick = e => {

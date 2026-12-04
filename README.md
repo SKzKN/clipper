@@ -1,5 +1,16 @@
 # Zhorts — vibe editing prototype
 
+## Pages
+
+| Route | What it is |
+|---|---|
+| `#/` | Landing page for YouTube creators: paste a YouTube link, add the original file, get a Short |
+| `#/editors` | Landing page for video editors: prompt box, live Studio mock-up, NLE exports |
+| `#/pricing` | Pricing (Free, Creator, Pro, Teams). Prices and limits are placeholders; no billing yet |
+| `#/app` | Your projects and the prompt box |
+
+## Editing
+
 Two ways to edit the same project:
 
 1. **Vibe mode** (`#/p/<id>`): Lovable-style. Chat on the left, live video on the right. Describe the video, attach clips with **+**, and refine by chatting ("faster", "cinematic", "teal and orange", "scene 2 headline "…"", "16:9", "remove scene 3"). Every AI turn is a version you can restore. Click a scene thumbnail to aim the next prompt at that scene. The Storyboard view lets you edit text directly.
@@ -25,4 +36,4 @@ No build step and no dependencies. Projects are saved in localStorage and media 
 
 ## Code map
 
-`js/store.js` model + persistence + undo · `js/engine.js` canvas compositor/playback/grading · `js/music.js` procedural music · `js/ai.js` prompt → operations · `js/export.js` interchange + render · `js/landing.js`, `js/vibe.js`, `js/studio.js`, `js/timeline.js` UI
+`js/store.js` model + persistence + undo · `js/engine.js` canvas compositor/playback/grading · `js/music.js` procedural music · `js/ai.js` prompt → operations · `js/export.js` interchange + render · `js/marketing.js` landing + pricing pages · `js/landing.js` projects home · `js/vibe.js`, `js/studio.js`, `js/timeline.js` UI
