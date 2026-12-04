@@ -1,0 +1,138 @@
+// Shared UI bits: icons, settings modal, export menu, render dialog
+import { modal, toast, download, slug, esc } from './util.js';
+import { aiSettings } from './ai.js';
+import { FORMATS, exportTimeline, exportMusic, exportProjectFile, renderVideo, pickMime } from './export.js';
+import { engine } from './engine.js';
+import { S } from './store.js';
+
+const P = d => `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+export const I = {
+  play: `<svg class="icon" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l12.5-7.5z"/></svg>`,
+  pause: `<svg class="icon" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4.5" width="4" height="15" rx="1"/><rect x="14" y="4.5" width="4" height="15" rx="1"/></svg>`,
+  toStart: P('<path d="M6 5v14M19 5L9 12l10 7z"/>'),
+  toEnd: P('<path d="M18 5v14M5 5l10 7-10 7z"/>'),
+  stepB: P('<path d="M15 6l-6 6 6 6"/>'),
+  stepF: P('<path d="M9 6l6 6-6 6"/>'),
+  loop: P('<path d="M17 2l4 4-4 4"/><path d="M3 11V9a3 3 0 013-3h15M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 01-3 3H3"/>'),
+  plus: P('<path d="M12 5v14M5 12h14"/>'),
+  up: P('<path d="M12 19V5M5 12l7-7 7 7"/>'),
+  clip: P('<path d="M21.4 11.1l-9.2 9.2a6 6 0 01-8.5-8.5l9.2-9.2a4 4 0 015.7 5.7l-9.2 9.2a2 2 0 01-2.8-2.8l8.5-8.5"/>'),
+  sparkle: P('<path d="M12 3l1.9 5.6L19.5 10l-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.4z"/><path d="M19 3v4M21 5h-4"/>'),
+  share: P('<path d="M4 12v7a2 2 0 002 2h12a2 2 0 002-2v-7M16 6l-4-4-4 4M12 2v13"/>'),
+  download: P('<path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/>'),
+  gear: P('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/>'),
+  undo: P('<path d="M3 7v6h6"/><path d="M21 17a9 9 0 00-15-6.7L3 13"/>'),
+  redo: P('<path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0115-6.7L21 13"/>'),
+  trash: P('<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>'),
+  blade: P('<circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4L8.1 15.9M14.5 14.5L20 20M8.1 8.1L12 12"/>'),
+  cursor: P('<path d="M4 3l7 17 2.5-7.5L21 10z"/>'),
+  trim: P('<path d="M7 4v16M17 4v16M3 12h4M17 12h4"/>'),
+  magnet: P('<path d="M6 3v8a6 6 0 0012 0V3"/><path d="M6 7h4M14 7h4"/>'),
+  link: P('<path d="M10 13a5 5 0 007.5.5l3-3a5 5 0 00-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 00-7.5-.5l-3 3a5 5 0 007 7l1.7-1.7"/>'),
+  marker: P('<path d="M5 3h14v12l-7 6-7-6z"/>'),
+  film: P('<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18M17 3v18M3 8h4M3 16h4M17 8h4M17 16h4"/>'),
+  phone: P('<rect x="7" y="2" width="10" height="20" rx="2"/>'),
+  monitor: P('<rect x="2" y="5" width="20" height="13" rx="2"/>'),
+  square: P('<rect x="4" y="4" width="16" height="16" rx="2"/>'),
+  eye: P('<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>'),
+  grid: P('<rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/>'),
+  check: P('<path d="M20 6L9 17l-5-5"/>'),
+  x: P('<path d="M18 6L6 18M6 6l12 12"/>'),
+  chev: P('<path d="M6 9l6 6 6-6"/>'),
+  sliders: P('<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>'),
+  home: P('<path d="M3 10l9-7 9 7v10a2 2 0 01-2 2H5a2 2 0 01-2-2z"/>'),
+  music: P('<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>'),
+  media: P('<rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10l6-3v10l-6-3"/>'),
+  cut: P('<path d="M3 6h18M3 12h12M3 18h7"/>'),
+  edit: P('<rect x="2" y="4" width="20" height="5" rx="1"/><rect x="5" y="12" width="9" height="3" rx="1"/><rect x="10" y="17" width="12" height="3" rx="1"/>'),
+  fusion: P('<circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M9 12h3l3-5M12 12l3 5"/>'),
+  color: P('<circle cx="12" cy="12" r="9"/><circle cx="12" cy="8" r="2"/><circle cx="8.5" cy="14" r="2"/><circle cx="15.5" cy="14" r="2"/>'),
+  fairlight: P('<path d="M4 15v-4M8 19V5M12 16V8M16 20V4M20 14v-4"/>'),
+  deliver: P('<path d="M22 2L11 13M22 2l-7 20-4-9-9-4z"/>'),
+  key: P('<circle cx="7.5" cy="15.5" r="5.5"/><path d="M21 2l-9.6 9.6M15.5 7.5l3 3L22 7l-3-3"/>'),
+  diamond: `<svg viewBox="0 0 10 10"><path d="M5 0l5 5-5 5-5-5z" fill="currentColor"/></svg>`,
+};
+
+export function openSettings() {
+  const s = aiSettings.get();
+  modal(`
+    <h3>AI settings</h3>
+    <p>Zhorts runs a built-in editing engine offline. Connect Claude for open-ended prompts and real, topic-specific scripts. Your key is stored only in this browser and sent straight to Anthropic.</p>
+    <div class="field">Anthropic API key<input id="k" type="password" placeholder="sk-ant-…" value="${esc(s.key || '')}" autocomplete="off"></div>
+    <div class="row">
+      <div class="field" style="flex:1">Model<select id="m">
+        ${['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2'].map(m => `<option ${m === s.model ? 'selected' : ''}>${m}</option>`).join('')}
+      </select></div>
+      <div class="field" style="flex:1">Effort<select id="e">
+        ${['low', 'medium', 'high'].map(m => `<option ${m === s.effort ? 'selected' : ''}>${m}</option>`).join('')}
+      </select></div>
+    </div>
+    <div class="row" style="margin-top:6px"><span style="font-size:12px;color:var(--dim)">${s.key ? 'Claude connected' : 'Using built-in engine'}</span><div class="spacer"></div>
+      ${s.key ? '<button class="btn" id="clr">Disconnect</button>' : ''}<button class="btn" data-close>Cancel</button><button class="btn primary" id="save">Save</button></div>
+  `, {
+    onMount(m, close) {
+      m.querySelector('#save').onclick = () => { aiSettings.set({ key: m.querySelector('#k').value.trim(), model: m.querySelector('#m').value, effort: m.querySelector('#e').value }); toast('Settings saved'); close(); };
+      const c = m.querySelector('#clr'); if (c) c.onclick = () => { aiSettings.set({ ...s, key: '' }); toast('Claude disconnected'); close(); };
+    },
+  });
+}
+
+export function dropdown(anchor, html, { align = 'right', onMount } = {}) {
+  document.querySelectorAll('.dropdown').forEach(d => d.remove());
+  const d = document.createElement('div'); d.className = 'dropdown'; d.innerHTML = html;
+  document.body.appendChild(d);
+  const r = anchor.getBoundingClientRect();
+  d.style.top = r.bottom + 6 + 'px';
+  if (align === 'right') d.style.right = Math.max(8, innerWidth - r.right) + 'px'; else d.style.left = r.left + 'px';
+  if (r.bottom + 6 + d.offsetHeight > innerHeight) d.style.top = Math.max(8, r.top - d.offsetHeight - 6) + 'px';
+  const off = e => { if (!d.contains(e.target) && e.target !== anchor) { d.remove(); removeEventListener('mousedown', off, true); } };
+  setTimeout(() => addEventListener('mousedown', off, true));
+  onMount?.(d, () => { d.remove(); removeEventListener('mousedown', off, true); });
+  return d;
+}
+
+export function exportMenu(anchor, { onStudio } = {}) {
+  const p = S.project;
+  const fmt = pickMime().includes('mp4') ? 'MP4' : 'WebM';
+  dropdown(anchor, `
+    <div class="it" data-x="render">${I.film}<div>Render video<small>${fmt} · full resolution with music</small></div></div>
+    <div class="sep"></div><div class="lbl">Send timeline to an editor</div>
+    ${Object.entries(FORMATS).map(([k, f]) => `<div class="it" data-x="${k}">${I.download}<div>${f.label} <span style="color:var(--dim)">.${f.ext}</span><small>${f.hint}</small></div></div>`).join('')}
+    <div class="it" data-x="music">${I.music}<div>Music stem<small>Zhorts_Music.wav — put it next to your media</small></div></div>
+    <div class="sep"></div>
+    <div class="it" data-x="project">${I.share}<div>Project file<small>.zhorts.json — share or back up</small></div></div>
+    ${onStudio ? `<div class="it" data-x="studio">${I.sliders}<div>Open in Studio<small>Full editor: timeline, color, audio, deliver</small></div></div>` : ''}
+  `, {
+    onMount(d, close) {
+      d.addEventListener('click', async e => {
+        const it = e.target.closest('[data-x]'); if (!it) return;
+        const k = it.dataset.x; close();
+        if (k === 'render') return renderDialog();
+        if (FORMATS[k]) { exportTimeline(p, k); toast(`${FORMATS[k].label} timeline downloaded`); return; }
+        if (k === 'music') { try { toast('Rendering music stem…'); await exportMusic(p); } catch (err) { toast(err.message, 'error'); } return; }
+        if (k === 'project') return exportProjectFile(p);
+        if (k === 'studio') return onStudio();
+      });
+    },
+  });
+}
+
+export function renderDialog({ scale = 1, bitrate = 12e6, name } = {}) {
+  const p = S.project;
+  if (engine.duration() <= 0) return toast('Nothing to render yet', 'error');
+  let job;
+  const close = modal(`
+    <h3>Rendering “${esc(p.name)}”</h3>
+    <p>Rendering in real time (${Math.ceil(engine.duration())}s). Keep this tab visible until it finishes.</p>
+    <div class="progress"><div id="bar"></div></div>
+    <div class="row" style="margin-top:14px"><span id="pct" style="font-size:12px;color:var(--muted)">0%</span><div class="spacer"></div><button class="btn" id="cancel">Cancel</button></div>
+  `, {
+    width: 420,
+    onMount(m) {
+      job = renderVideo(engine, { scale, bitrate, onProgress: f => { m.querySelector('#bar').style.width = (f * 100).toFixed(1) + '%'; m.querySelector('#pct').textContent = Math.round(f * 100) + '%'; } });
+      m.querySelector('#cancel').onclick = () => { job.cancel(); close(); };
+      job.done.then(({ blob, ext }) => { download(`${name || slug(p.name)}.${ext}`, blob); toast('Render complete — downloaded'); close(); }).catch(() => {});
+    },
+  });
+  return job;
+}

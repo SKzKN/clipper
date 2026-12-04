@@ -1,0 +1,85 @@
+// Small shared helpers
+export const uid = (p = 'id') => p + '_' + Math.random().toString(36).slice(2, 9);
+export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+export const lerp = (a, b, t) => a + (b - a) * t;
+export const easeInOut = t => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+export const easeOut = t => 1 - Math.pow(1 - t, 3);
+export const $ = (s, r = document) => r.querySelector(s);
+export const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+
+export function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+export function tc(sec, fps = 30) {
+  sec = Math.max(0, sec || 0);
+  const f = Math.round(sec * fps);
+  const ff = f % fps, s = Math.floor(f / fps);
+  const p = n => String(n).padStart(2, '0');
+  return `${p(Math.floor(s / 3600))}:${p(Math.floor(s / 60) % 60)}:${p(s % 60)}:${p(ff)}`;
+}
+export function fmt(sec) {
+  sec = Math.max(0, sec || 0);
+  return `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+}
+export const snapFrame = (t, fps = 30) => Math.round(t * fps) / fps;
+
+export function timeAgo(ts) {
+  const d = (Date.now() - ts) / 1000;
+  if (d < 60) return 'just now';
+  if (d < 3600) return Math.floor(d / 60) + 'm ago';
+  if (d < 86400) return Math.floor(d / 3600) + 'h ago';
+  return Math.floor(d / 86400) + 'd ago';
+}
+
+export function toast(msg, kind = 'info', ms = 2600) {
+  const root = document.getElementById('toasts');
+  const el = document.createElement('div');
+  el.className = 'toast ' + kind;
+  el.textContent = msg;
+  root.appendChild(el);
+  requestAnimationFrame(() => el.classList.add('in'));
+  setTimeout(() => { el.classList.remove('in'); setTimeout(() => el.remove(), 300); }, ms);
+}
+
+export function download(name, data, type = 'text/plain') {
+  const blob = data instanceof Blob ? data : new Blob([data], { type });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+
+export function slug(s) {
+  return String(s || 'untitled').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'untitled';
+}
+
+// Simple event bus
+const handlers = {};
+export const bus = {
+  on(ev, fn) { (handlers[ev] ||= new Set()).add(fn); return () => handlers[ev].delete(fn); },
+  emit(ev, data) { handlers[ev]?.forEach(fn => { try { fn(data); } catch (e) { console.error(e); } }); },
+};
+
+export function modal(html, { onMount, width = 460 } = {}) {
+  const root = document.getElementById('modal-root');
+  const wrap = document.createElement('div');
+  wrap.className = 'modal-wrap';
+  wrap.innerHTML = `<div class="modal" style="width:${width}px">${html}</div>`;
+  root.appendChild(wrap);
+  const close = () => wrap.remove();
+  wrap.addEventListener('mousedown', e => { if (e.target === wrap) close(); });
+  wrap.querySelectorAll('[data-close]').forEach(b => b.addEventListener('click', close));
+  onMount?.(wrap.querySelector('.modal'), close);
+  return close;
+}
+
+export function hexToRgb(hex) {
+  const h = hex.replace('#', '');
+  const n = parseInt(h.length === 3 ? h.split('').map(c => c + c).join('') : h, 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+export const LOGO_SVG = (size = 22) => `<svg width="${size}" height="${size}" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="lg${size}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff4f8b"/><stop offset=".55" stop-color="#ff8a3d"/><stop offset="1" stop-color="#5b8cff"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#lg${size})"/><path d="M12 9.5v13l10.5-6.5z" fill="#fff"/></svg>`;
+export const WORDMARK = `<span class="wordmark"><b>Z</b>horts</span>`;

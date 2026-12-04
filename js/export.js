@@ -1,0 +1,266 @@
+// Timeline interchange (DaVinci Resolve FCPXML, Premiere Pro XML, CMX3600 EDL, OpenTimelineIO) + video render
+import { canvasSize, clipsOn, end, timelineDuration, mediaOf, roleTrack } from './store.js';
+import { slug, download, tc } from './util.js';
+import { renderMusicWav } from './music.js';
+
+const x = s => String(s ?? '').replace(/[<>&"']/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[c]));
+const plain = s => String(s || '').replace(/\*/g, '');
+export const MUSIC_FILE = 'Zhorts_Music.wav';
+
+// Which clips are exportable as media, and what to call them
+function sceneText(c) { return c.type === 'scene' ? [c.scene.kicker, plain(c.scene.headline), c.scene.sub].filter(Boolean).join('\n') : c.text?.content || c.name; }
+function mediaName(p, c) { return c.type === 'music' ? MUSIC_FILE : mediaOf(p, c.mediaId)?.name || c.name; }
+function exportable(p) {
+  // linked audio of a video clip is carried by the video clip itself
+  const videoLinks = new Set(p.clips.filter(c => c.type === 'video' && c.linkId).map(c => c.linkId));
+  return p.clips.filter(c => !(c.type === 'audio' && c.linkId && videoLinks.has(c.linkId)) && !c.disabled && (c.type !== 'music' || p.settings.music.on));
+}
+
+// ------------------------------------------------------------------ FCPXML 1.10 (DaVinci Resolve, Final Cut Pro)
+export function toFCPXML(p) {
+  const fps = p.settings.fps, { w, h } = canvasSize(p);
+  const T = s => `${Math.round(s * fps)}/${fps}s`;
+  const total = timelineDuration(p);
+  const clips = exportable(p);
+  const assets = new Map(); let rid = 3;
+  const assetFor = c => {
+    const key = c.type === 'music' ? 'music' : c.mediaId;
+    if (!assets.has(key)) {
+      const m = mediaOf(p, c.mediaId);
+      const name = mediaName(p, c);
+      const isImg = m?.type === 'image';
+      const hasV = c.type === 'music' || m?.type === 'audio' ? 0 : 1;
+      const hasA = c.type === 'music' || (m && m.hasAudio) ? 1 : 0;
+      const dur = c.type === 'music' ? c.duration : isImg ? 0 : m?.duration || c.duration;
+      assets.set(key, { id: 'r' + rid++, xml: (id) => `    <asset id="${id}" name="${x(name)}" start="0s" duration="${T(dur)}" hasVideo="${hasV}" hasAudio="${hasA}"${hasV ? ' format="r1"' : ''}${hasA ? ' audioSources="1" audioChannels="2" audioRate="48000"' : ''}>\n      <media-rep kind="original-media" src="file:///${encodeURI(name)}"/>\n    </asset>` });
+    }
+    return assets.get(key).id;
+  };
+  let tsN = 0;
+  const vTracks = p.tracks.filter(t => t.kind === 'video'), aTracks = p.tracks.filter(t => t.kind === 'audio');
+  const laneOf = c => { const vi = vTracks.findIndex(t => t.id === c.trackId); return vi >= 0 ? vi : -(aTracks.findIndex(t => t.id === c.trackId) + 1); };
+  const el = (c, lane, offset, startAttr) => {
+    const laneA = lane ? ` lane="${lane}"` : '';
+    const name = x(plain(c.name));
+    if (c.type === 'video' || c.type === 'image' || c.type === 'audio' || c.type === 'music') {
+      const tf = c.transform || {};
+      const adj = (c.type === 'video' || c.type === 'image') && (tf.scale !== 1 || tf.rotation) ? `\n              <adjust-transform scale="${tf.scale} ${tf.scale}" rotation="${tf.rotation || 0}"/>` : '';
+      const vol = c.type === 'music' ? `\n              <adjust-volume amount="${(20 * Math.log10(Math.max(0.01, p.settings.music.volume ?? 0.6))).toFixed(1)}dB"/>` : '';
+      return { open: `<asset-clip ref="${assetFor(c)}"${laneA} offset="${T(offset)}" name="${name}" start="${T(c.in || 0)}" duration="${T(c.duration)}" tcFormat="NDF"${c.type === 'audio' || c.type === 'music' ? ' audioRole="' + (c.type === 'music' ? 'music' : 'dialogue') + '"' : ''}>${adj}${vol}`, close: '</asset-clip>', start: c.in || 0 };
+    }
+    // scenes, titles and captions → Basic Title with the on-screen text
+    const id = 'ts' + ++tsN;
+    const size = c.type === 'caption' ? 64 : c.type === 'scene' ? 96 : (c.text?.size || 72);
+    return {
+      open: `<title ref="r2"${laneA} offset="${T(offset)}" name="${name}" start="${T(startAttr ?? 3600)}" duration="${T(c.duration)}">\n              <text>\n                <text-style ref="${id}">${x(sceneText(c))}</text-style>\n              </text>\n              <text-style-def id="${id}">\n                <text-style font="Helvetica" fontSize="${size}" fontFace="Bold" fontColor="1 1 1 1" alignment="center"/>\n              </text-style-def>`,
+      close: '</title>', start: startAttr ?? 3600,
+    };
+  };
+  // Primary storyline = V1 (with gaps); everything else is connected to whichever spine item it starts over
+  const main = vTracks[0];
+  const spine = []; let t = 0;
+  for (const c of clipsOn(p, main.id).filter(c => clips.includes(c))) {
+    if (c.start > t + 1e-4) spine.push({ gap: true, offset: t, dur: c.start - t, start: 0, kids: [] });
+    spine.push({ c, offset: c.start, dur: c.duration, start: c.type === 'video' || c.type === 'image' ? c.in || 0 : 3600, kids: [] });
+    t = end(c);
+  }
+  if (total > t + 1e-4) spine.push({ gap: true, offset: t, dur: total - t, start: 0, kids: [] });
+  if (!spine.length) spine.push({ gap: true, offset: 0, dur: Math.max(1, total), start: 0, kids: [] });
+  for (const c of clips) {
+    if (c.trackId === main.id) continue;
+    const host = spine.find(s => c.start >= s.offset - 1e-4 && c.start < s.offset + s.dur - 1e-4) || spine[spine.length - 1];
+    host.kids.push(el(c, laneOf(c), host.start + (c.start - host.offset), 3600));
+  }
+  for (const m of p.markers) {
+    const host = spine.find(s => m.t >= s.offset && m.t < s.offset + s.dur); if (!host) continue;
+    host.kids.push({ open: `<marker start="${T(host.start + m.t - host.offset)}" duration="1/${fps}s" value="${x(m.name || 'Marker')}"/>`, close: '', self: true });
+  }
+  const body = spine.map(s => {
+    const head = s.gap ? { open: `<gap name="Gap" offset="${T(s.offset)}" start="0s" duration="${T(s.dur)}">`, close: '</gap>' } : el(s.c, 0, s.offset, 3600);
+    const kids = s.kids.map(k => `              ${k.open}${k.self ? '' : `\n              ${k.close}`}`).join('\n');
+    return `            ${head.open}${kids ? '\n' + kids : ''}\n            ${head.close}`;
+  }).join('\n');
+  clips.forEach(c => (c.type === 'video' || c.type === 'image' || c.type === 'audio' || c.type === 'music') && assetFor(c));
+  const assetXml = [...assets.values()].map(a => a.xml(a.id)).join('\n');
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE fcpxml>
+<fcpxml version="1.10">
+  <resources>
+    <format id="r1" name="Zhorts ${w}x${h}p${fps}" frameDuration="1/${fps}s" width="${w}" height="${h}" colorSpace="1-1-1 (Rec. 709)"/>
+    <effect id="r2" name="Basic Title" uid=".../Titles.localized/Bumper:Opener.localized/Basic Title.localized/Basic Title.moti"/>
+${assetXml}
+  </resources>
+  <library>
+    <event name="Zhorts">
+      <project name="${x(p.name)}">
+        <sequence format="r1" duration="${T(Math.max(total, 1 / fps))}" tcStart="0s" tcFormat="NDF" audioLayout="stereo" audioRate="48k">
+          <spine>
+${body}
+          </spine>
+        </sequence>
+      </project>
+    </event>
+  </library>
+</fcpxml>
+`;
+}
+
+// ------------------------------------------------------------------ Premiere Pro / FCP7 XML (xmeml v4)
+export function toXMEML(p) {
+  const fps = p.settings.fps, { w, h } = canvasSize(p);
+  const F = s => Math.round(s * fps);
+  const rate = `<rate><timebase>${fps}</timebase><ntsc>FALSE</ntsc></rate>`;
+  const total = timelineDuration(p);
+  const clips = exportable(p);
+  const files = new Map(); let n = 0;
+  const fileXml = c => {
+    const key = c.type === 'music' ? 'music' : c.mediaId;
+    const m = mediaOf(p, c.mediaId);
+    if (files.has(key)) return `<file id="${files.get(key)}"/>`;
+    const id = 'file-' + (files.size + 1); files.set(key, id);
+    const name = mediaName(p, c);
+    const dur = c.type === 'music' ? c.duration : m?.type === 'image' ? 0 : m?.duration || c.duration;
+    const vid = c.type !== 'music' && m?.type !== 'audio' ? `<video><samplecharacteristics>${rate}<width>${m?.width || w}</width><height>${m?.height || h}</height></samplecharacteristics></video>` : '';
+    const aud = c.type === 'music' || m?.hasAudio ? `<audio><samplecharacteristics><depth>16</depth><samplerate>48000</samplerate></samplecharacteristics><channelcount>2</channelcount></audio>` : '';
+    return `<file id="${id}"><name>${x(name)}</name><pathurl>file://localhost/${encodeURI(name)}</pathurl>${rate}<duration>${F(dur)}</duration><media>${vid}${aud}</media></file>`;
+  };
+  const item = (c, kind) => {
+    n++;
+    const s = F(c.start), e = F(end(c)), i = F(c.in || 0), o = i + (e - s);
+    if (c.type === 'scene' || c.type === 'title' || c.type === 'caption' || c.type === 'solid') {
+      return `<generatoritem id="generator-${n}"><name>${x(plain(c.name))}</name><enabled>TRUE</enabled><duration>${e - s}</duration>${rate}<start>${s}</start><end>${e}</end><in>0</in><out>${e - s}</out><effect><name>Text</name><effectid>Text</effectid><effectcategory>Text</effectcategory><effecttype>generator</effecttype><mediatype>video</mediatype><parameter><parameterid>str</parameterid><name>Text</name><value>${x(sceneText(c))}</value></parameter><parameter><parameterid>fontsize</parameterid><name>Size</name><valuemin>0</valuemin><valuemax>1000</valuemax><value>${c.type === 'caption' ? 48 : 72}</value></parameter></effect></generatoritem>`;
+    }
+    const m = mediaOf(p, c.mediaId);
+    const src = kind === 'audio' ? `<sourcetrack><mediatype>audio</mediatype><trackindex>1</trackindex></sourcetrack>` : '';
+    return `<clipitem id="clipitem-${n}"><name>${x(c.name)}</name><enabled>TRUE</enabled><duration>${F(c.type === 'music' ? c.duration : m?.duration || c.duration)}</duration>${rate}<start>${s}</start><end>${e}</end><in>${i}</in><out>${o}</out>${fileXml(c)}${src}</clipitem>`;
+  };
+  const vt = p.tracks.filter(t => t.kind === 'video').map(t => `<track>${clipsOn(p, t.id).filter(c => clips.includes(c)).map(c => item(c, 'video')).join('')}<enabled>TRUE</enabled><locked>FALSE</locked></track>`).join('\n');
+  // audio carried by linked video clips goes on A1
+  const aTracks = p.tracks.filter(t => t.kind === 'audio');
+  const at = aTracks.map((t, ti) => {
+    let list = clipsOn(p, t.id).filter(c => clips.includes(c));
+    if (ti === 0) list = [...list, ...p.clips.filter(c => c.type === 'video' && c.linkId && mediaOf(p, c.mediaId)?.hasAudio)].sort((a, b) => a.start - b.start);
+    return `<track>${list.map(c => item(c, 'audio')).join('')}<enabled>TRUE</enabled><locked>FALSE</locked></track>`;
+  }).join('\n');
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE xmeml>
+<xmeml version="4">
+<sequence id="sequence-1">
+<name>${x(p.name)}</name>
+<duration>${F(total)}</duration>
+${rate}
+<timecode>${rate}<string>00:00:00:00</string><frame>0</frame><displayformat>NDF</displayformat></timecode>
+<media>
+<video>
+<format><samplecharacteristics>${rate}<width>${w}</width><height>${h}</height><anamorphic>FALSE</anamorphic><pixelaspectratio>square</pixelaspectratio><fielddominance>none</fielddominance></samplecharacteristics></format>
+${vt}
+</video>
+<audio>
+<numOutputChannels>2</numOutputChannels>
+<format><samplecharacteristics><depth>16</depth><samplerate>48000</samplerate></samplecharacteristics></format>
+${at}
+</audio>
+</media>
+</sequence>
+</xmeml>
+`;
+}
+
+// ------------------------------------------------------------------ CMX3600 EDL (V1 + A1)
+export function toEDL(p) {
+  const fps = p.settings.fps;
+  const lines = [`TITLE: ${plain(p.name).toUpperCase().slice(0, 60)}`, 'FCM: NON-DROP FRAME', ''];
+  let n = 0;
+  const ev = (c, chan) => {
+    n++;
+    const reel = c.type === 'video' || c.type === 'image' || c.type === 'audio' || c.type === 'music' ? 'AX' : 'BL';
+    const si = c.in || 0;
+    lines.push(`${String(n).padStart(3, '0')}  ${reel.padEnd(8)} ${chan.padEnd(5)} C        ${tc(si, fps)} ${tc(si + c.duration, fps)} ${tc(c.start, fps)} ${tc(end(c), fps)}`);
+    if (reel === 'AX') lines.push(`* FROM CLIP NAME: ${mediaName(p, c)}`);
+    else lines.push(`* GENERATED: ${plain(sceneText(c)).replace(/\n/g, ' / ')}`);
+    if (c.transition?.type && c.transition.type !== 'cut') lines.push(`* ZHORTS TRANSITION: ${c.transition.type.toUpperCase()} ${c.transition.duration}s`);
+    lines.push('');
+  };
+  const v1 = p.tracks.find(t => t.kind === 'video');
+  clipsOn(p, v1.id).forEach(c => ev(c, c.type === 'video' && c.linkId ? 'AA/V' : 'V'));
+  const a1 = p.tracks.find(t => t.kind === 'audio');
+  if (a1) clipsOn(p, a1.id).filter(c => !c.linkId).forEach(c => ev(c, 'AA'));
+  return lines.join('\n');
+}
+
+// ------------------------------------------------------------------ OpenTimelineIO (.otio)
+export function toOTIO(p) {
+  const fps = p.settings.fps;
+  const RT = s => ({ OTIO_SCHEMA: 'RationalTime.1', rate: fps, value: Math.round(s * fps) });
+  const TR = (s, d) => ({ OTIO_SCHEMA: 'TimeRange.1', start_time: RT(s), duration: RT(d) });
+  const clips = exportable(p);
+  const track = t => {
+    const kids = []; let cur = 0;
+    for (const c of clipsOn(p, t.id).filter(c => clips.includes(c))) {
+      if (c.start > cur + 1e-4) kids.push({ OTIO_SCHEMA: 'Gap.1', name: '', source_range: TR(0, c.start - cur), effects: [], markers: [], metadata: {} });
+      const media = c.type === 'video' || c.type === 'image' || c.type === 'audio' || c.type === 'music';
+      const ref = media
+        ? { OTIO_SCHEMA: 'ExternalReference.1', target_url: 'file:///' + encodeURI(mediaName(p, c)), available_range: null, metadata: {}, name: mediaName(p, c) }
+        : { OTIO_SCHEMA: 'GeneratorReference.1', generator_kind: c.type === 'scene' ? 'ZhortsScene' : 'Text', parameters: { text: sceneText(c) }, available_range: TR(0, c.duration), metadata: {}, name: c.type };
+      kids.push({ OTIO_SCHEMA: 'Clip.2', name: plain(c.name), source_range: TR(c.in || 0, c.duration), media_references: { DEFAULT_MEDIA: ref }, active_media_reference_key: 'DEFAULT_MEDIA', effects: [], markers: [], enabled: true, metadata: { zhorts: { type: c.type, transform: c.transform, color: c.color, transition: c.transition, scene: c.scene || null, text: c.text || null } } });
+      cur = end(c);
+    }
+    return { OTIO_SCHEMA: 'Track.1', name: t.name, kind: t.kind === 'video' ? 'Video' : 'Audio', source_range: null, effects: [], markers: [], enabled: true, metadata: {}, children: kids };
+  };
+  return JSON.stringify({
+    OTIO_SCHEMA: 'Timeline.1', name: p.name, global_start_time: null, metadata: { zhorts: { settings: p.settings } },
+    tracks: { OTIO_SCHEMA: 'Stack.1', name: 'tracks', source_range: null, effects: [], markers: p.markers.map(m => ({ OTIO_SCHEMA: 'Marker.2', name: m.name, marked_range: TR(m.t, 0), color: 'RED', metadata: {} })), enabled: true, metadata: {}, children: p.tracks.map(track) },
+  }, null, 2);
+}
+
+export const FORMATS = {
+  resolve: { label: 'DaVinci Resolve', ext: 'fcpxml', fn: toFCPXML, hint: 'File → Import → Timeline… (FCPXML)' },
+  premiere: { label: 'Premiere Pro', ext: 'xml', fn: toXMEML, hint: 'File → Import… (Final Cut Pro XML)' },
+  edl: { label: 'EDL (CMX3600)', ext: 'edl', fn: toEDL, hint: 'Any NLE — video track 1 + audio' },
+  otio: { label: 'OpenTimelineIO', ext: 'otio', fn: toOTIO, hint: 'Resolve 18.5+, Avid, Hiero, Nuke Studio' },
+};
+
+export function exportTimeline(p, kind) {
+  const f = FORMATS[kind];
+  download(`${slug(p.name)}.${f.ext}`, f.fn(p), 'application/xml');
+}
+export async function exportMusic(p) {
+  const mc = p.clips.find(c => c.type === 'music');
+  if (!mc) throw new Error('No music on the timeline');
+  const blob = await renderMusicWav(p.settings.music, mc.duration);
+  download(MUSIC_FILE, blob);
+}
+export function exportProjectFile(p) {
+  const copy = JSON.parse(JSON.stringify(p)); copy.chat.forEach(m => delete m.version);
+  download(`${slug(p.name)}.zhorts.json`, JSON.stringify(copy, null, 2), 'application/json');
+}
+
+// ------------------------------------------------------------------ realtime render via MediaRecorder
+export function pickMime() {
+  const c = ['video/mp4;codecs=avc3.640028,mp4a.40.2', 'video/mp4;codecs=avc3.42E01E,mp4a.40.2', 'video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+  return c.find(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || 'video/webm';
+}
+export function renderVideo(engine, { scale = 1, bitrate = 12e6, onProgress } = {}) {
+  let cancel;
+  const done = new Promise((resolve, reject) => {
+    const p = engine.p, prevScale = engine.scale, fps = p.settings.fps;
+    engine.pause(); engine.resize(scale); engine.ensureAudio(); engine.loop = false;
+    const stream = engine.canvas.captureStream(fps);
+    engine.recordDest.stream.getAudioTracks().forEach(t => stream.addTrack(t));
+    const mimeType = pickMime();
+    const rec = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: bitrate, audioBitsPerSecond: 192000 });
+    const chunks = [];
+    rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+    const off = engine.onTime(t => onProgress?.(t / Math.max(0.01, engine.duration())));
+    const finish = ok => { off(); engine.onEnded = null; engine.resize(prevScale); engine.draw(); if (!ok) reject(new Error('cancelled')); };
+    rec.onstop = () => { finish(true); resolve({ blob: new Blob(chunks, { type: mimeType.split(';')[0] }), ext: mimeType.includes('mp4') ? 'mp4' : 'webm' }); };
+    cancel = () => { engine.pause(); rec.onstop = null; try { rec.stop(); } catch {} finish(false); };
+    engine.seek(0);
+    setTimeout(() => {
+      rec.start(250);
+      engine.onEnded = () => setTimeout(() => rec.state !== 'inactive' && rec.stop(), 150);
+      engine.play();
+    }, 400);
+  });
+  return { done, cancel: () => cancel?.() };
+}

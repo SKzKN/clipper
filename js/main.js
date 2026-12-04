@@ -1,0 +1,54 @@
+// Router: #/ landing · #/p/:id vibe workspace · #/studio/:id[/page] pro editor
+import { S, loadProject, hydrateMedia, saveProjectNow } from './store.js';
+import { engine } from './engine.js';
+import { mountLanding } from './landing.js';
+import { mountVibe } from './vibe.js';
+import { mountStudio } from './studio.js';
+import { toast } from './util.js';
+
+const app = document.getElementById('app');
+let dispose = null;
+
+async function openProject(id) {
+  if (S.project?.id === id) return S.project;
+  if (S.project) saveProjectNow(S.project);
+  const p = loadProject(id);
+  if (!p) return null;
+  S.project = p; S.undo = []; S.redo = []; S.selection.clear();
+  await hydrateMedia(p);
+  engine.setProject(p);
+  return p;
+}
+
+const nav = {
+  home: () => { location.hash = '#/'; },
+  open: id => { location.hash = '#/p/' + id; },
+  studio: (page) => { location.hash = `#/studio/${S.project.id}${page ? '/' + page : ''}`; },
+  vibe: () => { location.hash = '#/p/' + S.project.id; },
+};
+
+async function route() {
+  const h = location.hash.replace(/^#/, '') || '/';
+  dispose?.(); dispose = null;
+  document.querySelectorAll('.dropdown').forEach(d => d.remove());
+  let m;
+  if ((m = h.match(/^\/p\/([\w-]+)/))) {
+    const p = await openProject(m[1]);
+    if (!p) { toast('Project not found', 'error'); return nav.home(); }
+    document.title = `${p.name} — Zhorts`;
+    dispose = mountVibe(app, { home: nav.home, studio: () => nav.studio() });
+  } else if ((m = h.match(/^\/studio\/([\w-]+)(?:\/(\w+))?/))) {
+    const p = await openProject(m[1]);
+    if (!p) { toast('Project not found', 'error'); return nav.home(); }
+    document.title = `${p.name} — Zhorts Studio`;
+    dispose = mountStudio(app, { home: nav.home, vibe: nav.vibe, page: m[2] || 'edit' });
+  } else {
+    if (S.project) { saveProjectNow(S.project); engine.pause(); }
+    document.title = 'Zhorts — Vibe edit your next video';
+    dispose = mountLanding(app, { open: nav.open });
+  }
+}
+
+addEventListener('hashchange', route);
+addEventListener('beforeunload', () => S.project && saveProjectNow(S.project));
+route();
