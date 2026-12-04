@@ -4,6 +4,7 @@ import { newProject, saveProjectNow, listProjects, deleteProject, importFile, AS
 import { I, openSettings } from './ui.js';
 import { Engine } from './engine.js';
 import { localPlan, applyOps } from './ai.js';
+import { headerHTML, bindHeader, footerHTML } from './marketing.js';
 
 export const TEMPLATES = [
   { title: 'Compound interest in 20s', prompt: 'Make a 20 second explainer short about compound interest', style: 'energetic', aspect: '9:16', by: 'finance' },
@@ -33,13 +34,7 @@ export function mountLanding(root, { open }) {
   root.innerHTML = `
   <div class="landing">
     <div class="landing-glow"></div>
-    <nav class="nav">
-      <a class="brand" href="#/">${LOGO_SVG(26)}${WORDMARK}</a>
-      <div class="links"><a href="#/app" data-scroll="templates">Templates</a><a href="#/app" data-scroll="projects">Projects</a><a href="#" data-studio-info>Studio</a><a href="#/pricing">Pricing</a><a href="#" data-learn>Learn</a></div>
-      <div class="spacer"></div>
-      <button class="btn ghost" data-settings>${I.key} Connect Claude</button>
-      <button class="btn primary" data-focus>Get started</button>
-    </nav>
+    ${headerHTML()}
     <section class="hero">
       <div class="pill">Vibe editing is here <span>New</span></div>
       <h1>Edit something <span class="logo-inline">${LOGO_SVG(56)}<span class="wordmark" style="font-size:inherit"><b>Z</b>horts</span></span></h1>
@@ -70,7 +65,7 @@ export function mountLanding(root, { open }) {
         <div class="grid" id="tpl"></div>
       </div>
     </section>
-    <div class="footer">Zhorts · vibe editing prototype · timelines export to DaVinci Resolve & Premiere Pro</div>
+    ${footerHTML()}
   </div>`;
 
   const ta = $('#prompt', root), go = $('#go', root);
@@ -108,17 +103,7 @@ export function mountLanding(root, { open }) {
   }
   go.onclick = () => create();
   root.querySelectorAll('[data-sug]').forEach(b => (b.onclick = () => { ta.value = b.dataset.sug; upd(); ta.focus(); }));
-  $('[data-settings]', root).onclick = openSettings;
-  $('[data-focus]', root).onclick = () => ta.focus();
-  root.querySelectorAll('[data-scroll]').forEach(a => (a.onclick = e => { e.preventDefault(); $('#' + a.dataset.scroll, root)?.scrollIntoView({ behavior: 'smooth' }); }));
-  $('[data-learn]', root).onclick = e => { e.preventDefault(); toast('Type what you want, then keep chatting to refine. Open Studio for full control.', 'info', 4200); };
-  // Studio: open the most recent project in the pro editor, or a fresh empty one.
-  $('[data-studio-info]', root).onclick = e => {
-    e.preventDefault();
-    let id = listProjects()[0]?.id;
-    if (!id) { const p = newProject('Untitled timeline'); p.settings.aspect = $('#aspect', root).value; saveProjectNow(p); id = p.id; }
-    location.hash = `#/studio/${id}/edit`;
-  };
+  bindHeader(root, { onStart: () => ta.focus() });
 
   // projects
   const renderMine = () => {

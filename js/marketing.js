@@ -1,7 +1,7 @@
-// Marketing pages: #/ (YouTube creators), #/editors (video editors), #/pricing
+// Footer pages: #/youtube (YouTube creators), #/editors (video editors), #/pricing. Also the shared header/footer.
 import { LOGO_SVG, WORDMARK, esc, toast, $ } from './util.js';
-import { newProject, saveProjectNow, importFile, STYLES } from './store.js';
-import { I } from './ui.js';
+import { newProject, saveProjectNow, importFile, listProjects, STYLES } from './store.js';
+import { I, openSettings } from './ui.js';
 import { Engine } from './engine.js';
 import { localPlan, applyOps } from './ai.js';
 
@@ -10,22 +10,45 @@ const YT_ICON = `<svg class="yt-ic" viewBox="0 0 28 20" aria-hidden="true"><rect
 const arrow = `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>`;
 const check = `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`;
 
-function navHTML(active) {
-  const l = (href, key, label) => `<a href="${href}" class="${active === key ? 'on' : ''}">${label}</a>`;
-  return `<nav class="nav mk-nav">
-    <a class="brand" href="#/">${LOGO_SVG(26)}${WORDMARK}</a>
-    <div class="links">${l('#/', 'creators', 'For YouTubers')}${l('#/editors', 'editors', 'For editors')}${l('#/pricing', 'pricing', 'Pricing')}</div>
-    <div class="spacer"></div>
-    <a class="btn ghost" href="#/app">Log in</a>
-    <a class="btn primary" href="#/app">Get started</a>
-  </nav>`;
+// The original Zhorts header, shared by every public page (projects home and footer pages).
+export function headerHTML() {
+  return `<nav class="nav">
+      <a class="brand" href="#/">${LOGO_SVG(26)}${WORDMARK}</a>
+      <div class="links"><a href="#/" data-scroll="templates">Templates</a><a href="#/" data-scroll="projects">Projects</a><a href="#" data-learn>Learn</a><a href="#" data-studio-info>Studio</a></div>
+      <div class="spacer"></div>
+      <button class="btn ghost" data-settings>${I.key} Connect Claude</button>
+      <button class="btn primary" data-start>Get started</button>
+    </nav>`;
 }
-function footerHTML() {
+const SCROLL_KEY = 'zhorts.scrollTo';
+// onStart: what "Get started" does on this page (the projects home focuses its prompt box).
+export function bindHeader(root, { onStart } = {}) {
+  const onHome = !!root.querySelector('#projects');
+  root.querySelectorAll('[data-scroll]').forEach(a => (a.onclick = e => {
+    e.preventDefault();
+    if (onHome) root.querySelector('#' + a.dataset.scroll)?.scrollIntoView({ behavior: 'smooth' });
+    else { sessionStorage.setItem(SCROLL_KEY, a.dataset.scroll); location.hash = '#/'; }
+  }));
+  $('[data-learn]', root).onclick = e => { e.preventDefault(); toast('Type what you want, then keep chatting to refine. Open Studio for full control.', 'info', 4200); };
+  // Studio: open the most recent project in the pro editor, or a fresh empty one.
+  $('[data-studio-info]', root).onclick = e => {
+    e.preventDefault();
+    let id = listProjects()[0]?.id;
+    if (!id) { const p = newProject('Untitled timeline'); p.settings.aspect = root.querySelector('#aspect')?.value || '9:16'; saveProjectNow(p); id = p.id; }
+    location.hash = `#/studio/${id}/edit`;
+  };
+  $('[data-settings]', root).onclick = openSettings;
+  $('[data-start]', root).onclick = () => (onStart ? onStart() : (location.hash = '#/'));
+  // arriving on the projects home from a Templates/Projects link elsewhere
+  const pending = onHome && sessionStorage.getItem(SCROLL_KEY);
+  if (pending) { sessionStorage.removeItem(SCROLL_KEY); setTimeout(() => root.querySelector('#' + pending)?.scrollIntoView({ behavior: 'smooth' }), 150); }
+}
+export function footerHTML() {
   return `<footer class="mk-foot">
     <div class="mk-foot-in">
       <div class="mk-foot-brand"><a class="brand" href="#/">${LOGO_SVG(24)}${WORDMARK}</a><p>Vibe editing for short-form video.<br>Chat in, Shorts out.</p></div>
-      <div><h4>Product</h4><a href="#/">For YouTubers</a><a href="#/editors">For video editors</a><a href="#/pricing">Pricing</a><a href="#/app">Open the app</a></div>
-      <div><h4>Exports</h4><a href="#/editors">DaVinci Resolve (.fcpxml)</a><a href="#/editors">Premiere Pro (.xml)</a><a href="#/editors">EDL · OpenTimelineIO</a><a href="#/">MP4 for Shorts, TikTok, Reels</a></div>
+      <div><h4>Product</h4><a href="#/youtube">For YouTubers</a><a href="#/editors">For video editors</a><a href="#/pricing">Pricing</a><a href="#/">Your projects</a></div>
+      <div><h4>Exports</h4><a href="#/editors">DaVinci Resolve (.fcpxml)</a><a href="#/editors">Premiere Pro (.xml)</a><a href="#/editors">EDL · OpenTimelineIO</a><a href="#/youtube">MP4 for Shorts, TikTok, Reels</a></div>
     </div>
     <div class="mk-foot-bot">© 2026 Zhorts</div>
   </footer>`;
@@ -94,12 +117,12 @@ async function youtubeInfo(id) {
   } catch { return { title: null, author: null }; }
 }
 
-// ================================================================== #/  — YouTube creators
+// ================================================================== #/youtube — YouTube creators
 export function mountCreators(root) {
   root.innerHTML = `
   <div class="landing mk">
     <div class="landing-glow"></div>
-    ${navHTML('creators')}
+    ${headerHTML()}
     <section class="hero mk-hero">
       <div class="pill">YouTube → Shorts in one paste <span>New</span></div>
       <h1>Turn your YouTube videos<br>into <span class="grad-t">Shorts</span></h1>
@@ -192,6 +215,7 @@ export function mountCreators(root) {
     ${footerHTML()}
   </div>`;
 
+  bindHeader(root);
   const input = $('#yt', root), go = $('#yt-go', root), prev = $('#ytprev', root), step = $('#ytstep', root), fileIn = $('#ytfile', root), box = $('#ytbox', root);
   let vid = null, info = null, len = 30, style = '', infoReq = 0;
   const shake = () => { box.classList.remove('shake'); void box.offsetWidth; box.classList.add('shake'); };
@@ -253,7 +277,7 @@ export function mountEditors(root) {
   root.innerHTML = `
   <div class="landing mk">
     <div class="landing-glow alt"></div>
-    ${navHTML('editors')}
+    ${headerHTML()}
     <section class="hero mk-hero">
       <div class="pill">For video editors <span>Studio</span></div>
       <h1>Don't just edit.<br><span class="grad-t">Vibe edit.</span></h1>
@@ -344,6 +368,7 @@ export function mountEditors(root) {
     ${footerHTML()}
   </div>`;
 
+  bindHeader(root);
   const ta = $('#prompt', root), go = $('#go', root);
   const upd = () => { go.disabled = !ta.value.trim() && !files.length; ta.style.height = 'auto'; ta.style.height = Math.min(240, ta.scrollHeight) + 'px'; };
   ta.addEventListener('input', upd);
@@ -400,7 +425,7 @@ export function mountPricing(root) {
   root.innerHTML = `
   <div class="landing mk">
     <div class="landing-glow soft"></div>
-    ${navHTML('pricing')}
+    ${headerHTML()}
     <section class="hero mk-hero mk-price-hero">
       <h1>Pricing</h1>
       <p class="sub">Start for free. Upgrade as your Shorts grow.</p>
@@ -430,11 +455,12 @@ export function mountPricing(root) {
     <section class="mk-sec mk-final">
       <h2>Make your first Short free.</h2>
       <p>No credit card needed.</p>
-      <div class="row" style="justify-content:center;gap:10px"><a class="btn grad lg" href="#/">${YT_ICON} I have a YouTube video</a><a class="btn lg" href="#/editors">I'm a video editor</a></div>
+      <div class="row" style="justify-content:center;gap:10px"><a class="btn grad lg" href="#/youtube">${YT_ICON} I have a YouTube video</a><a class="btn lg" href="#/editors">I'm a video editor</a></div>
     </section>
     ${footerHTML()}
   </div>`;
 
+  bindHeader(root);
   const render = () => {
     root.querySelectorAll('[data-bill]').forEach(b => b.classList.toggle('on', (b.dataset.bill === 'y') === yearly));
     $('#plans', root).innerHTML = PLANS.map(p => {
@@ -444,7 +470,7 @@ export function mountPricing(root) {
         ${p.pop ? '<div class="badge">Most popular</div>' : ''}
         <h3>${p.name}</h3><p class="blurb">${p.blurb}</p>
         ${price}<div class="note">${note}</div>
-        <a class="btn ${p.pop ? 'grad' : p.key === 'free' ? 'primary' : ''} full" href="${p.key === 'team' ? '#/pricing' : '#/app'}" data-plan="${p.key}">${p.cta}</a>
+        <a class="btn ${p.pop ? 'grad' : p.key === 'free' ? 'primary' : ''} full" href="${p.key === 'team' ? '#/pricing' : '#/'}" data-plan="${p.key}">${p.cta}</a>
         <ul>${p.feats.map(f => `<li>${check}${f}</li>`).join('')}</ul>
       </div>`;
     }).join('');

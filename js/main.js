@@ -1,4 +1,4 @@
-// Router: #/ creators landing · #/editors · #/pricing · #/app projects home · #/p/:id vibe workspace · #/studio/:id[/page] pro editor
+// Router: #/ landing + projects · footer pages #/youtube #/editors #/pricing · #/p/:id vibe workspace · #/studio/:id[/page] pro editor
 import { S, loadProject, hydrateMedia, saveProjectNow } from './store.js';
 import { engine } from './engine.js';
 import { mountLanding } from './landing.js';
@@ -22,7 +22,7 @@ async function openProject(id) {
 }
 
 const nav = {
-  home: () => { location.hash = '#/app'; },
+  home: () => { location.hash = '#/'; },
   open: id => { location.hash = '#/p/' + id; },
   studio: (page) => { location.hash = `#/studio/${S.project.id}${page ? '/' + page : ''}`; },
   vibe: () => { location.hash = '#/p/' + S.project.id; },
@@ -46,9 +46,9 @@ async function route() {
   } else {
     if (S.project) { saveProjectNow(S.project); engine.pause(); }
     const page = h.split(/[?#]/)[0];
-    if (page.startsWith('/app')) {
-      document.title = 'Zhorts — Your projects';
-      dispose = mountLanding(app, { open: nav.open });
+    if (page === '/youtube') {
+      document.title = 'Zhorts — Turn your YouTube videos into Shorts';
+      dispose = mountCreators(app);
     } else if (page === '/editors') {
       document.title = 'Zhorts for video editors — Don\'t just edit. Vibe edit.';
       dispose = mountEditors(app);
@@ -56,8 +56,8 @@ async function route() {
       document.title = 'Pricing — Zhorts';
       dispose = mountPricing(app);
     } else {
-      document.title = 'Zhorts — Turn your YouTube videos into Shorts';
-      dispose = mountCreators(app);
+      document.title = 'Zhorts — Vibe edit your next video';
+      dispose = mountLanding(app, { open: nav.open });
     }
   }
 }

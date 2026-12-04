@@ -4,10 +4,12 @@
 
 | Route | What it is |
 |---|---|
-| `#/` | Landing page for YouTube creators: paste a YouTube link, add the original file, get a Short |
-| `#/editors` | Landing page for video editors: prompt box, live Studio mock-up, NLE exports |
-| `#/pricing` | Pricing (Free, Creator, Pro, Teams). Prices and limits are placeholders; no billing yet |
-| `#/app` | Your projects and the prompt box |
+| `#/` | Home: prompt box, your projects and community templates (original header) |
+| `#/youtube` | Footer page for YouTube creators: paste a YouTube link, add the original file, get a Short |
+| `#/editors` | Footer page for video editors: prompt box, live Studio mock-up, NLE exports |
+| `#/pricing` | Footer page: Free, Creator, Pro, Teams. Prices and limits are placeholders; no billing yet |
+
+The YouTube, editors and pricing pages are linked only from the footer and share the home page's header.
 
 ## Editing
 
@@ -36,4 +38,4 @@ No build step and no dependencies. Projects are saved in localStorage and media 
 
 ## Code map
 
-`js/store.js` model + persistence + undo · `js/engine.js` canvas compositor/playback/grading · `js/music.js` procedural music · `js/ai.js` prompt → operations · `js/export.js` interchange + render · `js/marketing.js` landing + pricing pages · `js/landing.js` projects home · `js/vibe.js`, `js/studio.js`, `js/timeline.js` UI
+`js/store.js` model + persistence + undo · `js/engine.js` canvas compositor/playback/grading · `js/music.js` procedural music · `js/ai.js` prompt → operations · `js/export.js` interchange + render · `js/marketing.js` footer pages + shared header/footer · `js/landing.js` home · `js/vibe.js`, `js/studio.js`, `js/timeline.js` UI

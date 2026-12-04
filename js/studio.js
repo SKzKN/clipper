@@ -44,7 +44,7 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
   <div class="studio">
     <div class="st-top">
       <button class="sbtn st-back" data-a="home" title="Back to all projects">←<span>Projects</span></button>
-      <a class="st-brand" href="#/app" data-a="home" title="Back to all projects">${LOGO_SVG(18)}<span class="wordmark" style="font-size:13px"><b>Z</b>horts</span><span style="color:#777">Studio</span></a>
+      <a class="st-brand" href="#/" data-a="home" title="Back to all projects">${LOGO_SVG(18)}<span class="wordmark" style="font-size:13px"><b>Z</b>horts</span><span style="color:#777">Studio</span></a>
       <button class="tbtn" data-a="undo" title="Undo (⌘Z)">${I.undo}</button><button class="tbtn" data-a="redo" title="Redo (⇧⌘Z)">${I.redo}</button>
       <div class="title" id="st-title"></div>
       <div class="spacer"></div>
@@ -65,7 +65,7 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
       <div class="st-body">${PAGES.map(([k]) => `<div class="st-page pg-${k}" data-page="${k}"></div>`).join('')}</div>
     </div>
     <div class="st-pages">
-      <a class="left" href="#/app" data-a="home" title="Back to all projects">${LOGO_SVG(16)} <span>Zhorts Studio</span></a>
+      <a class="left" href="#/" data-a="home" title="Back to all projects">${LOGO_SVG(16)} <span>Zhorts Studio</span></a>
       ${PAGES.filter(([k]) => !HIDDEN_PAGES.has(k)).map(([k, n, ic]) => `<button class="pg" data-pg="${k}">${ic}<span>${n}</span></button>`).join('')}
       <div class="right"><button class="tbtn" data-a="home" title="All projects">${I.home}</button></div>
     </div>
