@@ -81,5 +81,5 @@ export function hexToRgb(hex) {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
-export const LOGO_SVG = (size = 22) => `<svg width="${size}" height="${size}" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="lg${size}" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff4f8b"/><stop offset=".55" stop-color="#ff8a3d"/><stop offset="1" stop-color="#5b8cff"/></linearGradient></defs><rect width="32" height="32" rx="9" fill="url(#lg${size})"/><path d="M12 9.5v13l10.5-6.5z" fill="#fff"/></svg>`;
+export const LOGO_SVG = (size = 22) => `<svg width="${size}" height="${size}" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#e8643c"/><path d="M12 9.5v13l10.5-6.5z" fill="#fff"/></svg>`;
 export const WORDMARK = `<span class="wordmark"><b>Z</b>horts</span>`;
