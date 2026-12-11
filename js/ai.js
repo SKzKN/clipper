@@ -57,18 +57,18 @@ const HOOKS = [
   t => `${cap(t)} in *60 seconds*`,
   t => `The truth about *${t}*`,
   t => `Nobody tells you this about *${t}*`,
-  t => `Stop scrolling. *${cap(t)}* matters.`,
+  t => `${cap(t)}, done *right*`,
   t => `What I wish I knew about *${t}*`,
 ];
 const POINTS = [
-  ['Start with *why*', t => `Every great ${t} story begins with a reason.`],
-  ['Keep it *simple*', t => `Cut everything that doesn't serve the idea.`],
-  ['Small steps, *big* results', t => `Consistency beats intensity every time.`],
+  ['Start with *why*', t => `Know why ${t} matters to you.`],
+  ['Keep it *simple*', t => `With ${t}, less is usually more.`],
+  ['Small steps, *big* results', t => `Small changes to ${t} add up fast.`],
   ['Show, don\'t *tell*', t => `Let people see ${t} for themselves.`],
-  ['Learn from the *best*', t => `Study what already works, then make it yours.`],
+  ['Learn from the *best*', t => `See how the pros approach ${t}, then make it yours.`],
   ['Measure what *matters*', t => `Track the one number that moves ${t} forward.`],
-  ['Make it *yours*', t => `Your angle is the thing nobody can copy.`],
-  ['Avoid the *trap*', t => `Most people quit right before it gets good.`],
+  ['Make it *yours*', t => `Nobody does ${t} quite like you.`],
+  ['Avoid the *trap*', t => `The mistake almost everyone makes with ${t}.`],
 ];
 const PROMO_POINTS = [
   ['Built for *speed*', t => `${cap(t)} gets you there faster.`],
@@ -79,7 +79,9 @@ const PROMO_POINTS = [
 const EMOJI = { food: '🍜', recipe: '🍳', travel: '✈️', money: '💸', invest: '📈', fitness: '💪', sleep: '😴', coffee: '☕', ai: '🤖', code: '💻', music: '🎧', book: '📚', product: '🚀', launch: '🚀', health: '🫀', climate: '🌍', space: '🪐', history: '🏛️', car: '🏎️', game: '🎮', photo: '📸', dog: '🐶', cat: '🐱' };
 
 export function extractTopic(text) {
-  let t = text.replace(/["“”]/g, '').trim();
+  let t = text.replace(/["“”]/g, '').replace(/\([^)]*\)/g, ' ').trim();
+  // "from my clips", "using this footage"… describe the media, not the topic
+  t = t.replace(/\b(?:from|of|with|using|out of)\s+(?:my|this|these|the|those|our)\s+(?:clips?|footage|videos?|photos?|pictures?|images?|media|recordings?|files?)\b/gi, ' ').trim();
   const m = t.match(/\b(?:about|on|for|explaining|showing|of|called)\s+(.+?)(?:[,.;!?]|\s+(?:in|with|using|that|style|vertical|horizontal|for|from|and make|as)\b|$)/i);
   if (m) t = m[1];
   t = t.replace(/^(please\s+)?(make|create|generate|build|produce|do|edit|cut)\s+(me\s+)?(an?\s+)?/i, '')
@@ -87,12 +89,14 @@ export function extractTopic(text) {
     .replace(/\b(short|video|reel|tiktok|clip|youtube|vertical|horizontal|square|explainer|edit|teaser|promo|ad|trailer)s?\b/gi, '')
     .replace(/\b(cinematic|energetic|minimal|neon|retro|documentary|dreamy|style)\b/gi, '')
     .replace(/\s+/g, ' ').trim();
-  return t.replace(/^(a|an|the)\s+/i, '').slice(0, 60) || 'your idea';
+  t = t.replace(/^(a|an|the)\s+/i, '').replace(/[\s(,;:–—-]+$/, '').trim();
+  return t.slice(0, 60) || 'your idea';
 }
 
 function writeScript(text, topic, n, secs) {
   const lower = text.toLowerCase();
   const seed = hash(topic);
+  const yours = topic.replace(/^(my|our)\b/i, 'your'); // body lines speak to the viewer: "my coffee routine" → "your coffee routine"
   const promo = /\b(product|launch|promo|ad|app|brand|startup|teaser|sale|store)\b/.test(lower);
   const howto = /\b(how to|steps|recipe|guide|tutorial)\b/.test(lower);
   const emoji = Object.entries(EMOJI).find(([k]) => lower.includes(k))?.[1] || '';
@@ -110,11 +114,11 @@ function writeScript(text, topic, n, secs) {
     if (custom) { out.push({ headline: custom[i], kicker: String(i + 1).padStart(2, '0'), sub: '', voiceover: custom[i] }); continue; }
     const [h, s] = bank[(Math.abs(seed) + i) % bank.length];
     const kicker = howto ? `Step ${i + 1}` : String(i + 1).padStart(2, '0');
-    out.push({ headline: h, sub: s(topic), kicker, voiceover: `${h.replace(/\*/g, '')}. ${s(topic)}` });
+    out.push({ headline: h, sub: s(yours), kicker, voiceover: `${h.replace(/\*/g, '')}. ${s(yours)}` });
   }
   out.push(promo
     ? { headline: 'Try it *today*', sub: 'Link in bio.', kicker: '', voiceover: 'Try it today. Link in bio.', layout: 'big' }
-    : { headline: 'Follow for *more*', sub: `More on ${topic} every week.`, kicker: '', voiceover: `Follow for more on ${topic}.`, layout: 'big' });
+    : { headline: 'Follow for *more*', sub: `More on ${yours} every week.`, kicker: '', voiceover: `Follow for more on ${yours}.`, layout: 'big' });
   const per = secs / out.length;
   out.forEach((s, i) => { s.duration = clamp(i === 0 ? per * 0.9 : per, 1.5, 8); s.pi = i; });
   return out;
@@ -140,6 +144,7 @@ export function localPlan(p, text, ctx = {}) {
   const lower = text.toLowerCase();
   const ops = [];
   const n = scenes(p).length;
+  let note = null; // a direct answer when there's nothing to change
   const durM = lower.match(/(\d+(?:\.\d+)?)\s*(s|sec|secs|second|seconds)\b/) || lower.match(/(\d+)\s*(min|minute)/);
   const secs = durM ? (+durM[1]) * (/min/.test(durM[2]) ? 60 : 1) : null;
   const wantsNew = /\b(make|create|generate|build|produce|turn|start over|new)\b.*\b(short|video|reel|tiktok|clip|explainer|ad|promo|teaser|trailer|story|edit|montage|recap|intro)\b/.test(lower) || (n === 0 && !ctx.attachments?.length);
@@ -169,9 +174,12 @@ export function localPlan(p, text, ctx = {}) {
   if (style && !wantsNew && /\b(style|look|vibe|feel|make it|more)\b/.test(lower)) ops.push({ op: 'set_style', style });
   if (aspect && !wantsNew) ops.push({ op: 'set_aspect', aspect });
 
-  // pacing / length
-  if (/\b(faster|snappier|quicker|speed (it )?up|more energy|tighter)\b/.test(lower)) ops.push({ op: 'pacing', factor: 0.75 });
-  else if (/\b(slower|calmer|slow (it )?down|more breathing room|let it breathe)\b/.test(lower)) ops.push({ op: 'pacing', factor: 1.3 });
+  // pacing / length ("shorter" / "longer" with a scene number are handled per scene below)
+  const sceneNamed = /\b(?:scene|slide|shot|clip)\s*\d|\b\d+(?:st|nd|rd|th)\s+(?:scene|slide|shot|clip)|\b(first|second|third|fourth|last|final|opening|intro|hook|ending|outro)\b/.test(lower);
+  const scoped = sceneNamed || ctx.selected != null;
+  const exciting = /\b(more )?(exciting|excited|intense|dynamic|hype|hyped)\b/.test(lower);
+  if (/\b(faster|snappier|quicker|speed (it )?up|more energy|tighter|punchier|punchy)\b/.test(lower) || (/\bshorter\b/.test(lower) && !secs && !scoped) || (exciting && !scoped)) ops.push({ op: 'pacing', factor: 0.75 });
+  else if (/\b(slower|calmer|slow (it )?down|more breathing room|let it breathe)\b/.test(lower) || (/\blonger\b/.test(lower) && !secs && !scoped)) ops.push({ op: 'pacing', factor: 1.3 });
   if (secs && !wantsNew && /\b(make it|total|long|length|duration|trim|cut (it )?(to|down))\b/.test(lower)) ops.push({ op: 'set_duration', seconds: secs });
 
   // captions
@@ -181,6 +189,7 @@ export function localPlan(p, text, ctx = {}) {
     ops.push({ op: 'captions', on: !off, style: cs });
   }
   // music
+  if (exciting && !/\b(music|beat|soundtrack|song|track|audio bed)\b/.test(lower)) ops.push({ op: 'music', on: true, mood: 'upbeat' });
   if (/\b(music|beat|soundtrack|song|track|audio bed)\b/.test(lower)) {
     const off = /\b(remove|no|off|without|mute|kill|delete)\b/.test(lower);
     const mood = Object.keys(MOODS).find(k => lower.includes(k)) || (/\bhype|energetic|happy\b/.test(lower) ? 'upbeat' : /\bcalm|relax/.test(lower) ? 'chill' : /\bcinematic|dramatic|big\b/.test(lower) ? 'epic' : null);
@@ -189,7 +198,7 @@ export function localPlan(p, text, ctx = {}) {
   }
   // grade
   const look = LOOK_WORDS.find(([re]) => re.test(lower));
-  if (look && /\b(grade|look|color|colour|tone|feel|make it|lut|film|black|warm|cool|teal|vivid|faded|moody)\b/.test(lower)) ops.push({ op: 'look', look: look[1] });
+  if (look && /\b(grade|look|colou?rs?|tones?|feel|make it|lut|film|black|warm\w*|cool\w*|teal|vivid|faded|moody)\b/.test(lower)) ops.push({ op: 'look', look: look[1] });
   // transitions
   if (/\b(transitions?|dissolves?|crossfade|whip|dip to black|hard cuts?|jump cuts?|zoom transition)\b/.test(lower)) {
     const t = /whip|swipe/.test(lower) ? 'whip' : /dip|black/.test(lower) ? 'dip' : /zoom/.test(lower) ? 'zoom' : /hard cut|jump cut|no transition|remove transition|just cuts/.test(lower) ? 'cut' : 'cross';
@@ -209,6 +218,13 @@ export function localPlan(p, text, ctx = {}) {
     const h = quoted || addM[1].replace(/^["“]|["”]$/g, '').trim() || 'New scene';
     ops.push({ op: 'add_scene', after: idx || n, headline: cap(h), sub: '', voiceover: cap(h) });
   }
+  // call to action at the end
+  if (!addM && /\b(call to action|cta)\b/.test(lower) && /\b(add|put|end|finish|include|need)\b/.test(lower)) {
+    const h = quoted || 'Follow for *more*';
+    const last = scenes(p)[n - 1];
+    if (!quoted && last && /follow for|link in bio|try it|subscribe/i.test(last.scene?.headline || '')) note = `Your last scene is already a call to action (“${last.scene.headline.replace(/\*/g, '')}”). To change the wording, try: last scene headline "Subscribe for part 2".`;
+    else ops.push({ op: 'add_scene', after: n, headline: h, sub: quoted ? '' : 'New videos every week.', voiceover: h.replace(/\*/g, '') + '.', layout: 'big' });
+  }
   // text edits
   if (quoted && !addM && /\b(change|set|make|replace|rewrite|update|say|says|headline|text|title|subtitle|sub)\b/.test(lower) && !/\badd (a )?(title|text)\b/.test(lower)) {
     const field = /\b(subtitle|sub ?text|sub|subheading|small text)\b/.test(lower) ? 'sub' : /\b(label|kicker|tag)\b/.test(lower) ? 'kicker' : /\b(voice ?over|narration|caption)\b/.test(lower) ? 'voiceover' : 'headline';
@@ -224,12 +240,20 @@ export function localPlan(p, text, ctx = {}) {
   // emoji
   const em = text.match(/(\p{Extended_Pictographic})/u);
   if (em && /\b(emoji|icon|add)\b/.test(lower)) ops.push({ op: 'update_scene', index: idx || 1, emoji: em[1] });
+  else if (/\b(emojis?|icons?)\b/.test(lower) && /\b(remove|no|delete|drop|hide|without|get rid of|lose)\b/.test(lower)) ops.push({ op: 'update_scene', index: scoped ? idx : 'all', emoji: '' });
   // layout / motion
   if (/\b(text|headline)\b.*\b(bottom|lower)\b/.test(lower)) ops.push({ op: 'update_scene', index: idx || 'all', layout: 'bottom' });
   else if (/\b(text|headline)\b.*\b(top|higher)\b/.test(lower)) ops.push({ op: 'update_scene', index: idx || 'all', layout: 'top' });
-  else if (/\b(bigger|huge|larger) (text|headline|title)/.test(lower)) ops.push({ op: 'update_scene', index: idx || 'all', layout: 'big' });
-  if (/\b(longer|extend|hold)\b/.test(lower) && idx && !secs) ops.push({ op: 'update_scene', index: idx, durationDelta: 1.5 });
-  if (/\b(shorter)\b/.test(lower) && idx && !secs) ops.push({ op: 'update_scene', index: idx, durationDelta: -1 });
+  else if (/\b(bigger|huge|larger) (text|headline|title|font|words)/.test(lower) || /\b(text|headlines?|titles?|font|words)\b.*\b(bigger|larger|huge)\b/.test(lower)) ops.push({ op: 'update_scene', index: scoped ? idx : 'all', layout: 'big' });
+  else if (/\b(smaller|less big) (text|headline|title|font|words)/.test(lower) || /\b(text|headlines?|titles?|font|words)\b.*\b(smaller|less big)\b/.test(lower)) ops.push({ op: 'update_scene', index: scoped ? idx : 'all', layout: 'center' });
+  // fonts come with the style, so "different font" picks the next style
+  if (/\b(different|another|new|change( the)?|other) (font|typeface)s?\b|\bfonts?\b.*\b(different|change)\b/.test(lower) && !style) {
+    const keys = Object.keys(STYLES), cur = keys.indexOf(p.settings.style);
+    ops.push({ op: 'set_style', style: keys[(cur + 1) % keys.length] });
+  }
+  if (/\b(longer|extend|hold)\b/.test(lower) && idx && scoped && !secs) ops.push({ op: 'update_scene', index: idx, durationDelta: 1.5 });
+  if (/\b(shorter)\b/.test(lower) && idx && scoped && !secs) ops.push({ op: 'update_scene', index: idx, durationDelta: -1 });
+  if (exciting && idx && scoped) ops.push({ op: 'update_scene', index: idx, durationDelta: -0.6, motion: 'push', layout: 'big' });
   if (secs && idx && /\b(scene|slide)\b/.test(lower) && !/\b(make it|total)\b/.test(lower)) ops.push({ op: 'update_scene', index: idx, duration: secs });
   // rename
   const nm = text.match(/\b(?:call it|name it|rename (?:it |the project )?to|title the project)\s+["“]?([^"”]+)["”]?/i);
@@ -239,7 +263,7 @@ export function localPlan(p, text, ctx = {}) {
   if (/\b(darker|darken)\b/.test(lower) && !look) ops.push({ op: 'color', index: idx || 'all', exposure: -0.12 });
   if (/\bmore contrast\b/.test(lower)) ops.push({ op: 'color', index: idx || 'all', contrast: 1.2 });
 
-  return { ops };
+  return note && !ops.length ? { ops, reply: note } : { ops };
 }
 
 function shiftScene(p, c, dt) {
@@ -294,12 +318,14 @@ export function applyOps(p, ops, ctx = {}) {
             log.push(`Used “${m.name}” as the soundtrack (music bed turned off)`);
           }
           if (vis.length) {
-            log.push(`Placed ${vis.length} clip${vis.length > 1 ? 's' : ''} on the timeline${per ? `, trimmed to ~${per.toFixed(1)}s each` : ''}`);
+            const trimmed = per && vis.some(m => m.type === 'image' || m.duration > per + 0.05);
+            log.push(`Placed ${vis.length} clip${vis.length > 1 ? 's' : ''} on the timeline${trimmed ? (vis.length > 1 ? `, about ${per.toFixed(1)}s each` : `, trimmed to ${per.toFixed(1)}s`) : ''}`);
             if (!p.clips.some(c => c.type === 'title') && o.topic && o.topic !== 'your idea') {
               const tt = roleTrack(p, 'titles');
               p.clips.push(makeClip('title', tt.id, 0, Math.min(3, t), { name: 'Title', text: { content: cap(o.topic), size: 84, y: 0.18, anim: 'pop', bg: 'pill' } }));
               log.push(`Added an opening title “${cap(o.topic)}”`);
             }
+            if (o.topic && o.topic !== 'your idea' && (!p.name || /^untitled/i.test(p.name))) p.name = cap(o.topic).slice(0, 48);
           }
           break;
         }
@@ -328,7 +354,7 @@ export function applyOps(p, ops, ctx = {}) {
             if (o.duration) c.duration = snapFrame(clamp(o.duration, 0.5, 30));
             if (o.durationDelta) c.duration = snapFrame(clamp(c.duration + o.durationDelta, 0.5, 30));
           }
-          const what = Object.keys(o).filter(k => !['op', 'index'].includes(k)).map(k => ({ durationDelta: 'duration', colors: 'background colours' }[k] || k)).join(', ');
+          const what = Object.keys(o).filter(k => !['op', 'index'].includes(k)).map(k => (k === 'emoji' && !o.emoji ? 'removed the emoji' : k === 'layout' ? ({ big: 'bigger text', center: 'smaller text', top: 'text moved up', bottom: 'text moved down' }[o.layout] || 'layout') : { durationDelta: o.durationDelta < 0 ? 'shorter' : 'longer', colors: 'background colours', motion: 'more movement' }[k] || k)).join(', ');
           log.push(`Updated ${o.index === 'all' ? 'all scenes' : `scene ${o.index}`}: ${what}`); break;
         }
         case 'add_scene': {
@@ -464,4 +490,5 @@ export const SUGGESTIONS = [
   'Make it faster', 'Cinematic style', 'Add karaoke captions', 'Teal & orange grade', 'Whip transitions', 'Make it 16:9', 'Upbeat music', 'Add a title "Day 1"',
 ];
 
+export const HELP_SHORT = `I couldn't turn that into an edit. Try one of the suggestions above the box, or connect Claude in Settings for open-ended requests.`;
 export const HELP = `I couldn't map that to an edit yet. Try things like: “make a 20s short about sleep”, “scene 2 headline "Drink water"”, “faster”, “cinematic style”, “16:9”, “add captions”, “upbeat music”, “teal and orange grade”, “whip transitions”, “remove scene 3”, “add a title "Day 1"” — or connect Claude in Settings for open-ended requests.`;
