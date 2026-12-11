@@ -39,3 +39,60 @@ No build step and no dependencies. Projects are saved in localStorage and media 
 ## Code map
 
 `js/store.js` model + persistence + undo · `js/engine.js` canvas compositor/playback/grading · `js/music.js` procedural music · `js/ai.js` prompt → operations · `js/export.js` interchange + render · `js/marketing.js` footer pages + shared header/footer · `js/landing.js` home · `js/vibe.js`, `js/studio.js`, `js/timeline.js` UI
+
+## Accounts (Supabase)
+
+Login, cloud projects and the server-side AI editor run on Supabase. The connection is in `js/config.js`; leave both values empty to run Zhorts with no accounts (everything stays in the browser).
+
+| Piece | Where |
+|---|---|
+| Sign-in (email magic link, optional Google) | `js/login.js`, `js/cloud.js` — route `#/login` |
+| Database tables, storage bucket, access rules | `supabase/migrations/0001_zhorts.sql` (run in SQL Editor) |
+| AI editor proxy (DeepSeek by default, Claude optional), billed in credits | `supabase/functions/ai` (JWT verification off; it checks the user itself) |
+
+Setup for a new Supabase project:
+1. Run `supabase/migrations/0001_zhorts.sql`, then `0002_credits.sql`, in the SQL Editor.
+2. Authentication → URL Configuration: Site URL = where the site lives; add `<site>/**` to Redirect URLs (and `http://localhost:5178/**` for local work).
+3. Edge Functions: deploy `supabase/functions/ai`, turn off "Verify JWT with legacy secret", add the secret `DEEPSEEK_API_KEY`. Optional: `DEEPSEEK_MODEL` (default `deepseek-flash`), `CREDIT_MARGIN` (default 10), or `AI_PROVIDER=anthropic` + `ANTHROPIC_API_KEY` + `ANTHROPIC_INPUT_USD_PER_M` / `ANTHROPIC_OUTPUT_USD_PER_M` to use Claude instead (then set `SERVER_AI_NAME` in `js/config.js`).
+4. Put the project URL and publishable key in `js/config.js`.
+5. For Google sign-in: add the Google provider in Authentication → Sign In / Providers, then set `GOOGLE_SIGN_IN = true`.
+
+Supabase's built-in email sender only allows a few sign-in emails per hour. Before launch, add your own SMTP (e.g. Resend) under Authentication → Emails.
+
+### AI credits
+
+Every AI edit is billed at its real API cost × `CREDIT_MARGIN` (10). **1 credit = $0.01 to the user = $0.001 of API cost.** A typical DeepSeek edit is 1–3 credits.
+
+- Plans (`credit_plans`): Free 100, Creator 1,500, Pro 3,100 credits a month. They're based on the yearly prices ($15 / $31), so even yearly subscribers who use every credit leave a 10× margin. Monthly credits reset on the 1st; extra credits never expire.
+- Before each call the server puts the worst-case cost on hold (at most the whole balance, which also stops parallel requests from overspending). Afterwards it charges what DeepSeek actually reported (cache hits, misses, output, peak/off-peak price) and refunds the rest. A failed call costs nothing.
+- Every charge is in `credit_ledger` with tokens, model and API cost. To see your real margin: `select sum(-credits) / 100 as revenue_usd, sum(api_cost_usd) as api_cost_usd from credit_ledger where kind = 'spend';`
+- Grant credits or change a plan from the SQL Editor (until payments are connected):
+  `select admin_grant_credits('person@example.com', 500, 'welcome');` · `select admin_set_plan('person@example.com', 'creator');`
+- DeepSeek prices live in `supabase/functions/ai/index.ts` (`DEEPSEEK_PRICES`). Update them there if DeepSeek changes its prices.
+
+### Editorial graphics and the editing playbook
+The AI keeps a speaker's footage on screen and layers motion graphics over it instead of replacing it with slides
+(`js/graphics.js`, op `graphics`): footage pages (window + one serif take + mono source/date label), statements,
+key points, cards, big numbers, bar charts, quotes, article cards, chapter cards, lower thirds and CTA end cards,
+as a full page, a split with the speaker, or a card over the speaker. The **Brief** style is the pioneerlands.org
+paper look (dotted paper #FBFAF6, ink #161614, red #C9281D, Source Serif 4 + IBM Plex) with white-on-black
+"Ink block" captions and no music bed. The playbook in `js/ai.js` (`PLAYBOOK`) holds the cutting, pacing,
+accuracy and look rules learned from earlier Pioneerlands and client edits; `fix_caption` fixes misheard names and
+`brand` sets a creator's accent colour. The server passes any well-formed op name through, so new ops need no redeploy.
+
+### A style per client
+The first time a client brings a video, the AI designs a house style for them (op `design_style`): colours, a heading,
+body and label font (from the list in `js/graphics.js` `FONTS`), corners, paper texture, caption shape and an optional
+progress bar with an icon. It works from the client's name/brand in the transcript, the colours sampled from their
+footage or an attached logo, and their niche. Styles are saved per account (`listKits` in `js/store.js`) and reused for
+that client's next videos (`use_style`); Pioneerlands' own look is the built-in "brief" style.
+
+### Transcription
+
+Uploaded video and audio clips are transcribed automatically (`js/transcribe.js`), so captions follow what's said and the AI can cut by the words (`clip_ranges` op).
+
+- The audio is split at pauses into phrase-sized segments (~1–12 s) so every phrase has its own timestamps.
+- **DeepSeek** (`POST /v1/tools/asr`, through the `ai` function with header `x-zhorts-action: transcribe`) when signed in, the language is one DeepSeek supports, and the user has enough credits. Billed per started second at `DEEPSEEK_ASR_USD_PER_HOUR` (default $0.116/h) × 10, about 2 credits per minute of speech. Ledger rows have model `deepseek-asr` and `input_tokens` = seconds of audio.
+- **Whisper in the browser** (`js/whisper-worker.js`, transformers.js + `onnx-community/whisper-small`, ~250 MB downloaded once and cached) for everything else, including Estonian, and when signed out or out of credits. Free, nothing leaves the device.
+- The language picker next to each clip re-transcribes it.
+

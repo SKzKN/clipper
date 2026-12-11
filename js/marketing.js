@@ -1,7 +1,8 @@
 // Footer pages: #/youtube (YouTube creators), #/editors (video editors), #/pricing. Also the shared header/footer.
 import { LOGO_SVG, WORDMARK, esc, toast, $ } from './util.js';
 import { newProject, saveProjectNow, importFile, listProjects, STYLES } from './store.js';
-import { I, openSettings } from './ui.js';
+import { I, openSettings, dropdown } from './ui.js';
+import { cloudEnabled, user, signOut, creditsNow, refreshCredits, fmtCredits } from './cloud.js';
 import { Engine } from './engine.js';
 import { localPlan, applyOps } from './ai.js';
 
@@ -16,9 +17,27 @@ export function headerHTML() {
       <a class="brand" href="#/">${LOGO_SVG(26)}${WORDMARK}</a>
       <div class="links"><a href="#/" data-scroll="templates">Templates</a><a href="#/" data-scroll="projects">Projects</a><a href="#" data-learn>Learn</a><a href="#" data-studio-info>Studio</a></div>
       <div class="spacer"></div>
-      <button class="btn ghost" data-settings>${I.key} Connect Claude</button>
-      <button class="btn primary" data-start>Get started</button>
+      ${accountHTML()}
     </nav>`;
+}
+// Right side of the header: Log in / avatar when accounts are on, Connect Claude when running locally.
+function accountHTML() {
+  if (!cloudEnabled) return `<button class="btn ghost" data-settings>${I.key} Connect Claude</button><button class="btn primary" data-start>Get started</button>`;
+  const u = user();
+  if (!u) return `<a class="btn ghost" href="#/login">Log in</a><button class="btn primary" data-start>Get started</button>`;
+  return `<button class="btn primary" data-start>New project</button><button class="avatar" data-account title="${esc(u.email || 'Account')}">${avatarInner(u)}</button>`;
+}
+function creditsHTML(c) {
+  if (!c) return `<div class="row"><span>AI credits</span><b>…</b></div>`;
+  const pct = Math.max(0, Math.min(100, (Number(c.monthly) / Number(c.allowance || 1)) * 100));
+  return `<div class="row"><span>AI credits · ${esc(c.plan_name || 'Free')}</span><b>${fmtCredits(c.total)}</b></div>
+    <div class="bar"><i style="width:${pct}%"></i></div>
+    <small>${fmtCredits(c.monthly)} of ${fmtCredits(c.allowance)} monthly left${Number(c.extra) ? ` · ${fmtCredits(c.extra)} extra` : ''} · refills ${esc(c.resets_on)}</small>`;
+}
+function avatarInner(u) {
+  const pic = u.user_metadata?.avatar_url;
+  if (pic) return `<img src="${esc(pic)}" alt="" referrerpolicy="no-referrer">`;
+  return esc((u.user_metadata?.full_name || u.email || '?').trim()[0].toUpperCase());
 }
 const SCROLL_KEY = 'zhorts.scrollTo';
 // onStart: what "Get started" does on this page (the projects home focuses its prompt box).
@@ -37,7 +56,29 @@ export function bindHeader(root, { onStart } = {}) {
     if (!id) { const p = newProject('Untitled timeline'); p.settings.aspect = root.querySelector('#aspect')?.value || '9:16'; saveProjectNow(p); id = p.id; }
     location.hash = `#/studio/${id}/edit`;
   };
-  $('[data-settings]', root).onclick = openSettings;
+  const st = $('[data-settings]', root); if (st) st.onclick = openSettings;
+  const acct = $('[data-account]', root);
+  if (acct) acct.onclick = () => {
+    const u = user();
+    dropdown(acct, `<div class="acct-head">${avatarInner(u)}<div><b>${esc(u.user_metadata?.full_name || u.email.split('@')[0])}</b><small>${esc(u.email)}</small></div></div>
+      <div class="acct-credits" id="acct-credits">${creditsHTML(creditsNow())}</div>
+      <div class="sep"></div>
+      <div class="it" data-go="projects">Your projects</div>
+      <div class="it" data-go="pricing">Plans &amp; pricing</div>
+      <div class="sep"></div>
+      <div class="it" data-go="out">Log out</div>`, {
+      onMount(d, close) {
+        refreshCredits().then(c => { const el = d.querySelector('#acct-credits'); if (el) el.innerHTML = creditsHTML(c); });
+        d.querySelectorAll('[data-go]').forEach(it => (it.onclick = async () => {
+          close();
+          const g = it.dataset.go;
+          if (g === 'projects') { if (onHome) root.querySelector('#projects')?.scrollIntoView({ behavior: 'smooth' }); else { sessionStorage.setItem(SCROLL_KEY, 'projects'); location.hash = '#/'; } }
+          else if (g === 'pricing') location.hash = '#/pricing';
+          else { await signOut(); toast('Logged out'); }
+        }));
+      },
+    });
+  };
   $('[data-start]', root).onclick = () => (onStart ? onStart() : (location.hash = '#/'));
   // arriving on the projects home from a Templates/Projects link elsewhere
   const pending = onHome && sessionStorage.getItem(SCROLL_KEY);
@@ -99,7 +140,7 @@ async function startProject({ name, prompt, files = [], aspect = '9:16', style =
   const ids = [];
   for (const f of files) { try { ids.push((await importFile(p, f)).id); } catch (e) { toast(e.message, 'error'); } }
   saveProjectNow(p);
-  sessionStorage.setItem('zhorts.pending.' + p.id, JSON.stringify({ text: prompt, attachments: ids }));
+  localStorage.setItem('zhorts.pending.' + p.id, JSON.stringify({ text: prompt, attachments: ids }));
   location.hash = '#/p/' + p.id;
 }
 
@@ -401,12 +442,13 @@ export function mountEditors(root) {
 
 // ================================================================== #/pricing
 const PLANS = [
-  { key: 'free', name: 'Free', blurb: 'Try vibe editing on your own videos.', m: 0, y: 0, cta: 'Start for free', feats: ['5 Shorts per month', '720p MP4 export', 'Chat editing + Studio', 'Zhorts watermark', '3 projects'] },
-  { key: 'creator', name: 'Creator', blurb: 'For YouTubers turning videos into Shorts every week.', m: 19, y: 15, cta: 'Get Creator', pop: true, feats: ['60 Shorts per month', '1080p export, no watermark', 'YouTube link import', 'All caption styles and looks', 'Unlimited projects', 'Version history'] },
-  { key: 'pro', name: 'Pro', blurb: 'For editors who vibe edit and finish in their NLE.', m: 39, y: 31, cta: 'Get Pro', feats: ['Everything in Creator', 'Unlimited Shorts and edits', '4K export', 'Timeline export: Resolve, Premiere, EDL, OTIO', 'Priority AI and model choice', 'Music stem export'] },
-  { key: 'team', name: 'Teams', blurb: 'For agencies and channels with a crew.', m: null, y: null, cta: 'Talk to us', feats: ['Everything in Pro', 'Shared projects and templates', 'Brand kits (fonts, colors, intros)', 'Seats for editors and reviewers', 'Central billing'] },
+  { key: 'free', name: 'Free', blurb: 'Try vibe editing on your own videos.', m: 0, y: 0, cta: 'Start for free', feats: ['100 AI credits per month', '5 Shorts per month', '720p MP4 export', 'Chat editing + Studio', 'Zhorts watermark'] },
+  { key: 'creator', name: 'Creator', blurb: 'For YouTubers turning videos into Shorts every week.', m: 19, y: 15, cta: 'Get Creator', pop: true, feats: ['1,500 AI credits per month', '60 Shorts per month', '1080p export, no watermark', 'YouTube link import', 'All caption styles and looks', 'Unlimited projects', 'Version history'] },
+  { key: 'pro', name: 'Pro', blurb: 'For editors who vibe edit and finish in their NLE.', m: 39, y: 31, cta: 'Get Pro', feats: ['Everything in Creator', '3,100 AI credits per month', 'Unlimited Shorts', '4K export', 'Timeline export: Resolve, Premiere, EDL, OTIO', 'Priority AI and model choice', 'Music stem export'] },
+  { key: 'team', name: 'Teams', blurb: 'For agencies and channels with a crew.', m: null, y: null, cta: 'Talk to us', feats: ['Everything in Pro', 'Pooled AI credits for the team', 'Shared projects and templates', 'Brand kits (fonts, colors, intros)', 'Seats for editors and reviewers', 'Central billing'] },
 ];
 const COMPARE = [
+  ['AI credits per month', '100', '1,500', '3,100', 'Custom'],
   ['Shorts per month', '5', '60', 'Unlimited', 'Unlimited'],
   ['Export quality', '720p', '1080p', '4K', '4K'],
   ['Watermark', 'Yes', 'No', 'No', 'No'],
@@ -444,11 +486,13 @@ export function mountPricing(root) {
     <section class="mk-sec">
       <div class="mk-head"><div class="mk-eyebrow">FAQ</div><h2>Billing questions</h2></div>
       ${faqHTML([
+        ['What are AI credits?', 'Every time the AI edits your video it uses a few credits, depending on how much it reads and writes. A typical edit costs 1–3 credits, and writing a whole new script costs a bit more. You can see the cost under each reply. The built-in editor (no AI) is always free.'],
+        ['What happens when I run out of credits?', 'Editing keeps working with the built-in engine. Your monthly credits refill on the 1st, or you can upgrade for more.'],
         ['What counts as a Short?', 'Each finished vertical video you export counts as one Short. Chatting, editing and previewing are free, so iterate as much as you like.'],
         ['Can I cancel anytime?', 'Yes. Cancel from your account settings and you keep your plan until the end of the billing period.'],
         ['Is there a student or non-profit discount?', 'Yes. Get in touch and we\'ll sort it out.'],
         ['Can I use my own Claude API key?', 'Yes, on any plan. Your key is stored only in your browser and sent straight to Anthropic.'],
-        ['What happens to unused Shorts?', 'Monthly Shorts reset at the start of each billing cycle and don\'t roll over.'],
+        ['What happens to unused Shorts and credits?', 'Monthly Shorts and credits reset at the start of each month and don\'t roll over.'],
       ])}
     </section>
 

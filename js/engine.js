@@ -1,7 +1,8 @@
 // Canvas compositor + playback engine. Draws any frame of the timeline, plays media/music in sync.
 import { STYLES, canvasSize, clipsOn, end, timelineDuration, mediaURL, mediaOf, roleTrack } from './store.js';
-import { clamp, lerp, easeInOut, easeOut } from './util.js';
+import { clamp, lerp, easeInOut, easeOut, bus } from './util.js';
 import { MusicPlayer } from './music.js';
+import { drawGraphic, drawBlockCaption, themeFor, fontsReady, drawProgress } from './graphics.js';
 
 const KF_PROPS = ['x', 'y', 'scale', 'rotation', 'opacity'];
 
@@ -90,13 +91,25 @@ function tokens(text, upper) {
   });
 }
 
+// Element boxes for "draw to highlight": recorded only while collectHits() runs, in frame pixels.
+let HITS = null;
+export function collectHits(fn) { HITS = []; try { fn(); return HITS; } finally { HITS = null; } }
+const hit = (kind, c, x, y, w, h, text = '') => { if (HITS) HITS.push({ kind, clipId: c.id, x, y, w, h, text }); };
+
 export function drawScene(ctx, W, H, c, lt, p) {
   const st = STYLES[p.settings.style] || STYLES.dreamy;
   const sc = c.scene || {};
+  if (st.paper) {
+    const g = { kind: sc.kind || (sc.data?.length ? 'chart' : sc.points?.length ? 'points' : sc.stat ? 'stat' : 'statement'), kicker: sc.kicker, headline: sc.headline, dek: sc.sub, points: sc.points, stat: sc.stat, label: sc.label, data: sc.data, unit: sc.unit, unitPrefix: sc.unitPrefix, meta: sc.meta, number: sc.number, url: sc.url, button: sc.button, quote: sc.quote, name: sc.name, role: sc.role };
+    hit('background', c, 0, 0, W, H);
+    drawGraphic(ctx, W, H, g, lt, Math.max(0.1, c.duration), themeFor(p, st), { static: true, capsOn: p.settings.captions?.on && W <= H, hit: (x, y, w, h) => hit('headline', c, x, y, w, h, sc.headline) });
+    return;
+  }
   const pal = sc.colors || st.palettes[(sc.pi || 0) % st.palettes.length];
   const d = Math.max(0.1, c.duration), prog = clamp(lt / d, 0, 1.3);
   const u = Math.min(W, H) / 1080;
   const seed = (sc.pi || 0) * 0.618;
+  hit('background', c, 0, 0, W, H);
   // background
   ctx.save();
   const motion = sc.motion || 'push';
@@ -162,7 +175,7 @@ export function drawScene(ctx, W, H, c, lt, p) {
     const a = easeOut(clamp(lt / 0.35, 0, 1));
     ctx.save(); ctx.translate(cx, y + fs * 0.6); ctx.scale(0.5 + 0.5 * a, 0.5 + 0.5 * a); ctx.globalAlpha = a;
     ctx.font = `${fs * 1.1}px "Apple Color Emoji","Segoe UI Emoji",sans-serif`; ctx.textBaseline = 'middle';
-    ctx.fillText(sc.emoji, 0, 0); ctx.restore(); y += emojiH;
+    ctx.fillText(sc.emoji, 0, 0); ctx.restore(); hit('emoji', c, cx - fs * 0.8, y, fs * 1.6, emojiH, sc.emoji); y += emojiH;
   }
   if (sc.kicker) {
     const a = clamp((lt - 0.05) / 0.3, 0, 1);
@@ -170,16 +183,18 @@ export function drawScene(ctx, W, H, c, lt, p) {
     const kt = String(sc.kicker).toUpperCase(); const kw = ctx.measureText(kt).width + subFs * 1.4;
     ctx.fillStyle = st.accent; ctx.beginPath(); ctx.roundRect(cx - kw / 2, y, kw, subFs * 1.5, subFs * 0.75); ctx.fill();
     ctx.fillStyle = st.light ? '#fff' : (st.accent === '#111111' ? '#fff' : '#111'); ctx.textBaseline = 'middle';
-    ctx.fillText(kt, cx, y + subFs * 0.78); ctx.restore(); y += kickerH;
+    ctx.fillText(kt, cx, y + subFs * 0.78); ctx.restore(); hit('kicker', c, cx - kw / 2, y, kw, subFs * 1.5, sc.kicker); y += kickerH;
   }
   ctx.font = `${st.weight} ${fs}px ${st.font}`;
-  let wi = 0;
+  let wi = 0, headW = 0;
+  const headY = y;
   const speed = 0.075 * (st.pace || 1);
   for (const line of lines) {
     const widths = line.map(w => ctx.measureText(w.t).width);
     const space = ctx.measureText(' ').width;
     const total = widths.reduce((a, b) => a + b, 0) + space * (line.length - 1);
     let x = cx - total / 2;
+    headW = Math.max(headW, total);
     line.forEach((w, i) => {
       const tw = 0.1 + wi * speed;
       const a = clamp((lt - tw) / 0.28, 0, 1);
@@ -197,8 +212,12 @@ export function drawScene(ctx, W, H, c, lt, p) {
     });
     y += fs * 1.08;
   }
+  if (lines.length) hit('headline', c, cx - headW / 2, headY, headW, y - headY, sc.headline);
   if (subLines.length) {
     y += subFs * 0.8;
+    ctx.font = `500 ${subFs}px Inter, sans-serif`;
+    const subW = Math.max(...subLines.map(l => ctx.measureText(l.map(w => w.t).join(' ')).width));
+    hit('sub', c, cx - subW / 2, y, subW, subLines.length * subFs * 1.35, sc.sub);
     const a = clamp((lt - (0.25 + wi * speed)) / 0.4, 0, 1);
     ctx.save(); ctx.globalAlpha = a * 0.88; ctx.fillStyle = st.text; ctx.font = `500 ${subFs}px Inter, sans-serif`;
     for (const l of subLines) { ctx.fillText(l.map(w => w.t).join(' '), cx, y + (1 - easeOut(a)) * subFs * 0.5); y += subFs * 1.35; }
@@ -228,6 +247,7 @@ export function drawTitle(ctx, W, H, c, lt, p) {
   ctx.textAlign = lower ? 'left' : 'center';
   const lines = content.split('\n');
   const lw = Math.max(...lines.map(l => ctx.measureText(l).width));
+  { const pad = fs * 0.45, h = lines.length * fs * 1.15 + pad; hit('title', c, (lower ? x - pad : x - lw / 2 - pad) + dx, y - h / 2, lw + pad * 2, h, content); }
   if (tx.bg && tx.bg !== 'none') {
     const pad = fs * 0.45, h = lines.length * fs * 1.15 + pad;
     ctx.fillStyle = tx.bgColor || (lower ? st.accent : 'rgba(0,0,0,.55)');
@@ -238,8 +258,13 @@ export function drawTitle(ctx, W, H, c, lt, p) {
   ctx.restore();
 }
 
-export function drawCaption(ctx, W, H, c, lt, p) {
+export function drawCaption(ctx, W, H, c, lt, p, pos = {}) {
   const style = p.settings.captions?.style || 'bold';
+  if (style === 'block') {
+    const b = drawBlockCaption(ctx, W, H, c.text?.content, lt, themeFor(p, STYLES[p.settings.style]), { ...pos, capY: c.text?.y ?? pos.capY });
+    if (b) hit('caption', c, b.x, b.y, b.w, b.h, c.text?.content || '');
+    return;
+  }
   const u = Math.min(W, H) / 1080;
   const words = String(c.text?.content || '').split(/\s+/).filter(Boolean);
   if (!words.length) return;
@@ -254,6 +279,7 @@ export function drawCaption(ctx, W, H, c, lt, p) {
   const widths = ws.map(w => ctx.measureText(w).width), space = ctx.measureText(' ').width;
   const total = widths.reduce((a, b) => a + b, 0) + space * (n - 1);
   const y = (c.text?.y ?? (W > H ? 0.84 : 0.72)) * H;
+  hit('caption', c, W / 2 - total / 2 - fs * 0.3, y - fs * 0.75, total + fs * 0.6, fs * 1.5, words.join(' '));
   ctx.translate(W / 2, y); ctx.scale(pop, pop);
   let x = -total / 2;
   if (style === 'minimal') {
@@ -292,6 +318,7 @@ export class Engine {
     this.ctx = this.canvas.getContext('2d');
     this.t = 0; this.playing = false; this.scale = 0.5; this.loop = false;
     this.els = {}; this.imgs = {}; this.layers = {};
+    fontsReady.then(() => this.draw()); bus.on('fonts', () => this.draw());
     this.music = new MusicPlayer();
     this.timeFns = new Set(); this.stateFns = new Set();
     this.trackGains = {}; this.analysers = {};
@@ -384,7 +411,7 @@ export class Engine {
     if (!this.p) return;
     const t = this.t;
     for (const c of this.p.clips) {
-      if (c.type !== 'video' && c.type !== 'audio') continue;
+      if (c.type !== 'video' && c.type !== 'audio' && !(c.type === 'graphic' && c.mediaId && mediaOf(this.p, c.mediaId)?.type === 'video')) continue;
       const active = t >= c.start && t < end(c) && !c.disabled;
       let rec = this.els[c.id];
       if (!rec && active) rec = this.elFor(c);
@@ -475,6 +502,7 @@ export class Engine {
     const p = this.p;
     ctx.save(); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.filter = 'none';
     ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+    this._frame = { under: false, cap: {} };
     for (const tr of p.tracks) {
       if (tr.kind !== 'video' || tr.hidden) continue;
       if (opts.onlyTrack && tr.id !== opts.onlyTrack) continue;
@@ -487,13 +515,37 @@ export class Engine {
       if (prev && tt.type && tt.type !== 'cut' && lt < tt.duration && Math.abs(end(prev) - c.start) < 0.05 && this.graded(c) && this.graded(prev)) {
         this.drawTransition(ctx, W, H, prev, c, t, tt);
       } else this.drawClip(ctx, W, H, c, lt);
+      if (c.type !== 'caption' && c.type !== 'graphic' && c.type !== 'title') this._frame.under = true;
     }
+    const st = STYLES[p.settings.style];
+    if (st?.kit?.progress?.on && !opts.onlyTrack) drawProgress(ctx, W, H, t, timelineDuration(p), themeFor(p, st), st.kit.progress.icon);
     ctx.restore();
+  }
+  drawGraphicClip(ctx, W, H, c, lt) {
+    const p = this.p, g = c.graphic || {};
+    let under = null;
+    if (this._frame?.under) { under = this.layer('U', W, H); under._ctx.clearRect(0, 0, W, H); under._ctx.drawImage(ctx.canvas, 0, 0, W, H); }
+    let media = null;
+    if (c.mediaId && mediaURL[c.mediaId]) {
+      const m = mediaOf(p, c.mediaId);
+      if (m?.type === 'image') {
+        let img = this.imgs[c.mediaId];
+        if (!img) { img = this.imgs[c.mediaId] = new Image(); img.onload = () => this.draw(); img.src = mediaURL[c.mediaId]; }
+        if (img.complete && img.naturalWidth) media = img;
+      } else if (m?.type === 'video') { const rec = this.elFor(c); if (rec && rec.el.readyState >= 2) media = rec.el; }
+    }
+    const st = STYLES[p.settings.style];
+    const r = drawGraphic(ctx, W, H, g, lt, c.duration, themeFor(p, st), {
+      under, media, capsOn: p.settings.captions?.on,
+      hit: (x, y, w, h) => hit('title', c, x, y, w, h, String(g.headline || g.quote || g.stat || g.name || '').replace(/\*/g, '')),
+    });
+    if (r && this._frame) Object.assign(this._frame.cap, r);
   }
   graded(c) { return c.type === 'scene' || c.type === 'video' || c.type === 'image' || c.type === 'solid'; }
   drawClip(ctx, W, H, c, lt, alpha = 1) {
     if (c.type === 'title') return drawTitle(ctx, W, H, c, lt, this.p);
-    if (c.type === 'caption') return drawCaption(ctx, W, H, c, lt, this.p);
+    if (c.type === 'caption') return drawCaption(ctx, W, H, c, lt, this.p, this._frame?.cap);
+    if (c.type === 'graphic') return this.drawGraphicClip(ctx, W, H, c, lt);
     if (!this.graded(c)) return;
     const L = this.layer('A', W, H);
     const tf = this.renderLayer(L, W, H, c, lt);
@@ -508,8 +560,9 @@ export class Engine {
     const applyTf = () => { lc.translate(W / 2 + tf.x * W, H / 2 + tf.y * H); lc.rotate((tf.rotation * Math.PI) / 180); lc.scale(tf.scale, tf.scale); lc.translate(-W / 2, -H / 2); };
     lc.save(); lc.filter = gr.filter; applyTf();
     if (c.type === 'scene') drawScene(lc, W, H, c, lt, this.p);
-    else if (c.type === 'solid') { lc.fillStyle = c.solid?.color || '#000'; lc.fillRect(0, 0, W, H); }
+    else if (c.type === 'solid') { hit('background', c, 0, 0, W, H); lc.fillStyle = c.solid?.color || '#000'; lc.fillRect(0, 0, W, H); }
     else {
+      hit('media', c, 0, 0, W, H, c.name);
       // ken burns on stills / clips
       const prog = clamp(lt / Math.max(0.1, c.duration), 0, 1);
       const m = c.motion || (c.type === 'image' ? 'push' : 'none');

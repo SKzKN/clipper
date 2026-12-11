@@ -5,6 +5,7 @@ import { engine, transformAt } from './engine.js';
 import { createTimeline, TL, dropItem } from './timeline.js';
 import { I, openSettings, exportMenu, dropdown } from './ui.js';
 import { finalize, syncCaptions, syncMusic, plan, applyOps } from './ai.js';
+import { ensureTranscripts } from './transcribe.js';
 import { FORMATS, exportTimeline, exportMusic, exportProjectFile, renderVideo, pickMime } from './export.js';
 
 const PAGES = [['media', 'Media', I.media], ['edit', 'Edit', I.edit], ['fusion', 'Fusion', I.fusion], ['fairlight', 'Fairlight', I.fairlight], ['deliver', 'Deliver', I.deliver]];
@@ -80,6 +81,7 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
   const importBtn = () => root.querySelector('#st-import').click();
   root.querySelector('#st-import').onchange = async e => {
     for (const f of e.target.files) { try { await importFile(p, f); } catch (err) { toast(err.message, 'error'); } }
+    ensureTranscripts(p);
     e.target.value = ''; saveProject(p); bus.emit('change', { label: 'import' }); toast('Media imported');
   };
   let poolSel = null;
@@ -109,6 +111,7 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
     if (!e.dataTransfer.files.length || !e.target.closest('.pool-drop')) return;
     e.preventDefault();
     for (const f of e.dataTransfer.files) { try { await importFile(p, f); } catch (err) { toast(err.message, 'error'); } }
+    ensureTranscripts(p);
     saveProject(p); bus.emit('change', { label: 'import' });
   });
 
@@ -224,6 +227,18 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
         ${field('Animation', sel('text.anim', { pop: 'Pop', fade: 'Fade', slide: 'Slide', type: 'Typewriter', none: 'None' }, t.anim))}
         ${field('Background', sel('text.bg', { none: 'None', box: 'Box', pill: 'Pill' }, t.bg || 'none'))}
         ${t.bg && t.bg !== 'none' ? field('BG color', `<input type="color" data-path="text.bgColor" value="${t.bgColor || '#000000'}">`) : ''}` : `${prop('Position Y', 'text.y', t.y ?? 0.72, { min: 0, max: 1 })}`}`);
+    }
+    if (c.type === 'graphic' && focus !== 'transform') {
+      const g = c.graphic || {};
+      h += sec('Motion graphic', `
+        ${field('Kind', sel('graphic.kind', { page: 'Footage page', statement: 'Statement', points: 'Key points', cards: 'Cards', stat: 'Big number', chart: 'Bar chart', quote: 'Quote', article: 'Article', chapter: 'Chapter', lower: 'Lower third', cta: 'End card' }, g.kind))}
+        ${['page', 'cta', 'lower'].includes(g.kind) ? '' : field('Layout', sel('graphic.layout', { full: 'Full page', split: 'Split with speaker', overlay: 'Card over speaker' }, g.layout || 'full'))}
+        ${field('Kicker', `<input type="text" data-path="graphic.kicker" value="${esc(g.kicker || '')}">`)}
+        ${field('Headline', `<textarea data-path="graphic.headline" rows="2">${esc(g.headline || '')}</textarea>`)}
+        ${g.kind === 'stat' || g.kind === 'page' ? field('Number', `<input type="text" data-path="graphic.stat" value="${esc(g.stat ?? '')}">`) + field('Label', `<input type="text" data-path="graphic.label" value="${esc(g.label || '')}">`) : ''}
+        ${field('Line', `<input type="text" data-path="graphic.dek" value="${esc(g.dek || '')}">`)}
+        ${field('Source / date', `<input type="text" data-path="graphic.meta" value="${esc(g.meta || g.source || '')}">`)}
+        ${g.kind === 'cta' ? field('URL', `<input type="text" data-path="graphic.url" value="${esc(g.url || '')}">`) : ''}`);
     }
     if (c.type === 'solid') h += sec('Generator', field('Color', `<input type="color" data-path="solid.color" value="${c.solid?.color || '#000000'}">`));
     if (graded(c) || c.type === 'title') {
@@ -501,6 +516,7 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
   }
   cleanup.push(engine.onTime(updTransport));
   cleanup.push(engine.onState(updTransport));
+  ensureTranscripts(p);
   cleanup.push(bus.on('change', () => { engine.refresh(); for (const k in built) if (k === page) built[k].refresh(); updTransport(); }));
   cleanup.push(bus.on('select', () => built[page]?.select()));
 

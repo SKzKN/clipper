@@ -98,7 +98,7 @@ export function mountLanding(root, { open }) {
     let prompt = text || 'Make a short from my clips';
     if (st && !new RegExp(STYLES[st].name, 'i').test(prompt)) prompt += ` (${STYLES[st].name.toLowerCase()} style)`;
     saveProjectNow(p);
-    sessionStorage.setItem('zhorts.pending.' + p.id, JSON.stringify({ text: prompt, attachments: ids }));
+    localStorage.setItem('zhorts.pending.' + p.id, JSON.stringify({ text: prompt, attachments: ids }));
     open(p.id);
   }
   go.onclick = () => create();

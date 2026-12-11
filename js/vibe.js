@@ -1,17 +1,28 @@
 // The Lovable-style workspace: chat on the left, live video preview on the right.
-import { LOGO_SVG, esc, fmt, toast, $, bus, clamp } from './util.js';
+import { LOGO_SVG, esc, fmt, toast, $, bus, clamp, modal } from './util.js';
 import { S, commit, undo, scenes, end, ASPECTS, STYLES, importFile, saveProject, snapshotOf, restoreSnapshot, mediaOf, canvasSize } from './store.js';
-import { engine } from './engine.js';
-import { plan, applyOps, HELP, SUGGESTIONS, aiSettings, finalize } from './ai.js';
+import { engine, collectHits } from './engine.js';
+import { plan, applyOps, HELP, SUGGESTIONS, aiSettings, finalize, claudeMode, aiName } from './ai.js';
+import { creditsNow, onCredits, fmtCredits } from './cloud.js';
+import { ensureTranscripts, awaitTranscripts, txStatus, retranscribe, SPEECH_LANGS } from './transcribe.js';
 import { I, openSettings, exportMenu } from './ui.js';
+
+const SVG = d => `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const PEN = SVG('<path d="M4 20l4.5-1L19 8.5 15.5 5 5 15.5z"/><path d="M13.5 7l3.5 3.5"/>');
+const BOX = SVG('<rect x="4" y="5" width="16" height="14" rx="2"/>');
+const ARROW = SVG('<path d="M5 19L19 5"/><path d="M10 5h9v9"/>');
+const INK = ['#ff3b6b', '#ffd60a', '#22d3ee', '#ffffff'];
+const KIND_LABEL = { headline: 'headline', sub: 'subtitle', kicker: 'label', emoji: 'emoji', caption: 'caption', title: 'title overlay', media: 'clip', background: 'background' };
 
 const INTROS = ['Done! Here’s what I changed:', 'Here you go — I updated your video:', 'All set. Changes:', 'Nice idea. I made these edits:'];
 const GEN_INTROS = ['Your first cut is ready. Hit play and tell me what to tweak.', 'Here’s a first version — press play, then ask for changes like “faster” or “cinematic”.'];
 
+const MIC = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
 export function mountVibe(root, { home, studio }) {
   const p = S.project;
   let view = 'preview', selected = null, busy = false;
   const pendingAtts = []; // media ids
+  let markup = null;       // pending drawing on the preview: { img, t, scene, targets, region }
 
   root.innerHTML = `
   <div class="ws">
@@ -30,6 +41,7 @@ export function mountVibe(root, { home, studio }) {
       <aside class="chat">
         <div class="chat-scroll" id="msgs"></div>
         <div class="composer-wrap">
+          <div class="tx" id="tx"></div>
           <div class="quick" id="quick">${SUGGESTIONS.map(s => `<button class="chip" data-q="${esc(s)}">${esc(s)}</button>`).join('')}</div>
           <div class="composer" id="composer">
             <div class="attach-list" id="atts"></div>
@@ -46,7 +58,16 @@ export function mountVibe(root, { home, studio }) {
         </div>
       </aside>
       <main class="preview">
-        <div class="stage" id="stage"><div class="frame" id="frame"></div><div class="bigplay paused" id="bigplay"><div>${I.play}</div></div><div class="gen-overlay"><div class="spinner"></div><div class="shimmer" id="genmsg">Editing your video…</div></div></div>
+        <div class="stage" id="stage"><div class="frame" id="frame"></div><div class="bigplay paused" id="bigplay"><div>${I.play}</div></div>
+          <canvas class="draw-layer" id="drawlayer"></canvas>
+          <button class="draw-btn" id="drawbtn" title="Draw on the frame to show what to change (D)">${PEN} Draw</button>
+          <div class="draw-bar" id="drawbar">
+            <button data-dt="pen" title="Pen">${PEN}</button><button data-dt="box" title="Box">${BOX}</button><button data-dt="arrow" title="Arrow">${ARROW}</button>
+            <span class="sep"></span>${INK.map(c => `<button class="sw" data-dc="${c}" style="--c:${c}" title="Colour"></button>`).join('')}
+            <span class="sep"></span><button data-dact="undo" title="Undo last mark (⌘Z)">${I.undo}</button><button data-dact="clear" title="Clear all marks">${I.trash}</button>
+            <span class="sep"></span><button class="txt" data-dact="cancel">Cancel</button><button class="txt primary" data-dact="done">Add to chat</button>
+          </div>
+          <div class="draw-hint" id="drawhint">Circle, box or point at what should change</div><div class="gen-overlay"><div class="spinner"></div><div class="shimmer" id="genmsg">Editing your video…</div></div></div>
         <div class="board" id="board" style="display:none"></div>
         <div class="transport">
           <button class="round" id="play" style="border:0;background:var(--panel2);color:var(--text)">${I.play}</button>
@@ -74,12 +95,13 @@ export function mountVibe(root, { home, studio }) {
     msgs.innerHTML = p.chat.map((m, i) => {
       if (m.role === 'user') {
         const atts = (m.atts || []).map(id => mediaOf(p, id)).filter(Boolean);
-        return `<div class="msg-user">${esc(m.text)}${atts.length ? `<div class="atts">${atts.map(a => a.thumb ? `<img src="${a.thumb}" title="${esc(a.name)}">` : `<span class="chip">${esc(a.name)}</span>`).join('')}</div>` : ''}</div>`;
+        const mk = m.markup ? `<div class="mk-shot"><img src="${m.markup.img}" alt="Markup"><span>${PEN} Scene ${m.markup.scene + 1}${m.markup.targets?.[0] ? ' · ' + KIND_LABEL[m.markup.targets[0].kind] : ''}</span></div>` : '';
+        return `<div class="msg-user">${mk}${esc(m.text)}${atts.length ? `<div class="atts">${atts.map(a => a.thumb ? `<img src="${a.thumb}" title="${esc(a.name)}">` : `<span class="chip">${esc(a.name)}</span>`).join('')}</div>` : ''}</div>`;
       }
       if (m.version) v++;
       return `<div class="msg-ai">
         <div class="who">${LOGO_SVG(20)} Zhorts</div>
-        ${m.thought ? `<div class="thought">${I.sparkle} Thought for ${m.thought}s${m.engine === 'claude' ? ' · Claude' : ''}</div>` : ''}
+        ${m.thought ? `<div class="thought">${I.sparkle} Thought for ${m.thought}s${m.engine === 'claude' ? ' · ' + (m.engineName || 'Claude') : ''}${m.cost != null ? ` · ${fmtCredits(m.cost)} credit${m.cost === 1 ? '' : 's'}` : ''}</div>` : ''}
         ${m.warning ? `<p class="warn">${esc(m.warning)}</p>` : ''}
         <p>${md(m.text)}</p>
         ${m.edits?.length ? `<details class="edits" ${i === p.chat.length - 1 ? 'open' : ''}><summary>${I.check} ${m.edits.length} edit${m.edits.length > 1 ? 's' : ''} ${I.chev}</summary><ul>${m.edits.map((e, k) => `<li style="animation-delay:${k * 70}ms"><span class="ck">${I.check}</span>${esc(e)}</li>`).join('')}</ul></details>` : ''}
@@ -104,13 +126,18 @@ export function mountVibe(root, { home, studio }) {
     if ((!text && !attachments.length) || busy) return;
     if (!text) text = 'Make a short from my clips';
     busy = true; send.disabled = true;
+    const mk = markup; markup = null;
     pendingAtts.length = 0; renderAtts();
     input.value = ''; autosize();
-    p.chat.push({ role: 'user', text, atts: attachments, time: Date.now() });
+    p.chat.push({ role: 'user', text, atts: attachments, ...(mk ? { markup: { img: mk.img, scene: mk.scene, targets: mk.targets } } : {}), time: Date.now() });
     renderMsgs(); typing(true, 'Thinking');
     engine.pause();
     const t0 = performance.now();
-    const ctx = { selected, attachments };
+    const ctx = { selected: mk ? mk.scene : selected, attachments, markup: mk };
+    // let the AI hear the clips: wait for any transcription still running
+    const listening = p.media.filter(m => txStatus(m.id)).map(m => m.id);
+    if (listening.length) await awaitTranscripts(p, listening, t => typing(true, t));
+    typing(true, 'Thinking');
     let res;
     try { res = await plan(p, text, ctx); } catch (e) { res = { ops: [], reply: 'Something went wrong: ' + e.message }; }
     const minWait = res.engine === 'local' ? 650 + Math.random() * 500 : 0;
@@ -127,7 +154,7 @@ export function mountVibe(root, { home, studio }) {
     const thought = ((performance.now() - t0) / 1000).toFixed(0);
     const generated = res.ops.some(o => o.op === 'generate' || o.op === 'use_media');
     const reply = res.reply || (!log.length ? HELP : generated ? GEN_INTROS[Math.floor(Math.random() * GEN_INTROS.length)] : INTROS[Math.floor(Math.random() * INTROS.length)]);
-    p.chat.push({ role: 'assistant', text: reply, edits: log, thought: Math.max(1, +thought), engine: res.engine, warning: res.warning, version: log.length ? snapshotOf(p) : null, vlabel: text.length > 38 ? text.slice(0, 38) + '…' : text, time: Date.now() });
+    p.chat.push({ role: 'assistant', text: reply, edits: log, thought: Math.max(1, +thought), engine: res.engine, engineName: res.engineName, cost: res.charged, warning: res.warning, version: log.length ? snapshotOf(p) : null, vlabel: text.length > 38 ? text.slice(0, 38) + '…' : text, time: Date.now() });
     typing(false);
     if (log.length) updateThumb();
     saveProject(p);
@@ -148,25 +175,25 @@ export function mountVibe(root, { home, studio }) {
   send.onclick = () => doSend(input.value);
   $('#quick', root).onclick = e => { const b = e.target.closest('[data-q]'); if (b) doSend(b.dataset.q); };
   function renderAtts() {
-    $('#atts', root).innerHTML = pendingAtts.map(id => { const m = mediaOf(p, id); return m ? `<div class="attach">${m.thumb ? `<img src="${m.thumb}">` : `<div class="ph">${m.type === 'audio' ? '♪' : '▶'}</div>`}<span>${esc(m.name)}</span><button data-rm="${id}">${I.x}</button></div>` : ''; }).join('');
+    $('#atts', root).innerHTML = (markup ? `<div class="attach markup-chip"><img src="${markup.img}"><span>${PEN} Scene ${markup.scene + 1}${markup.targets[0] ? ' · ' + KIND_LABEL[markup.targets[0].kind] : ''}</span><button data-rmmark title="Remove drawing">${I.x}</button></div>` : '') + pendingAtts.map(id => { const m = mediaOf(p, id); return m ? `<div class="attach">${m.thumb ? `<img src="${m.thumb}">` : `<div class="ph">${m.type === 'audio' ? '♪' : '▶'}</div>`}<span>${esc(m.name)}</span><button data-rm="${id}">${I.x}</button></div>` : ''; }).join('');
     updSend();
   }
   async function addFiles(list) {
     for (const f of list) {
       try { const m = await importFile(p, f); pendingAtts.push(m.id); } catch (e) { toast(e.message, 'error'); }
     }
-    saveProject(p); renderAtts();
+    saveProject(p); renderAtts(); ensureTranscripts(p);
   }
   $('[data-attach]', root).onclick = () => $('#file', root).click();
   $('#file', root).onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
-  $('#atts', root).onclick = e => { const b = e.target.closest('[data-rm]'); if (b) { pendingAtts.splice(pendingAtts.indexOf(b.dataset.rm), 1); renderAtts(); } };
+  $('#atts', root).onclick = e => { if (e.target.closest('[data-rmmark]')) { markup = null; renderAtts(); renderSel(); return; } const b = e.target.closest('[data-rm]'); if (b) { pendingAtts.splice(pendingAtts.indexOf(b.dataset.rm), 1); renderAtts(); } };
   const comp = $('#composer', root);
   comp.addEventListener('dragover', e => { e.preventDefault(); comp.classList.add('drag'); });
   comp.addEventListener('dragleave', () => comp.classList.remove('drag'));
   comp.addEventListener('drop', e => { e.preventDefault(); comp.classList.remove('drag'); addFiles([...e.dataTransfer.files]); });
   function renderSel() {
     $('#selpill', root).innerHTML = selected != null && scenes(p)[selected] ? `<span class="selpill">${I.cursor} Scene ${selected + 1}<button data-unsel>${I.x}</button></span>` : '';
-    input.placeholder = selected != null ? `Ask for a change to scene ${selected + 1}…` : 'Ask Zhorts…';
+    input.placeholder = markup ? `What should change in the marked ${KIND_LABEL[markup.targets[0]?.kind] || 'area'}? e.g. “make this bigger”` : selected != null ? `Ask for a change to scene ${selected + 1}…` : 'Ask Zhorts…';
   }
   $('#selpill', root).onclick = e => { if (e.target.closest('[data-unsel]')) { selected = null; renderSel(); renderStrip(); renderBoard(); } };
 
@@ -261,7 +288,7 @@ export function mountVibe(root, { home, studio }) {
   const onState = pl => { playBtn.innerHTML = pl ? I.pause : I.play; $('#bigplay', root).classList.toggle('paused', !pl); };
   const offT = engine.onTime(onTime), offS = engine.onState(onState);
   playBtn.onclick = () => engine.toggle();
-  stage.onclick = e => { if (e.target.closest('.gen-overlay')) return; engine.toggle(); };
+  stage.onclick = e => { if (drawing || e.target.closest('.gen-overlay, .draw-btn, .draw-bar')) return; engine.toggle(); };
   $('#loop', root).onclick = e => { engine.loop = !engine.loop; e.currentTarget.classList.toggle('on', engine.loop); e.currentTarget.style.color = engine.loop ? 'var(--text)' : ''; };
   const scrub = $('#scrub', root);
   scrub.onpointerdown = e => {
@@ -279,17 +306,173 @@ export function mountVibe(root, { home, studio }) {
   pname.onchange = () => commit('Rename', pp => { pp.name = pname.value.trim() || 'Untitled short'; });
   pname.onkeydown = e => { if (e.key === 'Enter') pname.blur(); };
 
+  // ---------- draw on the preview ----------
+  // Shapes are stored in frame-relative coordinates (0..1) so they survive resizes.
+  const layer = $('#drawlayer', root), lctx = layer.getContext('2d'), bar = $('#drawbar', root);
+  let drawing = false, tool = 'pen', ink = INK[0], shapes = [], cur = null;
+  function placeLayer() {
+    const r = engine.canvas.getBoundingClientRect(), sr = stage.getBoundingClientRect(), dpr = devicePixelRatio || 1;
+    Object.assign(layer.style, { left: r.left - sr.left + 'px', top: r.top - sr.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+    layer.width = Math.round(r.width * dpr); layer.height = Math.round(r.height * dpr);
+    paint();
+  }
+  function drawShapes(ctx, w, h, list) {
+    const lw = Math.max(3, Math.min(w, h) * 0.012);
+    ctx.save(); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.lineWidth = lw;
+    for (const s of list) {
+      ctx.strokeStyle = s.color; ctx.fillStyle = s.color;
+      ctx.shadowColor = 'rgba(0,0,0,.45)'; ctx.shadowBlur = lw * 1.5;
+      if (s.tool === 'pen') {
+        ctx.beginPath(); s.pts.forEach(([x, y], i) => (i ? ctx.lineTo(x * w, y * h) : ctx.moveTo(x * w, y * h))); ctx.stroke();
+      } else if (s.tool === 'box') {
+        const x = Math.min(s.a[0], s.b[0]) * w, y = Math.min(s.a[1], s.b[1]) * h, bw = Math.abs(s.b[0] - s.a[0]) * w, bh = Math.abs(s.b[1] - s.a[1]) * h;
+        ctx.beginPath(); ctx.roundRect(x, y, bw, bh, lw * 2); ctx.stroke();
+        ctx.globalAlpha = 0.12; ctx.fill(); ctx.globalAlpha = 1;
+      } else if (s.tool === 'arrow') {
+        const ax = s.a[0] * w, ay = s.a[1] * h, bx = s.b[0] * w, by = s.b[1] * h, ang = Math.atan2(by - ay, bx - ax), hl = lw * 4.5;
+        ctx.beginPath(); ctx.moveTo(ax, ay); ctx.lineTo(bx, by); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(bx, by); ctx.lineTo(bx - hl * Math.cos(ang - 0.45), by - hl * Math.sin(ang - 0.45)); ctx.lineTo(bx - hl * Math.cos(ang + 0.45), by - hl * Math.sin(ang + 0.45)); ctx.closePath(); ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+  function paint() { lctx.clearRect(0, 0, layer.width, layer.height); drawShapes(lctx, layer.width, layer.height, cur ? [...shapes, cur] : shapes); }
+  function refreshBar() {
+    bar.querySelectorAll('[data-dt]').forEach(b => b.classList.toggle('on', b.dataset.dt === tool));
+    bar.querySelectorAll('[data-dc]').forEach(b => b.classList.toggle('on', b.dataset.dc === ink));
+  }
+  function startDraw() {
+    if (drawing || busy || !scenes(p).length) return;
+    engine.pause(); drawing = true; shapes = []; cur = null;
+    stage.classList.remove('marked'); stage.classList.add('drawing'); placeLayer(); refreshBar();
+  }
+  function stopDraw() { drawing = false; shapes = []; cur = null; stage.classList.remove('drawing'); paint(); }
+  const relPt = e => { const r = layer.getBoundingClientRect(); return [clamp((e.clientX - r.left) / r.width, 0, 1), clamp((e.clientY - r.top) / r.height, 0, 1)]; };
+  layer.onpointerdown = e => {
+    if (!drawing) return;
+    e.preventDefault(); layer.setPointerCapture(e.pointerId);
+    const pt = relPt(e);
+    cur = tool === 'pen' ? { tool, color: ink, pts: [pt] } : { tool, color: ink, a: pt, b: pt };
+    stage.classList.add('marked');
+  };
+  layer.onpointermove = e => {
+    if (!cur) return;
+    const pt = relPt(e);
+    if (cur.tool === 'pen') cur.pts.push(pt); else cur.b = pt;
+    paint();
+  };
+  layer.onpointerup = () => {
+    if (!cur) return;
+    const big = cur.tool === 'pen' ? cur.pts.length > 2 : Math.hypot(cur.b[0] - cur.a[0], cur.b[1] - cur.a[1]) > 0.015;
+    if (big) shapes.push(cur);
+    cur = null; paint();
+  };
+  bar.onclick = e => {
+    const t = e.target.closest('[data-dt]'), c = e.target.closest('[data-dc]'), a = e.target.closest('[data-dact]');
+    if (t) tool = t.dataset.dt;
+    if (c) ink = c.dataset.dc;
+    if (a) ({ undo: () => { shapes.pop(); paint(); }, clear: () => { shapes = []; paint(); }, cancel: stopDraw, done: finishDraw })[a.dataset.dact]();
+    refreshBar();
+  };
+  $('#drawbtn', root).onclick = e => { e.stopPropagation(); drawing ? stopDraw() : startDraw(); };
+
+  // What did the user mark? Compare their strokes with the element boxes the engine draws at this time.
+  function shapeBox(s) {
+    if (s.tool === 'pen') { const xs = s.pts.map(q => q[0]), ys = s.pts.map(q => q[1]); return { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) }; }
+    if (s.tool === 'arrow') return { x: s.b[0] - 0.04, y: s.b[1] - 0.04, w: 0.08, h: 0.08 }; // an arrow points at its tip
+    return { x: Math.min(s.a[0], s.b[0]), y: Math.min(s.a[1], s.b[1]), w: Math.abs(s.b[0] - s.a[0]), h: Math.abs(s.b[1] - s.a[1]) };
+  }
+  function overlap(a, b) {
+    const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+    return w > 0 && h > 0 ? w * h : 0;
+  }
+  function finishDraw() {
+    if (!shapes.length) { toast('Draw on the frame first — circle, box or point at something', 'error', 2600); return; }
+    const t = engine.t;
+    let cv;
+    const raw = collectHits(() => { cv = engine.still(t, 480); });
+    const W = cv.width, H = cv.height;
+    drawShapes(cv.getContext('2d'), W, H, shapes);
+    const regions = shapes.map(shapeBox);
+    const scored = raw.map(h => {
+      const box = { x: h.x / W, y: h.y / H, w: h.w / W, h: h.h / H };
+      const area = Math.max(1e-4, box.w * box.h);
+      const s = Math.max(...regions.map(r => overlap(box, r) / Math.min(area, Math.max(1e-4, r.w * r.h))));
+      return { kind: h.kind, text: String(h.text || '').replace(/\*/g, ''), clipId: h.clipId, score: h.kind === 'background' || h.kind === 'media' ? s * 0.3 : s };
+    }).filter(h => h.score > 0.08).sort((a, b) => b.score - a.score);
+    const seen = new Set(), targets = scored.filter(h => !seen.has(h.kind + h.text) && seen.add(h.kind + h.text)).slice(0, 3).map(({ kind, text }) => ({ kind, text }));
+    const all = regions.reduce((u, r) => ({ x0: Math.min(u.x0, r.x), y0: Math.min(u.y0, r.y), x1: Math.max(u.x1, r.x + r.w), y1: Math.max(u.y1, r.y + r.h) }), { x0: 1, y0: 1, x1: 0, y1: 0 });
+    const list = scenes(p);
+    const scene = Math.max(0, list.findIndex(c => t >= c.start && t < end(c)));
+    markup = { img: cv.toDataURL('image/jpeg', 0.78), t: +t.toFixed(2), scene, targets, region: { x: +all.x0.toFixed(3), y: +all.y0.toFixed(3), w: +(all.x1 - all.x0).toFixed(3), h: +(all.y1 - all.y0).toFixed(3) } };
+    stopDraw();
+    selected = scene;
+    renderAtts(); renderSel(); renderStrip();
+    input.focus();
+  }
+  const onResize = () => { if (drawing) placeLayer(); };
+  addEventListener('resize', onResize);
+
   function renderAll() {
     engine.refresh();
     root.querySelectorAll('#aspects button').forEach(b => b.classList.toggle('on', b.dataset.a === p.settings.aspect));
-    $('#engine-tag', root).textContent = aiSettings.get().key ? '● Claude' : 'Built-in AI';
+    renderEngineTag();
     if (document.activeElement !== pname) pname.value = p.name;
     renderStrip(); renderBoard(); renderSel(); onTime(engine.t);
   }
+  function renderEngineTag() {
+    const c = claudeMode() === 'server' ? creditsNow() : null;
+    const tag = $('#engine-tag', root);
+    tag.textContent = (claudeMode() ? '● ' + aiName() : 'Built-in AI') + (c ? ` · ${fmtCredits(c.total)} credits` : '');
+    tag.title = c ? `${fmtCredits(c.monthly)} of ${fmtCredits(c.allowance)} monthly credits left${Number(c.extra) ? ` + ${fmtCredits(c.extra)} extra` : ''}. Refills ${c.resets_on}.` : '';
+    tag.classList.toggle('low', !!c && Number(c.total) < 5);
+  }
+  const offCredits = onCredits(renderEngineTag);
+
+  // ---------- transcripts of the user's clips ----------
+  const mmss = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+  function renderTx() {
+    const rows = p.media.filter(m => (m.type === 'video' || m.type === 'audio') && (txStatus(m.id) || (m.transcript && m.transcript.status !== 'none'))).slice(-3);
+    $('#tx', root).innerHTML = rows.map(m => {
+      const s = txStatus(m.id), t = m.transcript;
+      const name = `<span class="tx-name" title="${esc(m.name)}">${esc(m.name)}</span>`;
+      if (s) {
+        const how = s.engine === 'deepseek' ? 'DeepSeek' : s.engine === 'whisper' ? 'Whisper, in your browser' : '';
+        const what = s.phase === 'download' ? `Loading the speech model${s.size ? ` · ${Math.round(s.loaded / 1e6)} of ${Math.round(s.size / 1e6)} MB` : ''} (first time only)` : s.phase === 'decode' ? 'Reading the audio…' : `Transcribing${s.total ? ` ${Math.round(s.done / s.total * 100)}%` : '…'}`;
+        return `<div class="tx-row busy"><span class="tx-ic">${MIC}</span>${name}<span class="tx-what">${what}${how ? ` · ${how}` : ''}</span></div>`;
+      }
+      if (t.status === 'error') return `<div class="tx-row err"><span class="tx-ic">!</span>${name}<span class="tx-what" title="${esc(t.message || '')}">Couldn’t transcribe${t.code === 'no_credits' ? ' (out of credits)' : ''}</span><button class="tx-btn" data-tx-retry="${m.id}">Retry</button></div>`;
+      const langSel = `<select class="tx-lang" data-tx-lang="${m.id}" title="Spoken language: change it to transcribe again">${Object.entries(SPEECH_LANGS).map(([k, v]) => `<option value="${k}" ${k === (t.lang || 'auto') ? 'selected' : ''}>${v}</option>`).join('')}</select>`;
+      return `<div class="tx-row"><span class="tx-ic ok">${I.check}</span>${name}<span class="tx-what">${t.segments.length ? `${mmss(t.seconds || 0)} of speech` : 'No speech found'}${t.engine === 'deepseek' && t.credits ? ` · ${fmtCredits(t.credits)} credits` : ''}</span>${langSel}${t.segments.length ? `<button class="tx-btn" data-tx-view="${m.id}">Text</button>` : ''}</div>`;
+    }).join('');
+  }
+  $('#tx', root).addEventListener('change', e => {
+    const sel = e.target.closest('[data-tx-lang]'); if (!sel) return;
+    retranscribe(p, sel.dataset.txLang, sel.value); renderTx();
+  });
+  $('#tx', root).addEventListener('click', e => {
+    const r = e.target.closest('[data-tx-retry]');
+    if (r) { const m = mediaOf(p, r.dataset.txRetry); retranscribe(p, m.id, m.transcript?.lang || p.settings.speechLang || 'auto'); renderTx(); return; }
+    const v = e.target.closest('[data-tx-view]'); if (!v) return;
+    const m = mediaOf(p, v.dataset.txView);
+    modal(`<h3 style="margin:0 0 4px">${esc(m.name)}</h3><p style="margin:0 0 12px;color:var(--dim);font-size:13px">Transcript · ${SPEECH_LANGS[m.transcript.lang] || 'Auto-detected'} · ${m.transcript.engine === 'deepseek' ? 'DeepSeek' : 'Whisper (in your browser)'}. Ask Zhorts things like “cut it to the best 30 seconds” or “remove the ums”.</p>
+      <div class="tx-full">${m.transcript.segments.map(s => `<p><span>${mmss(s.start)}</span>${esc(s.text)}</p>`).join('')}</div>
+      <div style="display:flex;justify-content:flex-end;margin-top:14px"><button class="btn" data-close>Close</button></div>`, { width: 560 });
+  });
+  const offTx = bus.on('transcript', renderTx);
+  renderTx();
+  ensureTranscripts(p);
   const offChange = bus.on('change', () => { renderAll(); const s = $('#saved', root); s.textContent = 'Saving…'; setTimeout(() => (s.textContent = 'Auto-saved'), 600); });
 
   const onKey = e => {
     if (e.target.closest('input,textarea,select')) return;
+    if (drawing) {
+      if (e.key === 'Escape') { e.preventDefault(); stopDraw(); }
+      else if ((e.metaKey || e.ctrlKey) && e.key === 'z') { e.preventDefault(); shapes.pop(); paint(); }
+      else if (e.key === 'Enter') { e.preventDefault(); finishDraw(); }
+      return;
+    }
+    if (e.key.toLowerCase() === 'd' && !e.metaKey && !e.ctrlKey && view === 'preview') { e.preventDefault(); startDraw(); return; }
     if (e.code === 'Space') { e.preventDefault(); engine.toggle(); }
     if ((e.metaKey || e.ctrlKey) && e.key === 'z') { e.preventDefault(); const l = undo(); toast(l ? 'Undid: ' + l : 'Nothing to undo'); }
   };
@@ -299,9 +482,9 @@ export function mountVibe(root, { home, studio }) {
   (document.fonts?.ready || Promise.resolve()).then(() => { engine.draw(); renderStrip(); });
 
   // a prompt handed over from the landing page
-  const pend = sessionStorage.getItem('zhorts.pending.' + p.id);
-  if (pend) { sessionStorage.removeItem('zhorts.pending.' + p.id); const { text, attachments } = JSON.parse(pend); setTimeout(() => doSend(text, attachments || []), 250); }
+  const pend = localStorage.getItem('zhorts.pending.' + p.id);
+  if (pend) { localStorage.removeItem('zhorts.pending.' + p.id); const { text, attachments } = JSON.parse(pend); setTimeout(() => doSend(text, attachments || []), 250); }
   else setTimeout(() => input.focus(), 50);
 
-  return () => { offT(); offS(); offChange(); removeEventListener('keydown', onKey); engine.pause(); };
+  return () => { offT(); offS(); offChange(); offCredits(); offTx(); removeEventListener('keydown', onKey); removeEventListener('resize', onResize); engine.pause(); };
 }

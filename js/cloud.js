@@ -1,0 +1,185 @@
+// Accounts and cloud sync via Supabase.
+// Projects stay cached in localStorage (fast, works offline); when signed in, every save is
+// also pushed to the `projects` table and imported clips to the private `media` bucket.
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
+import { cloudHooks, allLocalProjects, loadProject, putLocalProject, saveProjectNow, deleteProject } from './store.js';
+import { toast } from './util.js';
+
+export const cloudEnabled = !!(SUPABASE_URL && SUPABASE_ANON_KEY);
+const AFTER_LOGIN = 'zhorts.afterLogin';
+
+let sb = null, session = null;
+const listeners = new Set();
+
+export const user = () => session?.user || null;
+
+// ---- AI credits (balance lives in Supabase; see supabase/migrations/0002_credits.sql)
+let credits = null;
+const creditListeners = new Set();
+export const creditsNow = () => credits;
+export function onCredits(fn) { creditListeners.add(fn); return () => creditListeners.delete(fn); }
+const emitCredits = () => creditListeners.forEach(f => { try { f(credits); } catch (e) { console.warn(e); } });
+export async function refreshCredits() {
+  if (!sb || !user()) { credits = null; emitCredits(); return null; }
+  const { data, error } = await sb.rpc('my_credits');
+  if (error) console.warn('credits', error); else { credits = data; emitCredits(); }
+  return credits;
+}
+function setBalance(b) {
+  if (!b || credits == null) return refreshCredits();
+  credits = { ...credits, monthly: b.monthly, extra: b.extra, total: b.total };
+  emitCredits();
+}
+export const fmtCredits = n => { const v = Number(n) || 0; return Math.abs(v) >= 100 ? Math.round(v).toLocaleString() : (Math.round(v * 10) / 10).toLocaleString(); };
+export function onAuthChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
+const emit = () => listeners.forEach(f => { try { f(user()); } catch (e) { console.warn(e); } });
+
+// Where Supabase sends people back to after a magic link / Google sign-in.
+const redirectURL = () => location.origin + location.pathname;
+
+export async function initCloud() {
+  if (!cloudEnabled) return;
+  try {
+    const { createClient } = await import('https://esm.sh/@supabase/supabase-js@2');
+    // PKCE puts the login code in ?code= (not the #hash), so it doesn't clash with the hash router.
+    sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { flowType: 'pkce', detectSessionInUrl: true, persistSession: true, storageKey: 'zhorts.auth' } });
+    const params = new URLSearchParams(location.search);
+    const urlError = params.get('error_description') || params.get('error');
+    const { data } = await sb.auth.getSession(); // also finishes a login that just redirected back
+    session = data.session;
+    if (location.search) history.replaceState(null, '', location.pathname + location.hash);
+    if (urlError) toast('Sign-in failed: ' + urlError, 'error', 5000);
+    installHooks();
+    sb.auth.onAuthStateChange((event, s) => {
+      const before = session?.user?.id;
+      session = s;
+      if (s?.user?.id !== before) { if (s) { afterSignIn(); refreshCredits(); } else { credits = null; emitCredits(); } emit(); }
+    });
+    if (session) { await afterSignIn(); refreshCredits(); }
+  } catch (e) {
+    console.warn('Cloud unavailable, working locally', e);
+    sb = null;
+  }
+}
+
+// ---------------------------------------------------------------- sign in / out
+export async function signInWithEmail(email) {
+  const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: redirectURL() } });
+  if (error) throw error;
+}
+export async function signInWithGoogle() {
+  const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: redirectURL() } });
+  if (error) throw error;
+}
+export async function signOut() {
+  const uid = user()?.id;
+  await sb?.auth.signOut();
+  session = null;
+  credits = null; emitCredits();
+  // Don't leave someone's projects behind on a shared computer: they live in the cloud.
+  for (const x of allLocalProjects()) if (x.owner && x.owner === uid) deleteProject(x.id, { local: true });
+  emit();
+}
+export function rememberAfterLogin(hash) { localStorage.setItem(AFTER_LOGIN, hash); }
+function takeAfterLogin() { const h = localStorage.getItem(AFTER_LOGIN); localStorage.removeItem(AFTER_LOGIN); return h; }
+
+// ---------------------------------------------------------------- sync
+let warned = false;
+const syncError = (what, e) => {
+  console.warn(what, e);
+  if (!warned) { warned = true; toast(`Couldn't sync to your account (${e.message || e}). Your work is saved on this device.`, 'error', 5000); }
+};
+
+async function afterSignIn() {
+  const uid = user()?.id; if (!uid) return;
+  try {
+    // 1. Drafts made on this device before signing in become this person's projects.
+    for (const x of allLocalProjects()) {
+      if (x.owner) continue;
+      const p = loadProject(x.id); if (!p) continue;
+      p.owner = uid; saveProjectNow(p);
+      for (const m of p.media) uploadStoredMedia(p, m.id);
+    }
+    // 2. Pull everything from the account; the newer copy wins.
+    const { data, error } = await sb.from('projects').select('id, data, updated_at');
+    if (error) throw error;
+    const cloudIds = new Set();
+    for (const row of data) {
+      cloudIds.add(row.id);
+      const local = loadProject(row.id);
+      const cloudTime = new Date(row.updated_at).getTime();
+      if (!local || cloudTime > (local.updatedAt || 0) + 1000) putLocalProject({ ...row.data, owner: uid, updatedAt: cloudTime });
+      else if ((local.updatedAt || 0) > cloudTime + 1000) push(local);
+    }
+    // 3. Anything of theirs that never reached the cloud (edited offline) goes up.
+    for (const x of allLocalProjects()) if (x.owner === uid && !cloudIds.has(x.id)) { const p = loadProject(x.id); if (p) push(p); }
+    emit();
+    const next = takeAfterLogin();
+    if (next && location.hash !== next) location.hash = next;
+  } catch (e) { syncError('sync on sign-in failed', e); }
+}
+
+const pushTimers = {}, deleted = new Set();
+function push(p) {
+  const uid = user()?.id;
+  if (!sb || !uid || (p.owner && p.owner !== uid) || deleted.has(p.id)) return;
+  clearTimeout(pushTimers[p.id]);
+  pushTimers[p.id] = setTimeout(async () => {
+    const { error } = await sb.from('projects').upsert({ id: p.id, user_id: uid, name: p.name, data: p, thumb: p.thumb || null, updated_at: new Date(p.updatedAt || Date.now()).toISOString() });
+    if (error) syncError('save failed', error);
+  }, 1200);
+}
+
+const mediaPath = (owner, id) => `${owner}/${id}`;
+async function uploadMedia(p, id, file) {
+  const uid = user()?.id; if (!sb || !uid) return;
+  const { error } = await sb.storage.from('media').upload(mediaPath(uid, id), file, { upsert: true, contentType: file.type || 'application/octet-stream' });
+  if (error) {
+    const big = /size|large|exceed/i.test(error.message || '');
+    toast(big ? `“${file.name}” is too big for cloud storage, so it's kept on this device only.` : `Couldn't upload “${file.name}”; it's kept on this device.`, 'error', 5000);
+    console.warn('media upload failed', error);
+  }
+}
+async function uploadStoredMedia(p, id) {
+  const { mediaStore } = await import('./store.js');
+  const blob = await mediaStore.get(id);
+  const m = p.media.find(x => x.id === id);
+  if (blob) uploadMedia(p, id, new File([blob], m?.name || id, { type: blob.type }));
+}
+
+function installHooks() {
+  cloudHooks.uid = () => user()?.id || null;
+  cloudHooks.onSave = p => push(p);
+  cloudHooks.onMedia = (p, id, file) => uploadMedia(p, id, file);
+  cloudHooks.onDelete = async (id, mediaIds, owner) => {
+    clearTimeout(pushTimers[id]); deleted.add(id); // a save still queued must not bring it back
+    const uid = user()?.id; if (!sb || !uid || (owner && owner !== uid)) return;
+    const { error } = await sb.from('projects').delete().eq('id', id);
+    if (error) return syncError('delete failed', error);
+    if (mediaIds.length) await sb.storage.from('media').remove(mediaIds.map(m => mediaPath(uid, m)));
+  };
+  cloudHooks.fetchMedia = async (p, m) => {
+    const uid = user()?.id; if (!sb || !uid) return null;
+    const { data, error } = await sb.storage.from('media').download(mediaPath(p.owner || uid, m.id));
+    return error ? null : data;
+  };
+}
+
+// ---------------------------------------------------------------- AI through the server
+// Provider keys live in the `ai` Edge Function (DeepSeek or Claude), never in the browser.
+export const serverAIAvailable = () => !!(sb && user());
+async function callAI(options) {
+  const { data, error } = await sb.functions.invoke('ai', options);
+  if (error) {
+    let msg = error.message, j = null;
+    try { j = await error.context?.json?.(); if (j?.error) msg = j.error; } catch {}
+    if (j?.credits?.balance) setBalance(j.credits.balance);
+    else if (j?.code === 'no_credits') refreshCredits();
+    throw Object.assign(new Error(msg), { code: j?.code });
+  }
+  setBalance(data?.credits?.balance);
+  return data;
+}
+export const invokeAI = body => callAI({ body });
+// One speech segment (16 kHz mono WAV, ≤ 2 min) → { text, duration_ms, credits }
+export const transcribeAudio = wav => callAI({ body: wav, headers: { 'x-zhorts-action': 'transcribe', 'Content-Type': 'audio/wav' } });
