@@ -102,7 +102,7 @@ function writeScript(text, topic, n, secs) {
   const custom = quoted.length >= 2 ? quoted : bullets.length >= 3 ? bullets.slice(1) : null;
   const out = [];
   const hook = promo ? `Meet *${cap(topic)}*` : howto ? `How to *${topic.replace(/^how to\s+/i, '')}*` : pick(HOOKS, seed)(topic).replace('60 seconds', `${Math.round(secs)} seconds`);
-  out.push({ headline: hook, sub: promo ? 'The upgrade you didn\'t know you needed.' : '', kicker: promo ? 'New' : '', emoji, voiceover: hook.replace(/\*/g, '') + (promo ? '. The upgrade you didn\'t know you needed.' : '. Here\'s what you need to know.') });
+  out.push({ headline: hook, sub: promo ? 'The upgrade you didn\'t know you needed.' : '', kicker: promo ? 'New' : '', emoji: /\bemojis?\b/.test(lower) ? emoji : '', voiceover: hook.replace(/\*/g, '') + (promo ? '. The upgrade you didn\'t know you needed.' : '. Here\'s what you need to know.') });
   const body = custom || [];
   const bank = promo ? PROMO_POINTS : POINTS;
   const count = custom ? custom.length : n - 2;

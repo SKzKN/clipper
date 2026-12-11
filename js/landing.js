@@ -36,8 +36,7 @@ export function mountLanding(root, { open }) {
     <div class="landing-glow"></div>
     ${headerHTML()}
     <section class="hero">
-      <div class="pill">Vibe editing is here <span>New</span></div>
-      <h1>Edit something <span class="logo-inline">${LOGO_SVG(56)}<span class="wordmark" style="font-size:inherit"><b>Z</b>horts</span></span></h1>
+      <h1>Edit something Zhorts</h1>
       <p class="sub">Create shorts and videos by chatting with AI</p>
       <div class="prompt-box" id="pb">
         <div class="attach-list" id="atts"></div>
@@ -61,7 +60,7 @@ export function mountLanding(root, { open }) {
     </section>
     <section class="section" id="templates" style="padding-top:0">
       <div class="section-card">
-        <div class="row"><h2>From the community</h2><div class="spacer"></div><span style="color:var(--dim);font-size:13px">Click a template to remix it</span></div>
+        <div class="row"><h2>Templates</h2><div class="spacer"></div><span style="color:var(--dim);font-size:13px">Opens as a new project you can change</span></div>
         <div class="grid" id="tpl"></div>
       </div>
     </section>
@@ -130,7 +129,7 @@ export function mountLanding(root, { open }) {
 
   // templates (thumbnails rendered by the real engine)
   const tpl = $('#tpl', root);
-  tpl.innerHTML = TEMPLATES.map((t, i) => `<div class="card" data-tpl="${i}"><div class="thumb" id="tt${i}"></div><div class="meta"><div class="av">${esc(t.by[0].toUpperCase())}</div><div style="min-width:0"><b>${esc(t.title)}</b><small>@${t.by} · ${STYLES[t.style].name} · ${t.aspect}</small></div></div></div>`).join('');
+  tpl.innerHTML = TEMPLATES.map((t, i) => `<div class="card" data-tpl="${i}"><div class="thumb" id="tt${i}"></div><div class="meta"><div style="min-width:0"><b>${esc(t.title)}</b><small>${STYLES[t.style].name} · ${t.aspect}</small></div></div></div>`).join('');
   const draw = () => TEMPLATES.forEach((t, i) => { const url = templateThumb(t); const el = $('#tt' + i, root); if (el) el.innerHTML = `<div class="bgblur" style="background-image:url(${url})"></div><img src="${url}">`; });
   (document.fonts?.ready || Promise.resolve()).then(() => setTimeout(draw, 30));
   tpl.onclick = e => { const c = e.target.closest('[data-tpl]'); if (!c) return; const t = TEMPLATES[+c.dataset.tpl]; create(t.prompt, { style: t.style, aspect: t.aspect }); };
