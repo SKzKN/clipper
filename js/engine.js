@@ -380,9 +380,15 @@ export class Engine {
       src.connect(g); g.connect(this.trackGain(c.trackId)); rec.g = g;
     } catch (e) { console.warn(e); }
   }
+  // The time to show. At the very end of the edit nothing is on screen, so a stopped
+  // player holds the last frame instead of going black.
+  viewT() {
+    const d = this.duration();
+    return !this.playing && d > 0 && this.t >= d - 1e-6 ? Math.max(0, d - 1 / (this.p.settings.fps || 30)) : this.t;
+  }
   sync() {
     if (!this.p) return;
-    const t = this.t;
+    const t = this.viewT();
     for (const c of this.p.clips) {
       if (c.type !== 'video' && c.type !== 'audio') continue;
       const active = t >= c.start && t < end(c) && !c.disabled;
@@ -464,7 +470,7 @@ export class Engine {
   step(frames) { this.pause(); this.seek(Math.round(this.t * this.p.settings.fps + frames) / this.p.settings.fps); }
 
   // ---------- drawing ----------
-  draw() { if (this.p) this.renderFrame(this.ctx, this.canvas.width, this.canvas.height, this.t); }
+  draw() { if (this.p) this.renderFrame(this.ctx, this.canvas.width, this.canvas.height, this.viewT()); }
   layer(key, W, H) {
     const k = `${key}${W}x${H}`;
     let c = this.layers[k];
