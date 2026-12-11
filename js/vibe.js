@@ -2,7 +2,7 @@
 import { LOGO_SVG, esc, fmt, toast, $, bus, clamp } from './util.js';
 import { S, commit, undo, scenes, end, ASPECTS, STYLES, importFile, saveProject, snapshotOf, restoreSnapshot, mediaOf, canvasSize } from './store.js';
 import { engine } from './engine.js';
-import { plan, applyOps, HELP, SUGGESTIONS, aiSettings, finalize } from './ai.js';
+import { plan, applyOps, HELP, HELP_SHORT, SUGGESTIONS, aiSettings, finalize } from './ai.js';
 import { I, openSettings, exportMenu } from './ui.js';
 
 const INTROS = ['Done! Here’s what I changed:', 'Here you go — I updated your video:', 'All set. Changes:', 'Nice idea. I made these edits:'];
@@ -126,7 +126,8 @@ export function mountVibe(root, { home, studio }) {
     }
     const thought = ((performance.now() - t0) / 1000).toFixed(0);
     const generated = res.ops.some(o => o.op === 'generate' || o.op === 'use_media');
-    const reply = res.reply || (!log.length ? HELP : generated ? GEN_INTROS[Math.floor(Math.random() * GEN_INTROS.length)] : INTROS[Math.floor(Math.random() * INTROS.length)]);
+    const helpedBefore = p.chat.some(m => m.role === 'assistant' && m.text === HELP);
+    const reply = res.reply || (!log.length ? (helpedBefore ? HELP_SHORT : HELP) : generated ? GEN_INTROS[Math.floor(Math.random() * GEN_INTROS.length)] : INTROS[Math.floor(Math.random() * INTROS.length)]);
     p.chat.push({ role: 'assistant', text: reply, edits: log, thought: Math.max(1, +thought), engine: res.engine, warning: res.warning, version: log.length ? snapshotOf(p) : null, vlabel: text.length > 38 ? text.slice(0, 38) + '…' : text, time: Date.now() });
     typing(false);
     if (log.length) updateThumb();
@@ -219,7 +220,7 @@ export function mountVibe(root, { home, studio }) {
         <div class="bthumb" data-seek="${i}"><img src="${engine.still(c.start + Math.min(1.2, c.duration * 0.6), 180).toDataURL('image/jpeg', .8)}"></div>
         <div class="bf">
           <div class="hd"><b style="color:var(--text)">Scene ${i + 1}</b> · <input type="number" step="0.1" min="0.5" value="${c.duration.toFixed(1)}" data-f="duration" style="width:62px;padding:2px 6px"> s<div class="spacer"></div>${c.type !== 'scene' ? esc(c.name) : ''}</div>
-          ${c.scene ? `<input class="h" value="${esc(c.scene.headline)}" data-f="headline" placeholder="Headline (wrap a *word* to accent it)">
+          ${c.scene ? `<input class="h" value="${esc(c.scene.headline)}" data-f="headline" placeholder="Headline (wrap a *word* to accent it)" title="Words wrapped in *stars* get the accent colour">
           <input value="${esc(c.scene.sub)}" data-f="sub" placeholder="Subtitle">
           <textarea rows="2" data-f="voiceover" placeholder="Voiceover / captions">${esc(c.scene.voiceover)}</textarea>` : `<textarea rows="2" data-f="caption" placeholder="Caption for this clip">${esc(c.caption || '')}</textarea>`}
         </div>
