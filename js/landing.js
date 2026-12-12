@@ -2,6 +2,7 @@
 import { LOGO_SVG, WORDMARK, esc, timeAgo, toast, $ } from './util.js';
 import { newProject, saveProjectNow, listProjects, deleteProject, importFile, ASPECTS, STYLES } from './store.js';
 import { I, openSettings } from './ui.js';
+import { LIBRARY } from './style-library.js';
 import { Engine } from './engine.js';
 import { localPlan, applyOps } from './ai.js';
 import { headerHTML, bindHeader, footerHTML } from './marketing.js';
@@ -44,7 +45,7 @@ export function mountLanding(root, { open }) {
         <div class="prompt-actions">
           <button class="round" title="Attach clips, photos or audio" data-attach>${I.plus}</button>
           <select class="chip" id="aspect">${Object.entries(ASPECTS).map(([k, a]) => `<option value="${k}">${k} ${a.label.split(' ')[0]}</option>`).join('')}</select>
-          <select class="chip" id="style"><option value="">Auto style</option>${Object.entries(STYLES).map(([k, s]) => `<option value="${k}">${s.name}</option>`).join('')}</select>
+          <select class="chip" id="style"><option value="">Auto style</option>${Object.entries(STYLES).filter(([, s]) => !s.kit).map(([k, s]) => `<option value="${k}">${s.name}</option>`).join('')}${Object.entries(STYLES).some(([, s]) => s.kit && !s.kit.library) ? `<optgroup label="Client styles">${Object.entries(STYLES).filter(([, s]) => s.kit && !s.kit.library).map(([k, s]) => `<option value="${k}">${s.name}</option>`).join('')}</optgroup>` : ''}<optgroup label="Style library">${LIBRARY.map(k => `<option value="${k.id}">${k.name}</option>`).join('')}</optgroup></select>
           <div class="spacer"></div>
           <button class="send" id="go" disabled title="Create">${I.up}</button>
         </div>
@@ -97,7 +98,7 @@ export function mountLanding(root, { open }) {
     let prompt = text || 'Make a short from my clips';
     if (st && !new RegExp(STYLES[st].name, 'i').test(prompt)) prompt += ` (${STYLES[st].name.toLowerCase()} style)`;
     saveProjectNow(p);
-    sessionStorage.setItem('zhorts.pending.' + p.id, JSON.stringify({ text: prompt, attachments: ids }));
+    localStorage.setItem('zhorts.pending.' + p.id, JSON.stringify({ text: prompt, attachments: ids }));
     open(p.id);
   }
   go.onclick = () => create();

@@ -1,5 +1,7 @@
 // Project model, persistence (localStorage + IndexedDB for media), undo/redo
 import { uid, bus, snapFrame } from './util.js';
+import { normalizeKit, kitStyle, loadFonts } from './graphics.js';
+import { LIBRARY } from './style-library.js';
 
 export const ASPECTS = {
   '9:16': { w: 1080, h: 1920, label: 'Vertical 9:16' },
@@ -9,6 +11,12 @@ export const ASPECTS = {
 };
 
 export const STYLES = {
+  // Editorial "paper" look: pioneerlands.org paper, ink, one red accent, Source Serif + IBM Plex. Graphics sit with the speaker.
+  brief: {
+    name: 'Brief', font: '"Source Serif 4", Georgia, serif', weight: 800, upper: false,
+    palettes: [['#FBFAF6', '#F3F0E9', '#C9281D']],
+    text: '#161614', accent: '#C9281D', grain: 0, transition: 'cut', mood: 'dark', pace: 1, caption: 'block', light: true, paper: true, noMusic: true,
+  },
   dreamy: {
     name: 'Dreamy', font: 'Inter, "Helvetica Neue", Arial, sans-serif', weight: 800, upper: false,
     palettes: [['#120f2e', '#ff5fa2', '#ff9a4d'], ['#0f1636', '#5b8cff', '#ff5fa2'], ['#1a1033', '#a06bff', '#ffb36b'], ['#0d1b2a', '#3fc1ff', '#ff7ab6']],
@@ -53,7 +61,7 @@ export const LOOKS = {
 
 export const MOODS = { chill: 'Chill', upbeat: 'Upbeat', epic: 'Epic', dark: 'Dark', lofi: 'Lo-fi' };
 export const TRANSITIONS = { cut: 'Cut', cross: 'Cross Dissolve', dip: 'Dip to Black', whip: 'Whip Pan', zoom: 'Zoom' };
-export const CAPTION_STYLES = { bold: 'Bold pop', karaoke: 'Karaoke box', minimal: 'Minimal', neon: 'Neon glow' };
+export const CAPTION_STYLES = { block: 'Ink block', bold: 'Bold pop', karaoke: 'Karaoke box', minimal: 'Minimal', neon: 'Neon glow' };
 
 export const defaultTransform = () => ({ x: 0, y: 0, scale: 1, rotation: 0, opacity: 1 });
 export const defaultColor = () => ({
@@ -109,22 +117,86 @@ const PKEY = id => 'zhorts.p.' + id;
   } catch {}
 })();
 
-export function listProjects() {
+// ---------- client styles ("kits") ----------
+// The AI designs a style for each new client from their first video; it is kept in the project (p.kit) and in a
+// per-account library so the same client's next videos reuse it.
+const KITS = () => 'zhorts.kits.' + (cloudHooks.uid() || 'local');
+export function listKits() { try { return JSON.parse(localStorage.getItem(KITS()) || '[]'); } catch { return []; } }
+export function kitById(id) { return listKits().find(k => k.id === id) || null; }
+export function saveKit(raw) {
+  const k = normalizeKit(raw);
+  k.id ||= 'kit_' + uid().replace(/[^a-z0-9]/gi, '').slice(0, 8).toLowerCase();
+  k.created ||= Date.now();
+  const list = listKits().filter(x => x.id !== k.id);
+  list.unshift(k);
+  try { localStorage.setItem(KITS(), JSON.stringify(list.slice(0, 60))); } catch {}
+  registerKit(k);
+  return k;
+}
+export function deleteKit(id) { try { localStorage.setItem(KITS(), JSON.stringify(listKits().filter(k => k.id !== id))); } catch {} }
+// make a kit usable everywhere a built-in style is (STYLES[id]) and fetch its fonts
+export function registerKit(k) {
+  if (!k?.id) return null;
+  STYLES[k.id] = kitStyle(k);
+  loadFonts([k.fonts.head, k.fonts.body, k.fonts.label, k.caption?.font].filter(Boolean)).then(() => bus.emit('fonts'));
+  return k.id;
+}
+setTimeout(() => { try { listKits().forEach(registerKit); } catch {} }, 0);
+// the style library: listed like built-in styles; fonts load when a project actually uses one
+setTimeout(() => LIBRARY.forEach(k => { STYLES[k.id] ||= kitStyle(k); }), 0);
+// keep p.kit in step with p.settings.style when that style is a kit (library or client)
+export function adoptStyle(p) {
+  const k = STYLES[p.settings.style]?.kit;
+  if (k) { p.kit = k; registerKit(k); } else delete p.kit;
+}
+
+// Cloud sync plugs in here (js/cloud.js). Without it everything stays on this device.
+export const cloudHooks = {
+  uid: () => null,      // signed-in user id, or null
+  onSave: null,         // (project) after a local save
+  onDelete: null,       // (id, mediaIds, owner) after a local delete
+  onMedia: null,        // (project, mediaId, file) after an import
+  fetchMedia: null,     // (project, media) -> Blob | null, for clips not on this device
+};
+
+function readIndex() {
   try { return JSON.parse(localStorage.getItem(IDX) || '[]'); } catch { return []; }
 }
+// Projects the current person may see: their own, plus drafts nobody owns yet.
+export function listProjects() {
+  const uid = cloudHooks.uid();
+  return readIndex().filter(x => !x.owner || x.owner === uid);
+}
+export function allLocalProjects() { return readIndex(); }
 function writeIndex(list) { localStorage.setItem(IDX, JSON.stringify(list)); }
+const indexEntry = p => ({ id: p.id, name: p.name, updatedAt: p.updatedAt, aspect: p.settings.aspect, thumb: p.thumb || null, owner: p.owner || null });
 
+// Several tabs can hold the same project. A tab only writes when it has changes of its own, so an
+// old tab left open can never put its stale copy over newer work saved elsewhere.
+const seenAt = new WeakMap(), dirty = new WeakSet();
+export const isDirty = p => dirty.has(p);
 export function loadProject(id) {
-  try { const p = JSON.parse(localStorage.getItem(PKEY(id))); return p ? migrate(p) : null; } catch { return null; }
+  try { const p = JSON.parse(localStorage.getItem(PKEY(id))); if (!p) return null; migrate(p); seenAt.set(p, p.updatedAt || 0); return p; } catch { return null; }
 }
 function migrate(p) {
   p.markers ||= []; p.chat ||= []; p.media ||= [];
+  if (p.kit) registerKit(p.kit);
   p.clips.forEach(c => { c.keyframes ||= {}; c.color ||= defaultColor(); c.color.wheels ||= defaultColor().wheels; c.transform ||= defaultTransform(); });
   return p;
 }
 
 export function saveProjectNow(p) {
+  const stored = readIndex().find(x => x.id === p.id)?.updatedAt || 0;
+  if (!dirty.has(p) && seenAt.has(p) && stored > seenAt.get(p)) return; // newer copy saved by another tab; we changed nothing
   p.updatedAt = Date.now();
+  seenAt.set(p, p.updatedAt); dirty.delete(p);
+  p.owner ||= cloudHooks.uid() || null;
+  writeLocal(p);
+  cloudHooks.onSave?.(p);
+}
+// Write a project to this device only (used when pulling from the cloud).
+export function putLocalProject(p) { writeLocal(p); }
+function writeLocal(p) {
   const data = JSON.stringify(p);
   try {
     localStorage.setItem(PKEY(p.id), data);
@@ -133,18 +205,20 @@ export function saveProjectNow(p) {
     p.chat.forEach((m, i) => { if (i < p.chat.length - 6) delete m.version; });
     try { localStorage.setItem(PKEY(p.id), JSON.stringify(p)); } catch { console.warn('save failed', e); }
   }
-  const list = listProjects().filter(x => x.id !== p.id);
-  list.unshift({ id: p.id, name: p.name, updatedAt: p.updatedAt, aspect: p.settings.aspect, thumb: p.thumb || null });
+  const list = readIndex().filter(x => x.id !== p.id);
+  list.unshift(indexEntry(p));
+  list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   writeIndex(list);
 }
 let saveTimer;
-export function saveProject(p) { clearTimeout(saveTimer); saveTimer = setTimeout(() => saveProjectNow(p), 300); }
+export function saveProject(p) { dirty.add(p); clearTimeout(saveTimer); saveTimer = setTimeout(() => saveProjectNow(p), 300); }
 
-export function deleteProject(id) {
+export function deleteProject(id, { local = false } = {}) {
   const p = loadProject(id);
   p?.media.forEach(m => mediaStore.del(m.id));
   localStorage.removeItem(PKEY(id));
-  writeIndex(listProjects().filter(x => x.id !== id));
+  writeIndex(readIndex().filter(x => x.id !== id));
+  if (!local) cloudHooks.onDelete?.(id, p?.media.map(m => m.id) || [], p?.owner || null);
 }
 
 // ---------- IndexedDB media blobs ----------
@@ -168,7 +242,11 @@ export const mediaURL = {};
 export async function hydrateMedia(p) {
   await Promise.all(p.media.map(async m => {
     if (mediaURL[m.id]) return;
-    const blob = await mediaStore.get(m.id);
+    let blob = await mediaStore.get(m.id);
+    if (!blob && cloudHooks.fetchMedia) {
+      blob = await cloudHooks.fetchMedia(p, m).catch(() => null);
+      if (blob) await mediaStore.put(m.id, blob);
+    }
     if (blob) mediaURL[m.id] = URL.createObjectURL(blob);
   }));
 }
@@ -178,6 +256,7 @@ export async function importFile(p, file) {
   if (!type) throw new Error('Unsupported file: ' + file.name);
   const id = uid('m');
   await mediaStore.put(id, file);
+  cloudHooks.onMedia?.(p, id, file);
   const url = URL.createObjectURL(file);
   mediaURL[id] = url;
   const meta = { id, name: file.name, type, duration: 5, width: 0, height: 0, hasAudio: type !== 'image', thumb: null, size: file.size, addedAt: Date.now() };

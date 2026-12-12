@@ -1,0 +1,290 @@
+// Zhorts AI editor, server side. API keys never reach the browser.
+// Every request is billed in credits: real API cost × CREDIT_MARGIN, where 1 credit = $0.01 to the user
+// (so at 10× one credit covers $0.001 of API cost). See supabase/migrations/0002_credits.sql.
+//
+// Secrets (Supabase → Edge Functions → Secrets):
+//   DEEPSEEK_API_KEY    — DeepSeek (default provider)
+//   DEEPSEEK_MODEL      — default "deepseek-flash"
+//   CREDIT_MARGIN       — default 10
+//   DEEPSEEK_ASR_USD_PER_HOUR — speech-to-text price, default 0.116 (list price)
+//   AI_PROVIDER         — "deepseek" (default) or "anthropic"
+//   ANTHROPIC_API_KEY, ANTHROPIC_INPUT_USD_PER_M, ANTHROPIC_OUTPUT_USD_PER_M — only for AI_PROVIDER=anthropic
+// Provided by Supabase: SUPABASE_URL, and a secret key (SUPABASE_SECRET_KEYS / SUPABASE_SERVICE_ROLE_KEY)
+// used only to hold and settle credits.
+// Deploy with "Verify JWT with legacy secret" OFF: the caller is checked below with auth.getUser.
+import { createClient } from 'npm:@supabase/supabase-js@2';
+
+const CORS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-zhorts-action',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+};
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { ...CORS, 'Content-Type': 'application/json' } });
+
+const OPS = ['generate', 'set_style', 'set_aspect', 'update_scene', 'add_scene', 'remove_scene', 'duplicate_scene', 'move_scene', 'pacing', 'set_duration', 'captions', 'music', 'look', 'transitions', 'add_title', 'remove_titles', 'color', 'use_media', 'clip_ranges', 'rename', 'graphics', 'remove_graphics', 'fix_caption', 'brand'];
+// the app validates every op itself, so new op names from a newer app pass through without a redeploy
+const OP_NAME = /^[a-z_]{2,30}$/;
+const PROVIDER = (Deno.env.get('AI_PROVIDER') || 'deepseek').toLowerCase();
+const DEEPSEEK_MODEL = Deno.env.get('DEEPSEEK_MODEL') || 'deepseek-flash';
+const MARGIN = Number(Deno.env.get('CREDIT_MARGIN') || 10);
+const CREDITS_PER_USD = 100; // 1 credit = $0.01 charged to the user
+const MAX_OUTPUT = 6000;
+
+// ---------------------------------------------------------------- API prices (USD per 1M tokens, peak)
+// DeepSeek halves these off-peak; peak = 01:00–04:00 and 06:00–10:00 UTC, Monday–Friday.
+const DEEPSEEK_PRICES: Record<string, { hit: number; miss: number; out: number }> = {
+  'deepseek-flash': { hit: 0.006, miss: 0.3, out: 1.2 },
+  'deepseek-v4-pro': { hit: 0.044, miss: 1.32, out: 3.96 },
+};
+function deepseekPeak(d = new Date()) {
+  const day = d.getUTCDay(), h = d.getUTCHours();
+  return day >= 1 && day <= 5 && ((h >= 1 && h < 4) || (h >= 6 && h < 10));
+}
+function deepseekRates(model: string, d = new Date()) {
+  const p = DEEPSEEK_PRICES[model] || DEEPSEEK_PRICES['deepseek-flash'];
+  const f = deepseekPeak(d) ? 1 : 0.5;
+  return { hit: p.hit * f, miss: p.miss * f, out: p.out * f };
+}
+const toCredits = (usd: number) => Math.round(usd * MARGIN * CREDITS_PER_USD * 10000) / 10000;
+
+type Block = { type: string; text?: string };
+type Msg = { role: 'user' | 'assistant'; content: string | Block[] };
+type Op = { op: string; [k: string]: unknown };
+type Usage = { model: string; input: number; cached: number; output: number; costUSD: number };
+type Plan = { reply: string; ops: Op[]; usage: Usage };
+
+// Accepts {op, args_json:"{...}"}, {op, args:{...}} or {op, ...fields}; keeps only known ops.
+function normalize(raw: unknown): { reply: string; ops: Op[] } {
+  const o = (raw && typeof raw === 'object' ? raw : {}) as { reply?: unknown; ops?: unknown };
+  const ops: Op[] = [];
+  for (const x of Array.isArray(o.ops) ? o.ops : []) {
+    if (!x || typeof x !== 'object' || typeof (x as Op).op !== 'string' || !(OPS.includes((x as Op).op) || OP_NAME.test((x as Op).op))) continue;
+    const { op, args_json, args, ...rest } = x as Op & { args_json?: unknown; args?: unknown };
+    let a: Record<string, unknown> = rest;
+    if (typeof args_json === 'string') { try { a = JSON.parse(args_json); } catch { a = {}; } }
+    else if (args && typeof args === 'object') a = args as Record<string, unknown>;
+    ops.push({ ...a, op });
+  }
+  return { reply: typeof o.reply === 'string' ? o.reply : '', ops };
+}
+const textOf = (m: Msg) => typeof m.content === 'string' ? m.content : m.content.filter(b => b.type === 'text').map(b => b.text || '').join('\n');
+
+// ---------------------------------------------------------------- DeepSeek (OpenAI-style API, text only)
+const JSON_RULES = `
+
+Output format: respond with a single json object and nothing else, shaped like this example:
+{"reply": "Made scene 2's headline punchier.", "ops": [{"op": "update_scene", "args": {"index": 2, "headline": "Start *small*"}}]}
+"reply" is one or two friendly sentences for the user; "ops" is the list of operations to apply in order (empty list if you are only asking a question). Each op's "args" holds the fields described above for that operation.`;
+
+async function deepseek(system: string, messages: Msg[]): Promise<Plan> {
+  const key = Deno.env.get('DEEPSEEK_API_KEY');
+  if (!key) throw Object.assign(new Error('DeepSeek is not set up on the server yet.'), { status: 503 });
+  // DeepSeek reads text only: images (drawn markup) are dropped; the markup is still described in the text.
+  const chat = [{ role: 'system', content: system + JSON_RULES }, ...messages.map(m => ({ role: m.role, content: textOf(m) }))];
+  const call = (thinkingOff: boolean) => {
+    const body: Record<string, unknown> = { model: DEEPSEEK_MODEL, messages: chat, response_format: { type: 'json_object' }, max_tokens: MAX_OUTPUT };
+    if (thinkingOff) body.thinking = { type: 'disabled' }; // quick edits don't need long reasoning
+    return fetch('https://api.deepseek.com/chat/completions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+  };
+  const total: Usage = { model: DEEPSEEK_MODEL, input: 0, cached: 0, output: 0, costUSD: 0 };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let res = await call(true);
+    if (res.status === 400) res = await call(false); // in case `thinking` isn't accepted
+    if (!res.ok) {
+      const detail = await res.text().catch(() => '');
+      console.error('deepseek error', res.status, detail.slice(0, 500));
+      throw Object.assign(new Error(res.status === 401 ? 'The DeepSeek API key was rejected.' : res.status === 402 ? 'The DeepSeek account is out of credit.' : res.status === 429 || res.status === 503 ? 'DeepSeek is busy right now. Try again in a moment.' : 'DeepSeek request failed.'), { status: res.status === 401 ? 502 : res.status, usage: total });
+    }
+    const data = await res.json();
+    // bill exactly what DeepSeek reports, including a blank answer we have to retry
+    const u = data.usage || {};
+    const cached = u.prompt_cache_hit_tokens ?? 0;
+    const input = u.prompt_tokens ?? (cached + (u.prompt_cache_miss_tokens ?? 0));
+    const output = u.completion_tokens ?? 0;
+    const r = deepseekRates(data.model || DEEPSEEK_MODEL);
+    total.model = data.model || DEEPSEEK_MODEL;
+    total.input += input; total.cached += cached; total.output += output;
+    total.costUSD += (cached * r.hit + (input - cached) * r.miss + output * r.out) / 1e6;
+    const text: string = data.choices?.[0]?.message?.content || '';
+    if (text.trim()) {
+      try { return { ...normalize(JSON.parse(text)), usage: total }; } catch { console.error('deepseek returned non-JSON', text.slice(0, 300)); }
+    }
+    // JSON mode can return blank content now and then: ask once more
+  }
+  throw Object.assign(new Error('DeepSeek returned an empty answer. Try again.'), { status: 502, usage: total });
+}
+
+// Worst case for one request, used to put credits on hold before calling the API.
+function estimateCredits(system: string, messages: Msg[]) {
+  const chars = system.length + JSON_RULES.length + messages.reduce((n, m) => n + textOf(m).length, 0);
+  const inTok = Math.ceil(chars / 2.5) + 50; // generous: real text averages 3–4 characters per token
+  if (PROVIDER === 'anthropic') {
+    const { inRate, outRate } = anthropicRates();
+    return toCredits((inTok * inRate + 16000 * outRate) / 1e6);
+  }
+  const p = DEEPSEEK_PRICES[DEEPSEEK_MODEL] || DEEPSEEK_PRICES['deepseek-flash'];
+  return toCredits(2 * (inTok * p.miss + MAX_OUTPUT * p.out) / 1e6); // peak prices, room for one retry
+}
+
+// ---------------------------------------------------------------- Claude (kept for switching back)
+function anthropicRates() {
+  const inRate = Number(Deno.env.get('ANTHROPIC_INPUT_USD_PER_M')), outRate = Number(Deno.env.get('ANTHROPIC_OUTPUT_USD_PER_M'));
+  if (!(inRate > 0 && outRate > 0)) throw Object.assign(new Error('Set ANTHROPIC_INPUT_USD_PER_M and ANTHROPIC_OUTPUT_USD_PER_M so Claude edits can be billed.'), { status: 503 });
+  return { inRate, outRate };
+}
+async function anthropic(system: string, messages: Msg[], effort: string): Promise<Plan> {
+  const key = Deno.env.get('ANTHROPIC_API_KEY');
+  if (!key) throw Object.assign(new Error('Claude is not set up on the server yet.'), { status: 503 });
+  const { inRate, outRate } = anthropicRates();
+  const { default: Anthropic } = await import('npm:@anthropic-ai/sdk');
+  const client = new Anthropic({ apiKey: key });
+  const schema = {
+    type: 'object', additionalProperties: false, required: ['reply', 'ops'],
+    properties: {
+      reply: { type: 'string' },
+      ops: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['op', 'args_json'], properties: { op: { type: 'string', enum: OPS }, args_json: { type: 'string' } } } },
+    },
+  };
+  const res = await client.beta.messages.create({
+    model: 'claude-opus-5-5',
+    max_tokens: 16000,
+    betas: ['server-side-fallback-2026-07-01'],
+    fallbacks: 'default',
+    output_config: { effort, format: { type: 'json_schema', schema } },
+    system,
+    messages,
+  } as never) as { model: string; stop_reason: string; content: Block[]; usage: { input_tokens: number; output_tokens: number; cache_read_input_tokens?: number } };
+  const u = res.usage;
+  const usage: Usage = { model: res.model, input: u.input_tokens, cached: u.cache_read_input_tokens || 0, output: u.output_tokens, costUSD: (u.input_tokens * inRate + u.output_tokens * outRate) / 1e6 };
+  if (res.stop_reason === 'refusal') throw Object.assign(new Error('Claude declined this request.'), { status: 422, usage });
+  return { ...normalize(JSON.parse(res.content.filter(b => b.type === 'text').map(b => b.text).join(''))), usage };
+}
+
+// ---------------------------------------------------------------- speech to text (DeepSeek ASR)
+// Body: one 16-bit PCM WAV segment (≤ 8 MiB, ≤ 120 s). Billed per started second of audio.
+const ASR_USD_PER_HOUR = Number(Deno.env.get('DEEPSEEK_ASR_USD_PER_HOUR') || 0.116);
+function wavSeconds(b: Uint8Array) {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  const tag = (o: number) => String.fromCharCode(b[o], b[o + 1], b[o + 2], b[o + 3]);
+  if (b.length < 44 || tag(0) !== 'RIFF' || tag(8) !== 'WAVE') return null;
+  let o = 12, byteRate = 0;
+  while (o + 8 <= b.length) {
+    const id = tag(o), size = v.getUint32(o + 4, true);
+    if (id === 'fmt ') byteRate = v.getUint32(o + 16, true);
+    if (id === 'data') return byteRate ? Math.min(size, b.length - o - 8) / byteRate : null;
+    o += 8 + size + (size & 1);
+  }
+  return null;
+}
+async function transcribe(admin: ReturnType<typeof createClient>, userId: string, req: Request) {
+  const key = Deno.env.get('DEEPSEEK_API_KEY');
+  if (!key) return json({ error: 'DeepSeek is not set up on the server yet.' }, 503);
+  const audio = new Uint8Array(await req.arrayBuffer());
+  if (audio.length > 8 * 1024 * 1024) return json({ error: 'Audio segment too large.' }, 413);
+  const secs = wavSeconds(audio);
+  if (!secs || secs > 120) return json({ error: 'Send a 16-bit WAV segment up to 2 minutes long.' }, 400);
+  const costOf = (s: number) => Math.ceil(s) * ASR_USD_PER_HOUR / 3600;
+  const estimate = toCredits(costOf(secs));
+  const { data: hold, error: holdError } = await admin.rpc('hold_credits', { p_user: userId, p_estimate: estimate, p_min: estimate });
+  if (holdError) { console.error('hold failed', holdError); return json({ error: 'Billing check failed.' }, 500); }
+  if (!hold) return json({ error: "You're out of AI credits.", code: 'no_credits' }, 402);
+  const settle = async (s: number | null) => {
+    const usd = s ? costOf(s) : 0, credits = s ? toCredits(usd) : 0;
+    const { data, error } = await admin.rpc('settle_credits', {
+      p_hold: hold.hold_id, p_credits: credits, p_provider: s ? 'deepseek' : null, p_model: s ? 'deepseek-asr' : null,
+      p_input: s ? Math.ceil(s) : null, p_cached: null, p_output: null, p_cost: s ? usd : null, // input = seconds of audio
+    });
+    if (error) console.error('settle failed', hold.hold_id, error);
+    return { charged: credits, balance: data };
+  };
+  try {
+    const form = new FormData();
+    form.append('file', new Blob([audio], { type: 'audio/wav' }), 'speech.wav');
+    const res = await fetch('https://api.deepseek.com/v1/tools/asr', { method: 'POST', headers: { Authorization: `Bearer ${key}` }, body: form });
+    if (!res.ok) {
+      console.error('deepseek asr error', res.status, (await res.text().catch(() => '')).slice(0, 300));
+      const credits = await settle(null);
+      return json({ error: res.status === 429 || res.status >= 503 ? 'DeepSeek is busy right now. Try again in a moment.' : 'Transcription failed.', credits }, res.status === 429 ? 429 : 502);
+    }
+    const data = await res.json();
+    const billed = typeof data.duration_ms === 'number' ? data.duration_ms / 1000 : secs;
+    const credits = await settle(billed);
+    return json({ text: String(data.text || ''), duration_ms: data.duration_ms ?? Math.round(secs * 1000), credits });
+  } catch (e) {
+    console.error('asr error', e);
+    const credits = await settle(null);
+    return json({ error: 'Transcription failed.', credits }, 502);
+  }
+}
+
+// ---------------------------------------------------------------- handler
+function serviceKey() {
+  try { const keys = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') || '{}'); const k = Object.values(keys)[0]; if (typeof k === 'string' && k) return k; } catch { /* fall through */ }
+  return Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
+}
+
+Deno.serve(async req => {
+  if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
+  if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
+
+  // who is asking
+  const auth = req.headers.get('Authorization') || '';
+  const apikey = req.headers.get('apikey') || '';
+  if (!auth || !apikey) return json({ error: 'Please log in again.' }, 401);
+  const url = Deno.env.get('SUPABASE_URL')!;
+  const asUser = createClient(url, apikey, { global: { headers: { Authorization: auth } }, auth: { persistSession: false } });
+  const { data: { user } } = await asUser.auth.getUser(auth.replace(/^Bearer\s+/i, ''));
+  if (!user) return json({ error: 'Please log in again.' }, 401);
+
+  const key = serviceKey();
+  if (!key) { console.error('no service key available'); return json({ error: 'Billing is not set up on the server.' }, 503); }
+  const admin = createClient(url, key, { auth: { persistSession: false } });
+  if (req.headers.get('x-zhorts-action') === 'transcribe') return transcribe(admin, user.id, req);
+
+  // what they sent
+  let body: { system?: unknown; messages?: unknown; effort?: unknown };
+  try { body = await req.json(); } catch { return json({ error: 'Bad request' }, 400); }
+  const { system } = body;
+  const messages = body.messages as Msg[];
+  const effort = ['low', 'medium', 'high'].includes(body.effort as string) ? body.effort as string : 'medium';
+  if (typeof system !== 'string' || system.length > 30000) return json({ error: 'Bad request' }, 400);
+  if (!Array.isArray(messages) || !messages.length || messages.length > 20) return json({ error: 'Bad request' }, 400);
+  if (JSON.stringify(messages).length > 4_000_000) return json({ error: 'That request is too large.' }, 413);
+
+  // put credits on hold
+  let estimate: number;
+  try { estimate = estimateCredits(system, messages); } catch (e) { return json({ error: (e as Error).message }, 503); }
+  const { data: hold, error: holdError } = await admin.rpc('hold_credits', { p_user: user.id, p_estimate: estimate, p_min: 0.5 });
+  if (holdError) { console.error('hold failed', holdError); return json({ error: 'Billing check failed.' }, 500); }
+  if (!hold) {
+    const { data: acct } = await admin.from('credit_accounts').select('monthly_balance, extra_balance').eq('user_id', user.id).single();
+    return json({ error: "You're out of AI credits. They refill at the start of next month, or upgrade on the Pricing page.", code: 'no_credits', balance: acct ? Number(acct.monthly_balance) + Number(acct.extra_balance) : 0 }, 402);
+  }
+
+  // call the AI, then charge what it really cost
+  const settle = async (u: Usage | undefined, provider: string | null) => {
+    const credits = u ? toCredits(u.costUSD) : 0;
+    const { data, error } = await admin.rpc('settle_credits', {
+      p_hold: hold.hold_id, p_credits: credits, p_provider: u ? provider : null, p_model: u?.model ?? null,
+      p_input: u?.input ?? null, p_cached: u?.cached ?? null, p_output: u?.output ?? null, p_cost: u?.costUSD ?? null,
+    });
+    if (error) console.error('settle failed', hold.hold_id, error);
+    return { charged: credits, balance: data };
+  };
+  try {
+    const plan = PROVIDER === 'anthropic' ? await anthropic(system, messages, effort) : await deepseek(system, messages);
+    const credits = await settle(plan.usage, PROVIDER);
+    return json({ reply: plan.reply, ops: plan.ops, provider: PROVIDER, model: plan.usage.model, credits });
+  } catch (e) {
+    const err = e as Error & { status?: number; usage?: Usage };
+    // tokens the API already billed us for are charged; a call that never ran is free
+    const credits = await settle(err.usage && err.usage.costUSD > 0 ? err.usage : undefined, PROVIDER);
+    const status = err.status || 502;
+    console.error('ai error', status, err.message);
+    return json({ error: err.message || 'AI request failed.', credits }, status >= 500 ? 502 : status);
+  }
+});
