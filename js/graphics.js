@@ -114,6 +114,7 @@ export function normalizeKit(k = {}) {
     progress: k.progress?.on ? { on: true, icon: String(k.progress.icon || '').slice(0, 4) } : { on: false },
     music: k.music && k.music !== 'none' ? k.music : null,
     mood: String(k.mood || '').slice(0, 120), why: String(k.why || '').slice(0, 400),
+    direction: String(k.direction || '').slice(0, 400), base: /^lib_[a-z_]+$/.test(k.base || '') ? k.base : null,
   };
 }
 export function kitTheme(k, brandColor) {

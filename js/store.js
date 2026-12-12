@@ -1,6 +1,7 @@
 // Project model, persistence (localStorage + IndexedDB for media), undo/redo
 import { uid, bus, snapFrame } from './util.js';
 import { normalizeKit, kitStyle, loadFonts } from './graphics.js';
+import { LIBRARY } from './style-library.js';
 
 export const ASPECTS = {
   '9:16': { w: 1080, h: 1920, label: 'Vertical 9:16' },
@@ -141,6 +142,13 @@ export function registerKit(k) {
   return k.id;
 }
 setTimeout(() => { try { listKits().forEach(registerKit); } catch {} }, 0);
+// the style library: listed like built-in styles; fonts load when a project actually uses one
+setTimeout(() => LIBRARY.forEach(k => { STYLES[k.id] ||= kitStyle(k); }), 0);
+// keep p.kit in step with p.settings.style when that style is a kit (library or client)
+export function adoptStyle(p) {
+  const k = STYLES[p.settings.style]?.kit;
+  if (k) { p.kit = k; registerKit(k); } else delete p.kit;
+}
 
 // Cloud sync plugs in here (js/cloud.js). Without it everything stays on this device.
 export const cloudHooks = {

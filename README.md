@@ -96,3 +96,7 @@ Uploaded video and audio clips are transcribed automatically (`js/transcribe.js`
 - **Whisper in the browser** (`js/whisper-worker.js`, transformers.js + `onnx-community/whisper-small`, ~250 MB downloaded once and cached) for everything else, including Estonian, and when signed out or out of credits. Free, nothing leaves the device.
 - The language picker next to each clip re-transcribes it.
 
+
+## Style library
+
+`js/style-library.js` holds 20 ready-made styles as plain data (colours, fonts, corners, texture, captions, progress icon, music, plus a `direction` that says how to edit in that style). Any model can read them: they are sent to the AI as `style_library`. For a new client the AI builds on the one that fits (`design_style {base, kit}`) and changes what makes it theirs; `use_style {id}` applies one unchanged. Open `styles.html` on the local server to see all 20.

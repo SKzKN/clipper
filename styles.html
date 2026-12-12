@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zhorts style library</title>
+<style>
+  body { margin: 0; background: #141416; color: #e9e9ec; font: 15px/1.5 system-ui, sans-serif; }
+  header { padding: 28px 28px 8px; max-width: 1400px; margin: 0 auto; }
+  h1 { margin: 0 0 6px; font-size: 26px; }
+  header p { margin: 0; color: #9a9aa3; max-width: 70ch; }
+  main { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 22px; padding: 22px 28px 60px; max-width: 1400px; margin: 0 auto; }
+  article { background: #1c1c20; border: 1px solid #2a2a30; border-radius: 14px; overflow: hidden; }
+  .shots { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 2px; background: #000; }
+  canvas { width: 100%; display: block; }
+  .txt { padding: 14px 16px 16px; }
+  h2 { margin: 0 0 2px; font-size: 17px; }
+  .for { color: #9a9aa3; font-size: 13px; margin: 0 0 8px; }
+  .dir { margin: 0; font-size: 13.5px; color: #c9c9cf; }
+  .meta { margin: 10px 0 0; font-size: 12px; color: #80808a; }
+  .sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: 3px; vertical-align: -1px; border: 1px solid #0006; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Style library</h1>
+  <p>20 starting styles. For each new client the AI picks the one that fits, then makes it theirs: their name, their brand colour, sometimes a font or progress icon. Each style also tells the AI how to edit in it.</p>
+</header>
+<main id="grid"></main>
+<script type="module">
+import { LIBRARY } from './js/style-library.js';
+import { kitTheme, drawGraphic, drawBlockCaption, drawProgress, loadFonts } from './js/graphics.js';
+
+await loadFonts([...new Set(LIBRARY.flatMap(k => [k.fonts.head, k.fonts.body, k.fonts.label]))]);
+const W = 360, H = 640;
+const samples = k => [
+  { kind: 'statement', label: k.name, headline: 'One *clear* idea per card', layout: 'full' },
+  { kind: 'points', label: 'How it works', headline: 'Three *things* to know', points: ['Start with the hook', 'Show the proof', 'Tell them what to do'], layout: 'full' },
+  { kind: 'stat', label: 'Result', stat: '42%', headline: 'more viewers stay to the *end*', layout: 'full' },
+];
+const grid = document.getElementById('grid');
+for (const k of LIBRARY) {
+  const T = kitTheme(k);
+  const art = document.createElement('article');
+  const shots = document.createElement('div'); shots.className = 'shots';
+  for (const g of samples(k)) {
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const x = c.getContext('2d');
+    drawGraphic(x, W, H, g, 2.6, 4, T, {});
+    drawBlockCaption(x, W, H, 'this is how captions look', 1, T, {});
+    if (k.progress.on) drawProgress(x, W, H, 2.2, 4, T, k.progress.icon);
+    shots.appendChild(c);
+  }
+  const sw = ['bg', 'ink', 'accent', 'accent2'].map(n => k.colors[n]).filter((v, i, a) => a.indexOf(v) === i).map(v => `<i class="sw" style="background:${v}"></i>`).join('');
+  const txt = document.createElement('div'); txt.className = 'txt';
+  txt.innerHTML = `<h2></h2><p class="for"></p><p class="dir"></p><p class="meta">${sw} <span></span></p>`;
+  txt.querySelector('h2').textContent = k.name;
+  txt.querySelector('.for').textContent = 'For: ' + k.for;
+  txt.querySelector('.dir').textContent = k.direction;
+  txt.querySelector('.meta span').textContent = `${k.fonts.head} + ${k.fonts.body} · ${k.caption.shape} captions${k.music ? ' · ' + k.music + ' music' : ' · no music'}`;
+  art.append(shots, txt); grid.appendChild(art);
+}
+</script>
+</body>
+</html>
