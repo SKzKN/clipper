@@ -165,7 +165,6 @@ export function mountCreators(root) {
     <div class="landing-glow"></div>
     ${headerHTML()}
     <section class="hero mk-hero">
-      <div class="pill">YouTube → Shorts in one paste <span>New</span></div>
       <h1>Turn your YouTube videos<br>into <span class="grad-t">Shorts</span></h1>
       <p class="sub">Paste a link and chat your way to scroll-stopping vertical clips.<br>Hooks, captions and music included.</p>
 
@@ -192,12 +191,12 @@ export function mountCreators(root) {
     </section>
 
     <section class="mk-sec">
-      <div class="mk-head"><div class="mk-eyebrow">What you get</div><h2>Your channel is already full of Shorts</h2><p>Every long video hides a dozen moments worth posting. Zhorts turns them into vertical clips built to stop the scroll.</p></div>
+      <div class="mk-head"><h2>Your channel is already full of Shorts</h2><p>Every long video hides a dozen moments worth posting. Zhorts turns them into vertical clips built to stop the scroll.</p></div>
       <div class="mk-phones">${phone('podcast', 'A hook in the first second')}${phone('tutorial', 'Captions people actually read')}${phone('vlog', 'Music that matches the vibe')}</div>
     </section>
 
     <section class="mk-sec">
-      <div class="mk-head"><div class="mk-eyebrow">How it works</div><h2>From long video to Short in three steps</h2></div>
+      <div class="mk-head"><h2>From long video to Short in three steps</h2></div>
       <div class="mk-steps">
         <div class="mk-step"><span class="n">01</span><h3>Paste your link</h3><p>Drop in any video from your channel. Zhorts sets up a vertical 9:16 project around it.</p></div>
         <div class="mk-step"><span class="n">02</span><h3>Chat to make it yours</h3><p>Ask for changes like you'd text an editor.</p><div class="mk-mini-chips"><span>Make the hook punchier</span><span>Bold yellow captions</span><span>Cut it to 30 seconds</span></div></div>
@@ -214,12 +213,12 @@ export function mountCreators(root) {
           <div class="mk-cd-msg u">Make the captions yellow and a bit bigger</div>
           <div class="mk-cd-input">Ask Zhorts…<span class="send">${I.up}</span></div>
         </div>
-        <div class="mk-split-copy"><div class="mk-eyebrow">Vibe editing</div><h2>Edit by asking.<br>Like texting an editor.</h2><p>No timeline to learn. Tell Zhorts what you want and watch the Short update. Every change is saved as a version, so you can always go back.</p><a class="btn primary" href="#" data-top>Try it with your video ${arrow}</a></div>
+        <div class="mk-split-copy"><h2>Edit by asking.<br>Like texting an editor.</h2><p>No timeline to learn. Tell Zhorts what you want and watch the Short update. Every change is saved as a version, so you can always go back.</p><a class="btn primary" href="#" data-top>Try it with your video ${arrow}</a></div>
       </div>
     </section>
 
     <section class="mk-sec">
-      <div class="mk-head"><div class="mk-eyebrow">Built for Shorts</div><h2>Everything a Short needs, done for you</h2></div>
+      <div class="mk-head"><h2>Everything a Short needs, done for you</h2></div>
       <div class="mk-grid">
         <div class="mk-feat"><div class="ic">${I.sparkle}</div><h3>Hooks that stop the scroll</h3><p>Every Short opens with a bold headline in the first second, so viewers know why to stay.</p></div>
         <div class="mk-feat"><div class="ic">${I.sliders}</div><h3>Captions in your style</h3><p>Bold pop, karaoke, minimal or neon, timed to the edit. Most people watch Shorts on mute.</p></div>
@@ -238,7 +237,7 @@ export function mountCreators(root) {
     </section>
 
     <section class="mk-sec">
-      <div class="mk-head"><div class="mk-eyebrow">FAQ</div><h2>Questions creators ask</h2></div>
+      <div class="mk-head"><h2>Questions creators ask</h2></div>
       ${faqHTML([
         ['Do I need the original video file?', 'For now, yes. YouTube doesn\'t let apps download videos, so you add your own copy. If you uploaded it, you can download it from YouTube Studio → Content → ⋮ → Download. No file handy? Zhorts can draft a Short from the video\'s title while you find it.'],
         ['Can I use videos from other channels?', 'Only use videos you own or have permission to reuse. Zhorts is built for creators repurposing their own content.'],
@@ -320,7 +319,6 @@ export function mountEditors(root) {
     <div class="landing-glow alt"></div>
     ${headerHTML()}
     <section class="hero mk-hero">
-      <div class="pill">For video editors <span>Studio</span></div>
       <h1>Don't just edit.<br><span class="grad-t">Vibe edit.</span></h1>
       <p class="sub">Describe the cut. Zhorts builds the timeline in seconds. Fine-tune it in a pro Studio,<br>or send it straight to DaVinci Resolve and Premiere Pro.</p>
       <div class="prompt-box" id="pb">
@@ -339,10 +337,10 @@ export function mountEditors(root) {
 
     <section class="mk-sec mk-wide">
       <div class="mk-studio">
-        <div class="ms-top"><span>${LOGO_SVG(14)} <b>Zhorts</b> Studio</span><span class="ms-title">Lisbon recap · 16:9 · 30p</span><span class="ms-btns"><i>✦ Ask Zhorts</i><i class="acc">Export</i></span></div>
+        <div class="ms-top"><span>${LOGO_SVG(14)} <b>Zhorts</b> Studio</span><span class="ms-title">Lisbon recap · 16:9 · 30p</span><span class="ms-btns"><i>Ask Zhorts</i><i class="acc">Export</i></span></div>
         <div class="ms-mid">
           <div class="ms-ai">
-            <div class="ms-h">✦ Ask Zhorts</div>
+            <div class="ms-h">Ask Zhorts</div>
             <div class="ms-u">Cinematic recap of my Lisbon clips, 30 seconds</div>
             <div class="ms-a">Done. Cut 6 shots, cinematic style, cross dissolves.<ul><li>Built a 6-shot sequence</li><li>Applied the Cinematic style</li><li>Added an Epic music bed</li></ul></div>
             <div class="ms-u">Faster cuts and a teal &amp; orange grade</div>
@@ -362,7 +360,7 @@ export function mountEditors(root) {
     </section>
 
     <section class="mk-sec">
-      <div class="mk-head"><div class="mk-eyebrow">The rough cut writes itself</div><h2>Skip the busywork. Keep the craft.</h2></div>
+      <div class="mk-head"><h2>Skip the busywork. Keep the craft.</h2></div>
       <div class="mk-vs">
         <div class="mk-vs-col old"><h3>Plain editing</h3><ul><li>Scrub through every clip</li><li>Drag shots onto the timeline one by one</li><li>Hand-place every title and caption</li><li>Hunt for music and trim it to length</li><li>Re-cut for 9:16, 1:1 and 16:9</li></ul></div>
         <div class="mk-vs-col new"><h3>Vibe editing</h3><ul><li>Describe the edit in one sentence</li><li>Get a full timeline with titles, captions and music</li><li>Refine by chatting: “faster”, “warmer”, “swap shot 3”</li><li>Fine-tune frame by frame in Studio</li><li>Change aspect ratio with one prompt</li></ul></div>
@@ -370,7 +368,7 @@ export function mountEditors(root) {
     </section>
 
     <section class="mk-sec">
-      <div class="mk-head"><div class="mk-eyebrow">A real editor underneath</div><h2>The speed of AI. The control of an NLE.</h2><p>Zhorts isn't a black box. Every prompt becomes clips, keyframes and grades on a timeline you can grab and change.</p></div>
+      <div class="mk-head"><h2>The speed of AI. The control of an NLE.</h2><p>Zhorts isn't a black box. Every prompt becomes clips, keyframes and grades on a timeline you can grab and change.</p></div>
       <div class="mk-grid">
         <div class="mk-feat"><div class="ic">${I.blade}</div><h3>A proper timeline</h3><p>Video, title, caption, audio and music tracks. Blade, ripple trim, snapping, linked A/V, markers and keyframes.</p></div>
         <div class="mk-feat"><div class="ic">${I.key}</div><h3>Shortcuts you already know</h3><p>J/K/L, A, B, T, N, M, ⌘B. Resolve-style keys, so your hands already know where to go.</p></div>
@@ -382,7 +380,7 @@ export function mountEditors(root) {
     </section>
 
     <section class="mk-sec">
-      <div class="mk-head"><div class="mk-eyebrow">Round-trip</div><h2>Finish where you always finish</h2><p>Export the timeline, not just a video. Clips, titles and cuts land on the right tracks in your NLE.</p></div>
+      <div class="mk-head"><h2>Finish where you always finish</h2><p>Export the timeline, not just a video. Clips, titles and cuts land on the right tracks in your NLE.</p></div>
       <div class="mk-exports">
         <div class="mk-x"><b>DaVinci Resolve</b><span>.fcpxml</span><p>Spine edit with connected titles and audio lanes.</p></div>
         <div class="mk-x"><b>Premiere Pro</b><span>.xml</span><p>Sequence with clip items and text generators.</p></div>
@@ -392,7 +390,7 @@ export function mountEditors(root) {
     </section>
 
     <section class="mk-sec">
-      <div class="mk-head"><div class="mk-eyebrow">FAQ</div><h2>Questions editors ask</h2></div>
+      <div class="mk-head"><h2>Questions editors ask</h2></div>
       ${faqHTML([
         ['Does this replace my NLE?', 'No. Zhorts gets you to a strong first cut fast. Finish it in Zhorts Studio, or export the timeline and keep going in DaVinci Resolve or Premiere Pro.'],
         ['What comes across when I export a timeline?', 'Your cuts, clip timing, titles, captions and music land on matching tracks. Media is linked by file name, so you relink once after import. AI-generated scenes arrive as editable text titles.'],
@@ -484,7 +482,7 @@ export function mountPricing(root) {
     </section>
 
     <section class="mk-sec">
-      <div class="mk-head"><div class="mk-eyebrow">FAQ</div><h2>Billing questions</h2></div>
+      <div class="mk-head"><h2>Billing questions</h2></div>
       ${faqHTML([
         ['What are AI credits?', 'Every time the AI edits your video it uses a few credits, depending on how much it reads and writes. A typical edit costs 1–3 credits, and writing a whole new script costs a bit more. You can see the cost under each reply. The built-in editor (no AI) is always free.'],
         ['What happens when I run out of credits?', 'Editing keeps working with the built-in engine. Your monthly credits refill on the 1st, or you can upgrade for more.'],
