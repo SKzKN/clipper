@@ -98,11 +98,11 @@ const faqHTML = items => `<div class="mk-faq">${items.map(([q, a]) => `<details>
 
 // ------------------------------------------------------------------ live previews (real engine)
 const SAMPLES = {
-  podcast: { title: 'Podcast clip', prompt: 'Make a 15 second short about why most people quit the gym in January', style: 'energetic', aspect: '9:16' },
-  tutorial: { title: 'Tutorial', prompt: 'Make a 15 second short with 3 tips for better phone photos', style: 'minimal', aspect: '9:16' },
-  vlog: { title: 'Vlog', prompt: 'Make a 15 second cinematic short about a sunrise hike in the Alps', style: 'cinematic', aspect: '9:16' },
-  story: { title: 'Story', prompt: 'Make a 15 second documentary short about the history of the vinyl record', style: 'documentary', aspect: '9:16' },
-  travel: { title: 'Travel', prompt: 'Cinematic travel recap about three days in Lisbon', style: 'cinematic', aspect: '16:9' },
+  podcast: { title: 'Podcast clip', prompt: 'Make a 15 second short about why most people quit the gym in January', style: 'lib_booth', aspect: '9:16' },
+  tutorial: { title: 'Tutorial', prompt: 'Make a 15 second short with 3 tips for better phone photos', style: 'lib_chalkboard', aspect: '9:16' },
+  vlog: { title: 'Vlog', prompt: 'Make a 15 second cinematic short about a sunrise hike in the Alps', style: 'lib_daily', aspect: '9:16' },
+  story: { title: 'Story', prompt: 'Make a 15 second documentary short about the history of the vinyl record', style: 'lib_broadsheet', aspect: '9:16' },
+  travel: { title: 'Travel', prompt: 'Cinematic travel recap about three days in Lisbon', style: 'lib_field_notes', aspect: '16:9' },
 };
 function buildSample(key) {
   const s = SAMPLES[key];
@@ -269,7 +269,7 @@ export function mountCreators(root) {
     prev.hidden = false;
     prev.innerHTML = `<img src="https://i.ytimg.com/vi/${id}/hqdefault.jpg" alt=""><div class="yt-meta"><b class="sk">Loading video…</b><small></small>
       <div class="yt-opts"><span class="lbl">Length</span>${[15, 30, 60].map(s => `<button class="chip ${s === len ? 'on' : ''}" data-len="${s}">${s}s</button>`).join('')}
-      <select class="chip" id="ytstyle"><option value="">Auto style</option>${Object.entries(STYLES).map(([k, s]) => `<option value="${k}" ${k === style ? 'selected' : ''}>${s.name}</option>`).join('')}</select></div></div>`;
+      <select class="chip" id="ytstyle"><option value="">Auto style</option>${Object.entries(STYLES).filter(([, s]) => s.kit).map(([k, s]) => `<option value="${k}" ${k === style ? 'selected' : ''}>${s.name}</option>`).join('')}</select></div></div>`;
     const i = await youtubeInfo(id);
     if (req !== infoReq) return;
     info = i;

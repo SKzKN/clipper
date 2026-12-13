@@ -1,6 +1,6 @@
 // Zhorts Studio — the advanced, Resolve-style editor (Media · Cut · Edit · Fusion · Color · Fairlight · Deliver)
 import { LOGO_SVG, esc, tc, toast, $, $$, bus, clamp, snapFrame, uid, download, slug } from './util.js';
-import { S, commit, undo, redo, pushUndo, snapshotOf, end, clipsOn, timelineDuration, importFile, saveProject, mediaOf, mediaURL, makeClip, carve, splitClip, roleTrack, canvasSize, STYLES, LOOKS, MOODS, TRANSITIONS, CAPTION_STYLES, ASPECTS, mediaStore } from './store.js';
+import { S, commit, undo, redo, pushUndo, snapshotOf, end, clipsOn, timelineDuration, importFile, saveProject, mediaOf, mediaURL, makeClip, carve, splitClip, roleTrack, canvasSize, STYLES, adoptStyle, LOOKS, MOODS, TRANSITIONS, CAPTION_STYLES, ASPECTS, mediaStore } from './store.js';
 import { engine, transformAt } from './engine.js';
 import { createTimeline, TL, dropItem } from './timeline.js';
 import { I, openSettings, exportMenu, dropdown } from './ui.js';
@@ -143,7 +143,7 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
       if (path.startsWith('p.')) {
         setPath(p, path.slice(2), v);
         if (final && /settings\.(captions|music|transition)|settings\.style/.test(path)) {
-          if (path === 'p.settings.style') { const st = STYLES[v]; p.settings.transition = st.transition; p.settings.captions.style = st.caption; p.settings.music.mood = st.mood; }
+          if (path === 'p.settings.style') { const st = STYLES[v]; adoptStyle(p); p.settings.transition = st.transition; p.settings.captions.style = st.caption; p.settings.music.mood = st.mood; }
           if (path === 'p.settings.transition') finalize(p); else { syncCaptions(p); syncMusic(p); }
         }
         if (path === 'p.settings.aspect') engine.refresh();
@@ -194,7 +194,7 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
         ${field('Format', sel('p.settings.aspect', ASPECTS, s.aspect))}
         ${field('Frame rate', `<select data-path="p.settings.fps" data-num>${[24, 25, 30, 60].map(f => `<option ${f === s.fps ? 'selected' : ''}>${f}</option>`).join('')}</select>`)}
         ${field('Duration', `<input type="text" disabled value="${tc(timelineDuration(p), s.fps)}">`)}`) +
-        sec('Style (AI scenes)', `${field('Style', sel('p.settings.style', STYLES, s.style))}${field('Look', sel('p.settings.look', LOOKS, s.look))}${field('Transitions', sel('p.settings.transition', TRANSITIONS, s.transition))}`) +
+        sec('Style (AI scenes)', `${field('Style', sel('p.settings.style', Object.fromEntries(Object.entries(STYLES).filter(([k, v]) => v.kit || k === s.style)), s.style))}${field('Look', sel('p.settings.look', LOOKS, s.look))}${field('Transitions', sel('p.settings.transition', TRANSITIONS, s.transition))}`) +
         sec('Captions', `${field('Enabled', `<input type="checkbox" data-path="p.settings.captions.on" ${s.captions.on ? 'checked' : ''}>`)}${field('Style', sel('p.settings.captions.style', CAPTION_STYLES, s.captions.style))}`) +
         sec('Music', `${field('Enabled', `<input type="checkbox" data-path="p.settings.music.on" ${s.music.on ? 'checked' : ''}>`)}${field('Mood', sel('p.settings.music.mood', MOODS, s.music.mood))}${prop('Volume', 'p.settings.music.volume', s.music.volume ?? 0.6, { max: 1 })}`) +
         `<div class="insp empty">Select a clip in the timeline to edit its transform, text, speed, transitions and colour.</div>`;

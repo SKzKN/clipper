@@ -145,6 +145,7 @@ export const fontsReady = typeof document !== 'undefined' && document.fonts
 
 // ---------------------------------------------------------------- text helpers
 let UP = false; // headline case of the current theme
+let LT = 0;     // local time of the graphic being drawn (for items revealed in sync with speech)
 function accentSpans(s, up = false) {
   const out = []; let on = false;
   for (const raw of String(s ?? '').split(/\s+/).filter(Boolean).map(x => (up && UP ? x.toUpperCase() : x))) {
@@ -231,7 +232,9 @@ function cover(ctx, src, x, y, w, h, fy = 0.5, filter) {
 // draw=false measures only. s = font scale. a(i) = reveal 0..1 for element i.
 function content(ctx, g, box, T, u, s, a, draw) {
   const { x, w } = box; let y = box.y;
-  const P = (k, fn) => { const v = a(k); if (draw && v > 0) { ctx.save(); ctx.globalAlpha *= v; ctx.translate(0, (1 - easeOut(v)) * 18 * u); fn(); ctx.restore(); } };
+  // an item with its own reveal time (g.reveal[i], seconds into the graphic) appears when it is said
+  const rv = (i, k) => Array.isArray(g.reveal) && g.reveal[i] != null ? () => clamp((LT - g.reveal[i]) / 0.35, 0, 1) : k;
+  const P = (k, fn) => { const v = typeof k === 'function' ? k() : a(k); if (draw && v > 0) { ctx.save(); ctx.globalAlpha *= v; ctx.translate(0, (1 - easeOut(v)) * 18 * u); fn(); ctx.restore(); } };
   const kind = g.kind;
   const hs = (kind === 'statement' ? 104 : kind === 'chapter' ? 96 : kind === 'cta' ? 84 : kind === 'article' ? 72 : kind === 'quote' ? 60 : 68) * u * s;
 
@@ -304,7 +307,7 @@ function content(ctx, g, box, T, u, s, a, draw) {
       ctx.font = `600 ${ts}px ${T.sans}`;
       const lines = wrapWords(ctx, accentSpans(pt), w - numW);
       const rowH = Math.max(ns * 1.0, lines.length * ts * 1.28);
-      P(3 + i, () => {
+      P(rv(i, 3 + i), () => {
         ctx.textBaseline = 'top'; ctx.font = `${T.hw} ${ns}px ${T.serif}`; ctx.fillStyle = T.accent; ctx.fillText(String(i + 1).padStart(2, '0'), x, y - ns * 0.1);
         ctx.font = `600 ${ts}px ${T.sans}`; lines.forEach((l, k) => drawWords(ctx, l, x + numW, y + ns * 0.08 + k * ts * 1.28, T.ink, T.accent));
         if (i < pts.length - 1) { ctx.fillStyle = T.line; ctx.fillRect(x + numW, y + rowH + 22 * u * s, w - numW, Math.max(1, 1.6 * u)); }
@@ -325,7 +328,7 @@ function content(ctx, g, box, T, u, s, a, draw) {
     pts.forEach((pt, i) => {
       const hgt = vertical ? pad * 1.8 + Math.max(ns, wrapped[i].length * ts * 1.3) : ch;
       const cx = vertical ? x : x + i * (cw + gap), cy = y;
-      P(2 + i, () => {
+      P(rv(i, 2 + i), () => {
         const cr = (T.r || 0) * u;
         ctx.fillStyle = T.tint; rr(ctx, cx, cy, cw, hgt, cr); ctx.fill();
         ctx.strokeStyle = T.frame; ctx.lineWidth = Math.max(1, 2 * u); rr(ctx, cx, cy, cw, hgt, cr); ctx.stroke();
@@ -420,7 +423,7 @@ function scaleToFit(ctx, g, box, T, u, maxH, maxUp = 1) {
 //         capsOn, hit(x, y, w, h) }. Returns { capY, capX, capW } so captions can move out of the way.
 export function drawGraphic(ctx, W, H, g, lt, d, T, opts = {}) {
   const u = Math.min(W, H) / 1080, vertical = H > W;
-  UP = !!T.upper;
+  UP = !!T.upper; LT = lt;
   const under = opts.under || null;
   const kind = GRAPHIC_KINDS.includes(g.kind) ? g.kind : 'statement';
   let layout = kind === 'lower' ? 'overlay' : kind === 'page' || kind === 'cta' ? 'full' : (g.layout || 'full');

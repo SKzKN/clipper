@@ -2,20 +2,20 @@
 import { LOGO_SVG, WORDMARK, esc, timeAgo, toast, $ } from './util.js';
 import { newProject, saveProjectNow, listProjects, deleteProject, importFile, ASPECTS, STYLES } from './store.js';
 import { I, openSettings } from './ui.js';
-import { LIBRARY } from './style-library.js';
+import { LIBRARY, libraryKit } from './style-library.js';
 import { Engine } from './engine.js';
 import { localPlan, applyOps } from './ai.js';
 import { headerHTML, bindHeader, footerHTML } from './marketing.js';
 
 export const TEMPLATES = [
-  { title: 'Compound interest in 20s', prompt: 'Make a 20 second explainer short about compound interest', style: 'energetic', aspect: '9:16', by: 'finance' },
-  { title: 'Product launch teaser', prompt: 'Create a product launch teaser for Nimbus, a note-taking app', style: 'neon', aspect: '9:16', by: 'startups' },
-  { title: 'Morning routine', prompt: 'Make a calm short about a 5 minute morning routine', style: 'dreamy', aspect: '9:16', by: 'wellness' },
-  { title: 'History of the espresso', prompt: 'Documentary short about the history of espresso coffee', style: 'documentary', aspect: '9:16', by: 'history' },
-  { title: 'Travel diary: Lisbon', prompt: 'Cinematic travel recap about three days in Lisbon', style: 'cinematic', aspect: '16:9', by: 'travel' },
-  { title: 'Design tips', prompt: 'Minimal short with 4 design tips for beginners', style: 'minimal', aspect: '1:1', by: 'design' },
-  { title: '90s game facts', prompt: 'Retro short about retro game facts from the 90s', style: 'retro', aspect: '9:16', by: 'gaming' },
-  { title: 'How to sleep better', prompt: 'How to sleep better in 4 steps, 25 seconds', style: 'dreamy', aspect: '4:5', by: 'health' },
+  { title: 'Compound interest in 20s', prompt: 'Make a 20 second explainer short about compound interest', style: 'lib_terminal', aspect: '9:16', by: 'finance' },
+  { title: 'Product launch teaser', prompt: 'Create a product launch teaser for Nimbus, a note-taking app', style: 'lib_clean_slate', aspect: '9:16', by: 'startups' },
+  { title: 'Morning routine', prompt: 'Make a calm short about a 5 minute morning routine', style: 'lib_daily', aspect: '9:16', by: 'wellness' },
+  { title: 'History of the espresso', prompt: 'Documentary short about the history of espresso coffee', style: 'lib_broadsheet', aspect: '9:16', by: 'history' },
+  { title: 'Travel diary: Lisbon', prompt: 'Cinematic travel recap about three days in Lisbon', style: 'lib_field_notes', aspect: '16:9', by: 'travel' },
+  { title: 'Design tips', prompt: 'Minimal short with 4 design tips for beginners', style: 'lib_atelier', aspect: '1:1', by: 'design' },
+  { title: '90s game facts', prompt: 'Retro short about retro game facts from the 90s', style: 'lib_arcade', aspect: '9:16', by: 'gaming' },
+  { title: 'How to sleep better', prompt: 'How to sleep better in 4 steps, 25 seconds', style: 'lib_clinic', aspect: '4:5', by: 'health' },
 ];
 
 const SUGGEST = ['Explainer about black holes', 'Launch teaser for my app', 'Recap video from my clips', 'Top 3 tips for public speaking', 'Recipe short: 10-minute ramen'];
@@ -45,7 +45,7 @@ export function mountLanding(root, { open }) {
         <div class="prompt-actions">
           <button class="round" title="Attach clips, photos or audio" data-attach>${I.plus}</button>
           <select class="chip" id="aspect">${Object.entries(ASPECTS).map(([k, a]) => `<option value="${k}">${k} ${a.label.split(' ')[0]}</option>`).join('')}</select>
-          <select class="chip" id="style"><option value="">Auto style</option>${Object.entries(STYLES).filter(([, s]) => !s.kit).map(([k, s]) => `<option value="${k}">${s.name}</option>`).join('')}${Object.entries(STYLES).some(([, s]) => s.kit && !s.kit.library) ? `<optgroup label="Client styles">${Object.entries(STYLES).filter(([, s]) => s.kit && !s.kit.library).map(([k, s]) => `<option value="${k}">${s.name}</option>`).join('')}</optgroup>` : ''}<optgroup label="Style library">${LIBRARY.map(k => `<option value="${k.id}">${k.name}</option>`).join('')}</optgroup></select>
+          <select class="chip" id="style"><option value="">Auto style</option>${Object.entries(STYLES).some(([, s]) => s.kit && !s.kit.library) ? `<optgroup label="Client styles">${Object.entries(STYLES).filter(([, s]) => s.kit && !s.kit.library).map(([k, s]) => `<option value="${k}">${s.name}</option>`).join('')}</optgroup>` : ''}<optgroup label="Style library">${LIBRARY.map(k => `<option value="${k.id}">${k.name}</option>`).join('')}</optgroup></select>
           <div class="spacer"></div>
           <button class="send" id="go" disabled title="Create">${I.up}</button>
         </div>
@@ -130,7 +130,7 @@ export function mountLanding(root, { open }) {
 
   // templates (thumbnails rendered by the real engine)
   const tpl = $('#tpl', root);
-  tpl.innerHTML = TEMPLATES.map((t, i) => `<div class="card" data-tpl="${i}"><div class="thumb" id="tt${i}"></div><div class="meta"><div style="min-width:0"><b>${esc(t.title)}</b><small>${STYLES[t.style].name} · ${t.aspect}</small></div></div></div>`).join('');
+  tpl.innerHTML = TEMPLATES.map((t, i) => `<div class="card" data-tpl="${i}"><div class="thumb" id="tt${i}"></div><div class="meta"><div style="min-width:0"><b>${esc(t.title)}</b><small>${libraryKit(t.style)?.name || ''} · ${t.aspect}</small></div></div></div>`).join('');
   const draw = () => TEMPLATES.forEach((t, i) => { const url = templateThumb(t); const el = $('#tt' + i, root); if (el) el.innerHTML = `<div class="bgblur" style="background-image:url(${url})"></div><img src="${url}">`; });
   (document.fonts?.ready || Promise.resolve()).then(() => setTimeout(draw, 30));
   tpl.onclick = e => { const c = e.target.closest('[data-tpl]'); if (!c) return; const t = TEMPLATES[+c.dataset.tpl]; create(t.prompt, { style: t.style, aspect: t.aspect }); };

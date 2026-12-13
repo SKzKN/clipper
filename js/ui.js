@@ -1,6 +1,9 @@
 // Shared UI bits: icons, settings modal, export menu, render dialog
 import { modal, toast, download, slug, esc } from './util.js';
 import { aiSettings } from './ai.js';
+import { EDITOR_MODELS, DEFAULT_EDITOR, PIPELINES } from './config.js';
+import { LIBRARY } from './style-library.js';
+import { serverAIAvailable } from './cloud.js';
 import { FORMATS, exportTimeline, exportMusic, exportProjectFile, renderVideo, pickMime } from './export.js';
 import { engine } from './engine.js';
 import { S } from './store.js';
@@ -57,6 +60,13 @@ export function openSettings() {
   const s = aiSettings.get();
   modal(`
     <h3>AI settings</h3>
+    ${serverAIAvailable() ? `<div class="row">
+      <div class="field" style="flex:1">Model<select id="ed">${(cur => `<optgroup label="Recommended">${EDITOR_MODELS.filter(m => m.pipeline).map(m => `<option value="${m.id}" ${m.id === cur ? 'selected' : ''}>${m.name}</option>`).join('')}</optgroup><optgroup label="Single models">${EDITOR_MODELS.filter(m => !m.pipeline).map(m => `<option value="${m.id}" ${m.id === cur ? 'selected' : ''}>${m.name}</option>`).join('')}</optgroup>`)(EDITOR_MODELS.some(m => m.id === s.editor) ? s.editor : DEFAULT_EDITOR)}</select></div>
+      ${true ? `<div class="field" style="flex:1">Look at the footage<select id="vi"><option value="1" ${s.vision !== false ? 'selected' : ''}>On (vision model)</option><option value="0" ${s.vision === false ? 'selected' : ''}>Off</option></select></div>` : ''}
+      <div class="field" style="flex:1">Quality check<select id="qa"><option value="" ${s.qa !== 'off' ? 'selected' : ''}>On (every step is reviewed)</option><option value="off" ${s.qa === 'off' ? 'selected' : ''}>Off</option></select></div>
+    </div>
+    <div class="row"><div class="field" style="flex:1;min-width:0">Template<select id="tp" style="width:100%;min-width:0"><option value="">Auto (the AI picks or designs one)</option><optgroup label="Style library">${LIBRARY.map(k => `<option value="${k.id}" ${k.id === s.template ? 'selected' : ''}>${k.name}</option>`).join('')}</optgroup></select></div></div>
+    <p style="font-size:12px;color:var(--dim);margin-top:-2px">${PIPELINES[0].name}: ${PIPELINES[0].about.toLowerCase().replace(/\.$/, '')}. Edits run on the Zhorts server and use your credits. The fields below are only for using your own Claude key instead.</p>` : ''}
     <p>Zhorts runs a built-in editing engine offline. Connect Claude for open-ended prompts and real, topic-specific scripts. Your key is stored only in this browser and sent straight to Anthropic.</p>
     <div class="field">Anthropic API key<input id="k" type="password" placeholder="sk-ant-…" value="${esc(s.key || '')}" autocomplete="off"></div>
     <div class="row">
@@ -71,7 +81,7 @@ export function openSettings() {
       ${s.key ? '<button class="btn" id="clr">Disconnect</button>' : ''}<button class="btn" data-close>Cancel</button><button class="btn primary" id="save">Save</button></div>
   `, {
     onMount(m, close) {
-      m.querySelector('#save').onclick = () => { aiSettings.set({ key: m.querySelector('#k').value.trim(), model: m.querySelector('#m').value, effort: m.querySelector('#e').value }); toast('Settings saved'); close(); };
+      m.querySelector('#save').onclick = () => { aiSettings.set({ ...s, key: m.querySelector('#k').value.trim(), model: m.querySelector('#m').value, effort: m.querySelector('#e').value, ...(m.querySelector('#ed') ? { editor: m.querySelector('#ed').value } : {}), ...(m.querySelector('#tp') ? { template: m.querySelector('#tp').value } : {}), ...(m.querySelector('#vi') ? { vision: m.querySelector('#vi').value === '1' } : {}), ...(m.querySelector('#qa') ? { qa: m.querySelector('#qa').value } : {}) }); toast('Settings saved'); close(); };
       const c = m.querySelector('#clr'); if (c) c.onclick = () => { aiSettings.set({ ...s, key: '' }); toast('Claude disconnected'); close(); };
     },
   });

@@ -1,7 +1,8 @@
 // "Vibe editing" brain: turns prompts into timeline operations.
 // Two engines: a built-in offline engine (rule based) and Claude (when an API key is set in Settings).
 import { serverAIAvailable, invokeAI } from './cloud.js';
-import { SERVER_AI_NAME } from './config.js';
+import { ensureSpeech } from './transcribe.js';
+import { EDITOR_MODELS, DEFAULT_EDITOR, routeFor } from './config.js';
 import { STYLES, LOOKS, MOODS, TRANSITIONS, CAPTION_STYLES, ASPECTS, makeClip, scenes, mainTrack, roleTrack, reflowMain, end, timelineDuration, clipsOn, mediaOf, mediaURL, listKits, kitById, saveKit, registerKit, adoptStyle } from './store.js';
 import { LIBRARY, libraryKit, fromLibrary } from './style-library.js';
 import { clamp, snapFrame, uid } from './util.js';
@@ -11,6 +12,28 @@ import { GRAPHIC_KINDS, FONTS } from './graphics.js';
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
 const pick = (arr, seed) => arr[Math.abs(seed) % arr.length];
 const hash = s => [...String(s)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0, 7);
+
+// Caption lines: break at punctuation, 2–4 words each, evenly sized, never ending on a word that belongs to the next line.
+const WEAK_END = /^(a|an|the|and|or|but|of|to|in|on|at|for|with|by|from|as|that|which|who|is|are|was|were|be|it|its|it's|we|i|you|he|she|they|our|your|my|his|her|their|this|these|those|how|what|when|where|why|so|if|than|then|not|very|more|most|will|can|have|has|had|i'm|we're|that's)$/i;
+function captionGroups(words) {
+  const groups = [];
+  let a = 0;
+  for (let i = 0; i <= words.length; i++) {
+    if (i < words.length && !(i > a && /[.,!?;:]$/.test(words[i - 1]))) continue;
+    // phrase words[a..i): split into lines of at most 4 words, as even as possible
+    const n = i - a; if (!n) { a = i; continue; }
+    const lines = Math.ceil(n / 4), size = Math.ceil(n / lines);
+    let s = a;
+    while (s < i) {
+      let e = Math.min(i, s + size);
+      while (e < i && e - s > 2 && WEAK_END.test(words[e - 1].replace(/[^\w']/g, ''))) e--;      // "the", "and"… start the next line
+      if (i - e === 1 && e - s < 4) e = i;                                                       // no single word left alone
+      groups.push([s, e]); s = e;
+    }
+    a = i;
+  }
+  return groups;
+}
 
 export function syncCaptions(p) {
   const ct = roleTrack(p, 'captions'); if (!ct) return;
@@ -43,20 +66,18 @@ export function syncCaptions(p) {
       const total = words.reduce((n, w) => n + w.length + 1, 0), span = seg.end - seg.start;
       let acc = 0;
       const at = words.map(w => { const t = seg.start + (acc / total) * span; acc += w.length + 1; return t; });
-      const groups = [];
-      for (let i = 0; i < words.length;) {
-        let j = i + 1;
-        while (j < words.length && j - i < 3 && !/[.,!?;:]$/.test(words[j - 1])) j++;
-        groups.push([i, j]); i = j;
-      }
+      const groups = captionGroups(words);
       for (const [i, j] of groups) {
         const s0 = Math.max(a, at[i]), s1 = Math.min(b, j < words.length ? at[j] : seg.end);
         if (s1 - s0 < 0.08) continue;
-        const text = words.slice(i, j).join(' ');
+        const text = words.slice(i, j).join(' ').replace(/[.,;:]+$/, '');
         p.clips.push(makeClip('caption', ct.id, toT(s0), Math.max(1 / 30, (s1 - s0) / sp), { name: text, text: { content: text }, auto: true }));
       }
     }
   }
+  // a caption stays up through a short pause until the next one, instead of blinking off
+  const auto = p.clips.filter(c => c.trackId === ct.id && c.type === 'caption' && c.auto).sort((x, y) => x.start - y.start);
+  auto.forEach((c, k) => { const nx = auto[k + 1]; if (nx) { const gap = nx.start - (c.start + c.duration); if (gap > 0.01 && gap <= 0.8) c.duration += gap; } });
 }
 export function syncMusic(p) {
   const mt = roleTrack(p, 'music'); if (!mt) return;
@@ -157,6 +178,7 @@ export function extractTopic(text) {
   t = t.replace(/\b(?:from|of|with|using|out of)\s+(?:my|this|these|the|those|our)\s+(?:clips?|footage|videos?|photos?|pictures?|images?|media|recordings?|files?)\b/gi, ' ').trim();
   const m = t.match(/\b(?:about|on|for|explaining|showing|of|called)\s+(.+?)(?:[,.;!?]|\s+(?:in|with|using|that|style|vertical|horizontal|for|from|and make|as)\b|$)/i);
   if (m) t = m[1];
+  t = t.replace(new RegExp(`\\(?\\b(${LIBRARY.map(k => k.name.toLowerCase()).join('|')}) (style|template|look)\\b\\)?`, 'gi'), '');
   t = t.replace(/^(please\s+)?(make|create|generate|build|produce|do|edit|cut)\s+(me\s+)?(an?\s+)?/i, '')
     .replace(/\b(\d+\s*(s|sec|secs|second|seconds|min|minute)s?)\b/gi, '')
     .replace(/\b(short|video|reel|tiktok|clip|youtube|vertical|horizontal|square|explainer|edit|teaser|promo|ad|trailer)s?\b/gi, '')
@@ -198,7 +220,10 @@ function writeScript(text, topic, n, secs) {
 }
 
 // ---------------------------------------------------------------- local intent parser
-const STYLE_WORDS = { cinematic: 'cinematic', film: 'cinematic', movie: 'cinematic', energetic: 'energetic', hype: 'energetic', bold: 'energetic', fun: 'energetic', minimal: 'minimal', clean: 'minimal', simple: 'minimal', neon: 'neon', cyber: 'neon', retro: 'retro', vintage: 'retro', '90s': 'retro', documentary: 'documentary', doc: 'documentary', archive: 'documentary', dreamy: 'dreamy', soft: 'dreamy', pastel: 'dreamy' };
+// the old built-in looks are no longer offered: their words now point at the closest library template
+const STYLE_WORDS = { cinematic: 'lib_maison', film: 'lib_maison', movie: 'lib_maison', energetic: 'lib_keynote', hype: 'lib_keynote', bold: 'lib_keynote', fun: 'lib_playroom', minimal: 'lib_clean_slate', clean: 'lib_clean_slate', simple: 'lib_clean_slate', neon: 'lib_arcade', cyber: 'lib_arcade', retro: 'lib_zine', vintage: 'lib_zine', '90s': 'lib_arcade', documentary: 'lib_broadsheet', doc: 'lib_broadsheet', archive: 'lib_broadsheet', dreamy: 'lib_atelier', soft: 'lib_atelier', pastel: 'lib_atelier' };
+// a library template named outright ("keynote style", "style: field notes")
+const styleNamed = lower => LIBRARY.find(k => { const n = k.name.toLowerCase().replace(/[^a-z0-9 ]/g, ''); return new RegExp(`\\b${n} (style|template|look)\\b|\\b(style|template)[: ]+${n}\\b`).test(lower); })?.id;
 const LOOK_WORDS = [[/teal.*orange|orange.*teal|blockbuster/, 'teal_orange'], [/black and white|b&w|\bbw\b|monochrome|grayscale|greyscale/, 'bw'], [/\bwarm|golden|sunset/, 'warm'], [/\bcool|cold|blue tone/, 'cool'], [/film look|filmic|kodak|film grade/, 'film'], [/vivid|punchy|saturated|pop more/, 'vivid'], [/faded|matte|washed/, 'faded'], [/moody|darker|dark grade/, 'moody'], [/no grade|remove (the )?grade|ungraded|natural/, 'none']];
 const COLORS = { red: ['#2a0508', '#a3121f', '#ff4d5a'], blue: ['#050b2a', '#1b3fa3', '#4d8cff'], green: ['#03200f', '#0f7a3d', '#3dff8a'], purple: ['#14052a', '#5b1fa3', '#b04dff'], pink: ['#2a0518', '#a31f6b', '#ff5fb0'], orange: ['#2a1205', '#c2561a', '#ffb04d'], yellow: ['#2a2405', '#b39a12', '#ffe14d'], black: ['#000000', '#141414', '#3a3a3a'], white: ['#ffffff', '#eeeeee', '#d0d0d0'], gold: ['#1a1205', '#6b4a12', '#e0b15c'], teal: ['#03201f', '#0f7a75', '#3dfff0'] };
 
@@ -224,7 +249,7 @@ export function localPlan(p, text, ctx = {}) {
   const durM = lower.match(/(\d+(?:\.\d+)?)\s*(s|sec|secs|second|seconds)\b/) || lower.match(/(\d+)\s*(min|minute)/);
   const secs = durM ? (+durM[1]) * (/min/.test(durM[2]) ? 60 : 1) : null;
   const wantsNew = /\b(make|create|generate|build|produce|turn|start over|new)\b.*\b(short|video|reel|tiktok|clip|explainer|ad|promo|teaser|trailer|story|edit|montage|recap|intro)\b/.test(lower) || (n === 0 && !ctx.attachments?.length);
-  const style = Object.entries(STYLE_WORDS).find(([k]) => new RegExp(`\\b${k}\\b`).test(lower))?.[1];
+  const style = styleNamed(lower) || Object.entries(STYLE_WORDS).find(([k]) => new RegExp(`\\b${k}\\b`).test(lower))?.[1];
   let aspect = null;
   if (/9:16|vertical|portrait|tiktok|reels?\b|shorts\b/.test(lower)) aspect = '9:16';
   else if (/16:9|horizontal|landscape|widescreen|youtube video/.test(lower)) aspect = '16:9';
@@ -333,9 +358,9 @@ export function localPlan(p, text, ctx = {}) {
   else if (/\b(text|headline)\b.*\b(top|higher)\b/.test(lower) || (textMarked && /\b(up|higher|top)\b/.test(bare))) ops.push({ op: 'update_scene', index: idx || 'all', layout: 'top' });
   else if (/\b(bigger|huge|larger) (text|headline|title|font|words)/.test(lower) || /\b(text|headlines?|titles?|font|words)\b.*\b(bigger|larger|huge)\b/.test(lower) || (textMarked && /\b(bigger|huge|larger|bolder|stand out)\b/.test(bare))) ops.push({ op: 'update_scene', index: scoped || textMarked ? idx : 'all', layout: 'big' });
   else if (/\b(smaller|less big) (text|headline|title|font|words)/.test(lower) || /\b(text|headlines?|titles?|font|words)\b.*\b(smaller|less big)\b/.test(lower) || (textMarked && /\b(smaller|less big|tone (it )?down)\b/.test(bare))) ops.push({ op: 'update_scene', index: scoped || textMarked ? idx : 'all', layout: 'center' });
-  // fonts come with the style, so "different font" picks the next built-in style (never another client's kit)
+  // fonts come with the style, so "different font" picks the next library template (never another client's kit)
   if (/\b(different|another|new|change( the)?|other) (font|typeface)s?\b|\bfonts?\b.*\b(different|change)\b/.test(lower) && !style) {
-    const keys = Object.keys(STYLES).filter(k => !STYLES[k].kit), cur = keys.indexOf(p.settings.style);
+    const keys = LIBRARY.map(k => k.id), cur = keys.indexOf(p.settings.style);
     ops.push({ op: 'set_style', style: keys[(cur + 1) % keys.length] });
   }
   if (/\b(longer|extend|hold)\b/.test(lower) && idx && scoped && !secs) ops.push({ op: 'update_scene', index: idx, durationDelta: 1.5 });
@@ -377,7 +402,8 @@ export function applyOps(p, ops, ctx = {}) {
     try {
       switch (o.op) {
         case 'generate': {
-          if (o.style && STYLES[o.style]) { p.settings.style = o.style; adoptStyle(p); }
+          if (o.style && STYLES[o.style]) p.settings.style = o.style;
+          if (!p.kit || STYLES[p.settings.style]?.kit) adoptStyle(p);
           if (o.aspect && ASPECTS[o.aspect]) p.settings.aspect = o.aspect;
           const st = STYLES[p.settings.style];
           p.settings.transition = st.transition; p.settings.music.mood = st.mood; p.settings.captions.style = st.caption;
@@ -428,8 +454,20 @@ export function applyOps(p, ops, ctx = {}) {
         }
         case 'clip_ranges': {
           const main = mainTrack(p), a1 = roleTrack(p, 'audio');
-          const ranges = (o.ranges || []).map(r => ({ m: mediaOf(p, r.id), start: +r.start, end: +r.end })).filter(r => r.m && r.m.type !== 'audio' && r.end > r.start);
+          let ranges = (o.ranges || []).map(r => ({ m: mediaOf(p, r.id), start: +r.start, end: +r.end })).filter(r => r.m && r.m.type !== 'audio' && r.end > r.start);
           if (!ranges.length) break;
+          const asked = ranges.length;
+          // tighten: drop the silences inside each range (pauses over ~0.45 s), keeping a short breath around the words
+          if (o.tighten !== false) ranges = ranges.flatMap(r => {
+            const runs = (r.m.speech || []).filter(([a, b]) => b > r.start && a < r.end);
+            if (!runs.length) return [r];
+            const parts = [];
+            for (const [a, b] of runs) {
+              const s = Math.max(r.start, a - 0.1), e = Math.min(r.end, b + 0.14), last = parts[parts.length - 1];
+              if (last && s - last.end < 0.16) last.end = Math.max(last.end, e); else parts.push({ m: r.m, start: s, end: e });
+            }
+            return parts.filter(x => x.end - x.start >= 0.25);
+          });
           const ids = new Set(ranges.map(r => r.m.id));
           const old = p.clips.filter(c => c.mediaId && ids.has(c.mediaId) && (c.trackId === main.id || (c.linkId && p.clips.some(v => v.linkId === c.linkId && v.trackId === main.id))));
           const onMain = old.filter(c => c.trackId === main.id);
@@ -449,7 +487,7 @@ export function applyOps(p, ops, ctx = {}) {
             if (link && a1) { const ac = makeClip('audio', a1.id, 0, d, { name: r.m.name, mediaId: r.m.id, in: s0, linkId: link }); ac.start = c.start; p.clips.push(ac); }
             total += d;
           });
-          log.push(`Cut ${ranges.length} part${ranges.length > 1 ? 's' : ''} from your clip${ids.size > 1 ? 's' : ''} (${total.toFixed(1)}s in total)`);
+          log.push(`Cut ${asked} part${asked > 1 ? 's' : ''} from your clip${ids.size > 1 ? 's' : ''} (${total.toFixed(1)}s in total)${ranges.length > asked ? `, with ${ranges.length - asked} pause${ranges.length - asked > 1 ? 's' : ''} removed` : ''}`);
           if (o.topic && (!p.name || /^untitled/i.test(p.name))) p.name = cap(o.topic).slice(0, 48);
           break;
         }
@@ -521,14 +559,19 @@ export function applyOps(p, ops, ctx = {}) {
           for (const it of o.items || []) {
             const g = graphicOf(it);
             const isEnd = g.kind === 'cta' || it.at === 'end';
-            const d = clamp(+it.duration || (isEnd ? 4.5 : g.kind === 'points' || g.kind === 'cards' || g.kind === 'chart' ? 5 : 3.5), 1.2, isEnd ? 8 : 10);
+            let d = clamp(+it.duration || (isEnd ? 4.5 : g.kind === 'points' || g.kind === 'cards' || g.kind === 'chart' ? 5 : 3.5), 1.2, isEnd ? 8 : 10);
             let t = isEnd ? me : it.id != null && it.src != null ? srcToTimeline(p, it.id, +it.src) : +it.at;
             if (t == null || !isFinite(t)) continue;
+            // a list that builds as it is said: each point appears at the moment he says it
+            if (Array.isArray(it.points_src) && it.id != null && (g.kind === 'points' || g.kind === 'cards')) {
+              const rel = it.points_src.map(s => { const tt2 = srcToTimeline(p, it.id, +s); return tt2 == null ? null : Math.max(0.5, tt2 - t); });
+              if (rel.some(x => x != null)) { g.reveal = rel; d = clamp(Math.max(d, Math.max(...rel.filter(x => x != null)) + 2.5), 1.2, 14); }
+            }
             const m = it.media_id ? mediaOf(p, it.media_id) : null;
             const c = makeClip('graphic', tt.id, Math.max(0, t), d, {
               name: String(g.headline || g.quote || g.stat || g.name || g.kind).replace(/\*/g, '').slice(0, 40),
               graphic: g, mediaId: m && m.type !== 'audio' ? m.id : undefined, in: m && m.type === 'video' ? clamp(+it.media_start || 0, 0, Math.max(0, m.duration - 0.5)) : 0,
-              atEnd: isEnd || undefined, volume: 0,
+              atEnd: isEnd || undefined, volume: 0, ...(it._qi != null ? { _qi: it._qi } : {}),
             });
             p.clips.push(c); n++; if (isEnd) cta++;
           }
@@ -594,7 +637,7 @@ export const aiSettings = {
 
 const OPS_DOC = `Operations (each item: {"op": name, "args_json": "<JSON object string>"}):
 - generate {topic, style?, aspect?, scenes:[{headline, sub, kicker, voiceover, emoji, duration, layout?, colors?}]} — replace the generated scenes with a new script. 3–12 scenes. Wrap one key word per headline in *asterisks* to accent it. Headlines ≤ 7 words. voiceover = the spoken line (used for captions). kicker = short label like "01" or "Step 2" (or ""). emoji optional single emoji. duration seconds (1.5–8). layout one of center|big|top|bottom. colors optional [darkHex, midHex, accentHex]. In style brief a scene is an editorial page and may carry kind (statement|points|stat|chart|quote|chapter|cta) with points/stat/label/data/meta/url.
-- set_style {style: ${Object.keys(STYLES).join('|')}}
+- set_style {style: ${LIBRARY.map(k => k.id).join('|')}}
 - set_aspect {aspect: 9:16|16:9|1:1|4:5}
 - update_scene {index (1-based or "all"), headline?, sub?, kicker?, voiceover?, emoji?, duration?, layout?, motion?: push|pull|pan|none, colors?}
 - add_scene {after (scene number, 0 = start), headline, sub, kicker, voiceover, emoji, duration}
@@ -607,7 +650,7 @@ const OPS_DOC = `Operations (each item: {"op": name, "args_json": "<JSON object 
 - add_title {text, position: top|center|bottom|lower, index? (scene to sit over), start?, duration?} · remove_titles {}
 - color {index or "all", exposure? (-1..1 delta), contrast? (0.5–1.6), saturation? (0–2), temp? (-1..1)}
 - use_media {ids:[media ids], seconds?, topic?} — put the user's uploaded clips on the timeline (from their start)
-- clip_ranges {ranges:[{id: media id, start: seconds, end: seconds}], topic?} — cut the user's own footage: put exactly these source time ranges on the timeline, in this order, replacing the current clips of those media. Use the transcript timestamps to pick the strongest moments, drop filler, retakes and long pauses, and keep sentences whole. Prefer this over generate when the user's clips contain speech.
+- clip_ranges {ranges:[{id: media id, start: seconds, end: seconds}], topic?, tighten?: false} — cut the user's own footage: put exactly these source time ranges on the timeline, in this order, replacing the current clips of those media. Use the transcript timestamps to pick the strongest moments, drop filler, retakes and long pauses, and keep sentences whole. Prefer this over generate when the user's clips contain speech.
 - graphics {items:[…], keep?: bool} — motion graphics layered OVER the user's footage (on the titles track; replaces earlier graphics unless keep:true). Each item:
   · WHEN: {id: media id, src: seconds in that source clip where the point is said} (preferred: survives re-cuts; use the transcript times) or {at: timeline seconds}; duration 2.5–6 s. End cards: {kind:"cta"} go after the last clip automatically.
   · kind: page = paper page with a window showing footage (media_id of a b-roll clip + media_start) or a drawn visual (stat/data/points), ONE take line in headline, one mono source/date label in meta · statement = one big serif claim ≤6 words · points = numbered key points (2–5 points, each ≤8 words) under a headline · cards = 2–4 numbered cards · stat = one big number (stat:"$2.4T", label: what it measures) · chart = bars (data:[{label,value}], unit, unitPrefix) · quote = a line said by someone (quote, name, role) · article = a news/article card (headline, dek, meta "OUTLET · 17 NOV 2026", media_id optional photo) · chapter = chapter card (number, headline) · lower = name lower-third (name, role) · cta = end card (kicker, headline, dek, url like "pioneerlands.org/join" or button).
@@ -640,7 +683,7 @@ G. Endings. A short may end on a ~4.5 s cta card for the creator's product/site 
 
 H. Spelling. Fix transcript mishearings of names, brands and numbers with fix_caption (e.g. "Pioneer Lands"/"Pioneer Lens" → "Pioneerlands", "Jens Nhuang" → "Jensen Huang", "cyber cap" → "Cybercab", "Anthropik" → "Anthropic", "Grog" → "Grok", "Starling" → "Starlink", "Vera Ruben" → "Vera Rubin", "Nestle" → "Nasdaq" when talking stocks). Use digits for money and numbers.
 
-J. A style per client. Every client gets their OWN house style, designed the first time they bring a video — never a generic template, never Pioneerlands' look for someone else. When current_style is null and the project has footage: if a saved_styles entry clearly belongs to this same creator/brand (name, brand or topic matches the transcript or project), use_style it; otherwise start with design_style, then cut and add graphics in the same reply. Also design a new one when the user asks for a new look. Design like a brand designer, from evidence: the creator's name/brand/site/product said in the transcript or the request; footage_colors (the main colours sampled from their video, and from any logo or screenshot they attached — reuse their real brand colours, e.g. the colour of their logo, set, shirt or lighting, as accent/ink when they are strong); and their niche and tone. Think of how their audience's world looks: finance/news → editorial paper or a sober terminal; tech/AI → clean grid, mono labels, one electric accent; fitness/sport → bold condensed caps, high contrast; beauty/lifestyle → soft paper, serif or rounded sans, muted warm palette; kids/pets/fun → rounded corners, friendly rounded fonts, a playful progress icon (e.g. 🐕 for a dog trainer); luxury/real estate → dark bg, thin serif, gold/stone accent; education → calm, clear sans, numbered pages. Rules: ONE strong accent (+ an optional second), text colours with strong contrast, a heading font with character and a plain readable body font, a label font (mono or small caps sans), corners/texture that suit the brand. Captions must contrast with their footage. "why" = one sentence on the brand cues you used. Name the style after the client ("Mara Fit — Bold Court"). In your reply, tell the user in one line what the new style is based on. style_library lists 20 proven starting points (id, who it is for, the look): when one fits the client's niche, build on it — design_style {base:id, kit:{…}} — and make it theirs: their name, their real brand colour as accent (from footage_colors or a logo), and a font or progress icon change when it suits them; two clients must never end up with the same look. Design from scratch (no base) when none fits. Once a project has a style, current_style.direction tells you how to edit in it (pace, which graphics to prefer, caption habits) — follow it for every later edit, whichever model you are.
+J. A style per client. Every client gets their OWN house style, designed the first time they bring a video — never a generic template, never Pioneerlands' look for someone else. When current_style is null and the project has footage: if a saved_styles entry clearly belongs to this same creator/brand (name, brand or topic matches the transcript or project), use_style it; otherwise start with design_style, then cut and add graphics in the same reply. Also design a new one when the user asks for a new look. Design like a brand designer, from evidence: the creator's name/brand/site/product said in the transcript or the request; footage_colors (the main colours sampled from their video, and from any logo or screenshot they attached — reuse their real brand colours, e.g. the colour of their logo, set, shirt or lighting, as accent/ink when they are strong); and their niche and tone. Think of how their audience's world looks: finance/news → editorial paper or a sober terminal; tech/AI → clean grid, mono labels, one electric accent; fitness/sport → bold condensed caps, high contrast; beauty/lifestyle → soft paper, serif or rounded sans, muted warm palette; kids/pets/fun → rounded corners, friendly rounded fonts, a playful progress icon (e.g. 🐕 for a dog trainer); luxury/real estate → dark bg, thin serif, gold/stone accent; education → calm, clear sans, numbered pages. Rules: ONE strong accent (+ an optional second), text colours with strong contrast, a heading font with character and a plain readable body font, a label font (mono or small caps sans), corners/texture that suit the brand. Captions must contrast with their footage. "why" = one sentence on the brand cues you used. Name the style after the client ("Mara Fit — Bold Court"). In your reply, tell the user in one line what the new style is based on. style_library lists 20 proven starting points (id, who it is for, the look): when one fits the client's niche, build on it — design_style {base:id, kit:{…}} — and make it theirs: their name, their real brand colour as accent (from footage_colors or a logo), and a font or progress icon change when it suits them; two clients must never end up with the same look. Design from scratch (no base) when none fits. media_library[].on_screen holds what a vision model saw in frames of the clip (who is on screen, where the face sits, free space, visible text/logos/colours, shot changes): use it to keep graphics and captions off faces (choose the layout and side with free space), to take the brand's real colours or logo colour for the style, and to place cutaways on shot changes; never claim to have seen more than it says. Once a project has a style, current_style.direction tells you how to edit in it (pace, which graphics to prefer, caption habits) — follow it for every later edit, whichever model you are.
 
 I. Reply. Describe only what your ops actually do (never mention graphics you did not add); the length you state is the sum of your ranges. Say briefly what you cut (the hook you chose and the length), which graphics you added and where, and any caveat (an opinion you labelled, a number you could not verify). Offer 1–2 other strong moments from the transcript as alternatives.`;
 
@@ -660,7 +703,7 @@ function projectSummary(p, ctx) {
     scenes: scenes(p).map((c, i) => ({ n: i + 1, type: c.type, start: +c.start.toFixed(2), duration: +c.duration.toFixed(2), ...(c.scene ? { headline: c.scene.headline, sub: c.scene.sub, kicker: c.scene.kicker, voiceover: c.scene.voiceover, emoji: c.scene.emoji, layout: c.scene.layout } : { media: c.name, media_id: c.mediaId, source_start: +(c.in || 0).toFixed(2), source_end: +((c.in || 0) + c.duration * (c.speed || 1)).toFixed(2) }) })),
     titles: p.clips.filter(c => c.type === 'title').map(c => ({ text: c.text.content, start: c.start, duration: c.duration })),
     graphics: p.clips.filter(c => c.type === 'graphic').map(c => ({ at: +c.start.toFixed(2), duration: +c.duration.toFixed(2), ...c.graphic, ...(c.mediaId ? { media_id: c.mediaId } : {}) })),
-    media_library: p.media.map(m => ({ id: m.id, name: m.name, type: m.type, duration: +(m.duration || 0).toFixed(1), ...(m.palette ? { footage_colors: m.palette } : {}), ...transcriptOf(m) })),
+    media_library: p.media.map(m => ({ id: m.id, name: m.name, type: m.type, duration: +(m.duration || 0).toFixed(1), ...(m.palette ? { footage_colors: m.palette } : {}), ...(m.vision?.text ? { on_screen: m.vision.text } : {}), ...transcriptOf(m) })),
     current_style: currentStyle(p),
     style_library: LIBRARY.map(k => ({ id: k.id, name: k.name, for: k.for, look: k.mood })),
     saved_styles: [...Object.values(HOUSE), ...listKits().slice(0, 20).map(k => ({ id: k.id, name: k.name, client: k.client, keywords: k.keywords }))],
@@ -674,7 +717,10 @@ let sdkPromise;
 // Where AI requests go: the Zhorts server when signed in (DeepSeek or Claude, key kept server-side),
 // otherwise straight to Claude from the browser with the key from Settings.
 export const claudeMode = () => serverAIAvailable() ? 'server' : aiSettings.get().key ? 'browser' : null;
-export const aiName = () => claudeMode() === 'server' ? SERVER_AI_NAME : 'Claude';
+const editorModel = () => EDITOR_MODELS.find(m => m.id === aiSettings.get().editor) || EDITOR_MODELS.find(m => m.id === DEFAULT_EDITOR);
+export const aiName = () => claudeMode() === 'server' ? editorModel().name : 'Claude';
+// the models a step goes to, in order (first choice, then fallbacks); settings may override one step for a comparison
+const route = step => { if (step.startsWith('qa')) return routeFor(aiSettings.get().editor, 'qa'); const s = aiSettings.get(), over = step === 'director' ? s.director : step === 'graphics' ? s.designer : step === 'vision' ? s.visionModel : null; return over && over !== 'off' ? [over === 'server' ? '' : over] : routeFor(s.editor, step); };
 
 // House styles already built with a client in earlier work (offered to the AI alongside the saved kits)
 const HOUSE = {
@@ -683,6 +729,405 @@ const HOUSE = {
 const currentStyle = p => { const k = p.kit || STYLES[p.settings.style]?.kit; return k ? { id: k.id, name: k.name, client: k.client, ...(k.direction ? { direction: k.direction } : {}) } : HOUSE[p.settings.style] || null; };
 
 // The main colours of a clip or image (a few frames), so the AI can design a style from the client's real look.
+// A few frames of a clip (or the image itself) as small JPEGs, with the time of each.
+async function framesOf(m, count = 6, width = 512) {
+  const url = mediaURL[m.id]; if (!url) return [];
+  const cv = document.createElement('canvas'), cx = cv.getContext('2d'), out = [];
+  const grab = (el, w, h, t) => { if (!w || !h) return; cv.width = width; cv.height = Math.round(width * h / w); cx.drawImage(el, 0, 0, cv.width, cv.height); out.push({ t, data: cv.toDataURL('image/jpeg', 0.72).split(',')[1] }); };
+  if (m.type === 'image') {
+    const img = new Image(); img.src = url; await img.decode().catch(() => {}); grab(img, img.naturalWidth, img.naturalHeight, 0);
+  } else if (m.type === 'video') {
+    const v = document.createElement('video'); v.muted = true; v.preload = 'auto'; v.src = url;
+    await new Promise(r => { v.onloadeddata = r; v.onerror = r; setTimeout(r, 4000); });
+    const n = v.duration > 20 ? count : Math.max(3, Math.ceil(count / 2));
+    for (let i = 0; i < n && v.duration; i++) {
+      const t = v.duration * (i + 0.5) / n;
+      await new Promise(r => { v.onseeked = r; v.currentTime = t; setTimeout(r, 2500); });
+      if (v.readyState >= 2) grab(v, v.videoWidth, v.videoHeight, +t.toFixed(1));
+    }
+    v.removeAttribute('src'); v.load();
+  }
+  return out;
+}
+
+// Vision step: an open vision model looks at the frames once per clip; its notes go to the editor as media_library[].on_screen.
+const VISION_SYSTEM = `You look at frames from a client's video on behalf of a video editor who cannot see it. The frames are in time order; each is labelled with its time in seconds. Reply in plain text, under 140 words, no markdown:
+1. Who or what is on screen and the setting.
+2. Framing: where the main subject's face or body sits (left/centre/right, top/middle/bottom) and which part of the frame is free for graphics and captions.
+3. Any text, logo or brand colours visible (quote the text exactly).
+4. What changes between frames (new shot, b-roll, screen recording, product close-up), with times.
+5. Lighting and mood in a few words.
+Describe only what you can see. If the frames are too dark or blurred to tell, say so.`;
+const visionTried = new Set();
+// ---------------------------------------------------------------- run log
+// Every AI creation is recorded step by step (which model, how long, what it cost, what came back), so runs can be
+// compared and rated on runs.html. Kept in this browser: localStorage "zhorts.runs".
+let RUN = null;
+const RUNS_KEY = 'zhorts.runs';
+export const listRuns = () => { try { return JSON.parse(localStorage.getItem(RUNS_KEY) || '[]'); } catch { return []; } };
+function saveRun(run) {
+  try { const all = listRuns().filter(r => r.id !== run.id); all.unshift(run); localStorage.setItem(RUNS_KEY, JSON.stringify(all.slice(0, 150))); } catch (e) { console.warn('run log not saved', e.message); }
+}
+async function aiStep(step, body, note) {
+  const t0 = performance.now(), rec = { step, asked: body.model || 'server default' };
+  try {
+    const r = await invokeAI(body);
+    Object.assign(rec, { ok: true, model: r.model, provider: r.provider, secs: +((performance.now() - t0) / 1000).toFixed(1), credits: r.credits?.charged || 0, out: note ? note(r) : undefined });
+    RUN?.steps.push(rec); return r;
+  } catch (e) {
+    Object.assign(rec, { ok: false, secs: +((performance.now() - t0) / 1000).toFixed(1), credits: e.credits?.charged || 0, error: e.message });
+    RUN?.steps.push(rec); throw e;
+  }
+}
+// Run a step down its route: try each model in turn until one answers and passes `good`.
+async function routed(step, body, note, good) {
+  const models = route(step); let last = null, err = null;
+  for (let i = 0; i < models.length; i++) {
+    const b = { ...body }; delete b.model; if (models[i]) b.model = models[i];
+    try { last = await aiStep(step, b, note); err = null; if (!good || good(last)) return last; stepNote(step, 'nothing usable' + (i < models.length - 1 ? ', trying the next model' : '')); }
+    catch (e) { err = e; if (/credit|sign in|limit/i.test(e.message)) throw e; }
+  }
+  if (!last && err) throw err;
+  return last;
+}
+const spentOn = step => (RUN?.steps || []).filter(x => x.step === step).reduce((a, x) => a + (x.credits || 0), 0);
+const stepNote = (step, out) => { const s = RUN?.steps.filter(x => x.step === step).pop(); if (s) s.out = out; };
+
+// Transcript polish: each phrase is transcribed on its own, so it comes back as its own "sentence".
+// One cheap pass restores real sentence punctuation and casing and fixes misheard names; the words and timings stay.
+const POLISH = `You fix the punctuation of a speech transcript. It was transcribed phrase by phrase, so every phrase wrongly starts with a capital letter and ends with a full stop, even in the middle of a sentence. You get the phrases as a numbered list. Return the SAME phrases, same count and order, same words, changing only: capital letters and punctuation so the phrases read as normal continuous sentences when joined (a phrase that continues a sentence starts lower-case and the phrase before it does not end with a full stop); numbers as digits ("a hundred thousand" → "100,000"); and obvious mishearings of names and brands (use the context). Do not add, drop, merge or reorder phrases or words.
+Answer with "reply": "" and "ops": [{"op": "segments", "args": {"texts": ["phrase 1", "phrase 2", …]}}].`;
+async function polishTranscript(m) {
+  const t = m.transcript, segs = t?.segments;
+  if (!segs?.length || t.polished || segs.length > 400) return 0;
+  t.polished = 'tried';
+  const r = await routed('polish', { system: POLISH, messages: [{ role: 'user', content: segs.map((s, i) => `${i + 1}. ${s.text}`).join('\n') }], effort: 'low' });
+  const texts = (r.ops || []).find(o => o.op === 'segments')?.texts;
+  const wc = s => String(s).trim().split(/\s+/).length;
+  if (Array.isArray(texts) && texts.length === segs.length && texts.every((x, i) => typeof x === 'string' && x.trim() && Math.abs(wc(x) - wc(segs[i].text)) <= 3)) {
+    segs.forEach((s, i) => { s.raw ??= s.text; s.text = texts[i].replace(/^\d+\.\s*/, '').trim(); });
+    t.text = segs.map(s => s.text).join(' '); t.polished = true; stepNote('polish', 'applied');
+    if (qaOn()) await qaTranscript(m);
+  } else stepNote('polish', `rejected: got ${Array.isArray(texts) ? texts.length : 'no'} phrases for ${segs.length}`);
+  return r.credits?.charged || 0;
+}
+
+// Graphics director: a second pass that only decides what the viewer sees besides the face.
+const GRAPHICS_DOC = () => OPS_DOC.slice(OPS_DOC.indexOf('- graphics {items'), OPS_DOC.indexOf('- remove_graphics'));
+// Creative director: decides WHAT the graphics should make the viewer understand and feel, beat by beat.
+// The graphics designer (below) then builds exactly that. Splitting the two lets the thinking go to the strongest
+// model and the building to a cheaper one.
+const DIRECTION = `You are the creative director of a studio that makes premium short-form video: the standard is a Vox explainer or a Bloomberg Originals short, not a template with captions. A cutting editor has chosen which parts of a talking-head clip stay. You cannot see the video; you get the kept ranges, the transcript with times, notes on what is on screen, and the house style. You do NOT build graphics. You write the direction a motion designer will follow to the letter. Weak direction ("add a list here") produces weak graphics, so be exact and opinionated.
+
+Think in this order:
+1. The one idea. In one sentence: what should a viewer who watches with the sound off still walk away knowing? Every graphic serves that sentence or it is cut.
+2. The spine. Find the argument's structure in the transcript (claim → evidence → consequence → invitation, or problem → cause → fix, or a list being enumerated). The graphics should make that structure visible: the viewer should feel where they are in the argument.
+3. The beats. Go through the kept transcript sentence by sentence. A beat is a moment where showing something makes the point land harder than hearing it alone: a number, a list he enumerates (usually spread over several sentences), a named event/date/place, a named person, company or product, a contrast, a consequence, the invitation. For each beat decide:
+   · said: the exact words, quoted from the transcript, and the source second they start (src) and end (until).
+   · insight: what the viewer must understand at this moment, in your words. Not a repeat of the sentence: the point of it.
+   · form: the visual form that carries that insight best, and why this form and not another. A list that is enumerated over time must BUILD line by line in sync with his voice. A number needs its unit and what it measures. An event needs date and place. A contrast needs two sides. Prefer one strong form over three weak ones.
+   · on_screen: the exact words and figures to show: a short label in caps, a headline of at most 6 words with the ONE word to stress marked *like this*, and the lines or values. Tighten his wording, keep his facts. Never invent a fact, figure, date, name or quote that is not in the transcript.
+   · sync: for a build, the source second each line is said.
+   · weight: "hero" for the single most important beat of the video (exactly one), "support" for the rest.
+   · placement: keep the speaker visible beside it ("split"), a card over the lower part ("overlay"), or take the whole frame ("full", only for the hero or the ending). Use the on-screen notes: never cover his face, and avoid the area where an object sits.
+4. Rhythm. Nothing in the first 2 seconds: let him land the hook. After a long build, leave a few seconds of clean footage so the next graphic hits. A 60 s video normally has 5–8 beats and something on screen roughly half the time. Cut any beat that only repeats what the captions already show.
+5. Continuity. Give the video one system: a recurring label style or numbering so the graphics read as chapters of one piece ("01 · THE SHIFT", "02 · THE LENS", …), and an ending that pays off the opening and tells the viewer what to do.
+6. Be brief in writing, exact in content: at most 7 beats; insight at most 20 words, form at most 25 words, note only when needed. The answer must be complete JSON.
+7. Check. Read your beats in order with the sound off. Do they tell the story? Is the hero really the strongest moment? Is any fact not in the transcript? Fix before answering.
+
+Answer with "reply" = two sentences to the client: the one idea, and how the graphics carry it. And "ops" = exactly ONE operation:
+{"op": "direction", "args": {"idea": "…", "spine": "…", "system": "the label/numbering system", "beats": [{"src": 0.0, "until": 0.0, "said": "…", "insight": "…", "form": "…", "on_screen": {"label": "…", "headline": "…", "lines": ["…"], "value": "…", "detail": "…"}, "sync": [0.0], "weight": "hero|support", "placement": "split|overlay|full", "note": "anything the designer must not get wrong"}], "ending": {"label": "…", "headline": "…", "detail": "…", "action": "…"}, "avoid": ["what not to do in this video"]}}`;
+
+const DIRECTOR = () => `You are the motion designer for a short video. A cutting editor has already chosen which parts of the footage stay (the clip_ranges below). You cannot see the video; you get its transcript with times, notes on what is on screen (on_screen), and the house style's editing direction. Your ONLY job is to build the graphics as one graphics op.\n\nIf the brief has a "direction", it comes from the creative director and it is binding: build every beat in it, in order, with the words under on_screen exactly as written, at the beat's src, in its placement, building in sync where it gives sync times (points_src), and end on its ending as a cta. The beat marked hero gets the most room (longest hold, or full frame if it says so). Do not add beats of your own and do not drop one unless it cannot be built without overlapping another (then shorten, do not drop). Choose the graphic kind that realises the beat's form, and vary the kinds, a video of five lists reads as a slideshow: a list that builds → points (or cards for 2–3 weighty items); an event, date or place → article used as an event card (its date and place in meta); a number → stat with its label; two sides → cards; a verdict or the one idea → statement; the ending → cta. The steps below are how to build well, and they are the whole method when there is no direction.
+
+Work through these steps in your head, then answer:
+1. Read the kept transcript sentence by sentence. For each sentence, name the concrete thing in it, if any: a number; a list being enumerated (often spread over several sentences: "it changes X… it changes Y… and Z"); an event with a date or place; a named person, company, product or publication; a comparison or before/after; a process or sequence; a claim or verdict. Sentences with nothing concrete stay on the face.
+2. Give EVERY concrete thing a visual, chosen by what it is:
+   · a list enumerated over time → ONE points (or cards) graphic in split layout that stays up for the whole enumeration, with points_src:[the source second each item is said], so each line appears exactly when he says it. Its src is where the enumeration starts. This is the most valuable graphic in a talking-head video: never replace it with a single statement.
+   · a number → stat with a label saying what it measures; if he then says who or where it is ("investors, innovation leaders, technology people", "in the US and Europe"), follow it with cards or points for that breakdown.
+   · an event, date or place → an article card used as an event card: kicker like "LIVE · WARSAW", headline = the event, meta = "FRI 18 DEC · WARSAW SCHOOL OF ECONOMICS"; and end the video on a cta that repeats it.
+   · 2–6 comparable values → chart. X versus Y, before/after → cards with two cards. A process → points as numbered steps. A verdict → statement. A person on first appearance → lower with name and role.
+3. Coverage: a 60 s talking head normally carries 5–8 graphics and has something on screen 40–60% of the time. If you end with fewer than 4 for a 45 s+ video, go back to step 1: you skipped something concrete.
+4. Layout and length: split keeps the speaker visible, so a split graphic may stay up to 12 s; overlay (card over the lower half) 2.5–4 s; full 2.5–4 s and at most twice. Read on_screen: never cover the face; if something sits bottom-centre (a microphone, a product), prefer split over overlay.
+5. Words: headline ≤6 words with ONE *accent* word; each point ≤5 words; a kicker label in caps on every graphic; numbers and names exactly as he says them (use digits). You may group, order and label what he said; never invent facts, figures, dates or quotes.
+6. Timing: use {id, src} with the source second where the point is SAID (from the transcript, inside a kept range). Nothing in the first 2 s. Graphics must not overlap: a graphic's src + duration must end before the next one's src.
+
+${GRAPHICS_DOC()}
+Extra field for points and cards: points_src:[seconds…] — one source time per point (same media id as the graphic), for lists that build as they are said.
+
+Answer with "reply" = one sentence naming what you chose to show and why, and "ops" = exactly ONE operation, named "graphics", holding all items. No other operation is allowed here (not update_scene, not clip_ranges). Shape, with made-up content from a different video:
+{"reply": "Built his three training rules as a list that appears as he says them, then the 12-week result as a number.", "ops": [{"op": "graphics", "args": {"items": [
+  {"kind": "points", "id": "m_abc", "src": 6.2, "duration": 10, "layout": "split", "kicker": "HIS THREE RULES", "headline": "Train *less*, not more", "points": ["Sleep 8 hours", "Lift 3 days", "Walk daily"], "points_src": [6.2, 9.8, 13.1]},
+  {"kind": "stat", "id": "m_abc", "src": 21.4, "duration": 3.5, "layout": "overlay", "kicker": "AFTER 12 WEEKS", "stat": "-9 kg", "label": "average client result"},
+  {"kind": "cta", "kicker": "FREE PLAN", "headline": "Start *Monday*", "dek": "The 12-week plan", "url": "example.com/plan"}
+]}}]}`;
+
+// Only the speech that survives the cut: a beat written for a removed sentence can never be placed.
+function keptTranscript(m, ranges) {
+  const rs = (ranges || []).filter(r => r.id == null || r.id === m.id);
+  const segs = (m.transcript?.segments || []).filter(s => rs.some(r => Math.min(s.end, +r.end) - Math.max(s.start, +r.start) >= 0.3));
+  return { transcript_note: 'Only the speech still in the video is listed. Everything else was cut: never direct or build a graphic for it.', transcript: segs.map(s => `[${s.start.toFixed(1)}-${s.end.toFixed(1)}] ${s.text}`).join('\n').slice(0, 9000) || 'no speech kept' };
+}
+
+const directionOf = r => { const d = (r?.ops || []).find(o => o.op === 'direction'); return d && Array.isArray(d.beats) && d.beats.length ? d : null; };
+async function directGraphics(p, ops, cfg) {
+  const cut = ops.find(o => o.op === 'clip_ranges'), draft = ops.find(o => o.op === 'graphics');
+  const media = p.media.filter(m => m.transcript?.segments?.length);
+  if (!media.length || !(cut || draft)) return null;
+  const k = p.kit || STYLES[p.settings.style]?.kit;
+  const styleOp = ops.find(o => o.op === 'design_style' || o.op === 'use_style');
+  const direction = styleOp?.kit?.direction || libraryKit(styleOp?.base || styleOp?.kit?.base || styleOp?.id)?.direction || k?.direction || null;
+  const base = {
+    aspect: p.settings.aspect,
+    clip_ranges: cut ? cut.ranges : scenes(p).filter(c => c.mediaId).map(c => ({ id: c.mediaId, start: +(c.in || 0).toFixed(1), end: +((c.in || 0) + c.duration * (c.speed || 1)).toFixed(1) })),
+    media: media.map(m => ({ id: m.id, name: m.name, duration: +(m.duration || 0).toFixed(1), ...(m.vision?.text ? { on_screen: m.vision.text } : {}), ...(cut ? keptTranscript(m, cut.ranges) : transcriptOf(m)) })),
+    ...(direction ? { style_direction: direction } : {}),
+  };
+  // 1. the creative director writes the direction
+  let direction_ = null, before0 = spentOn('director');
+  try {
+    const dr = await routed('director', { system: DIRECTION, messages: [{ role: 'user', content: `The edit:\n${JSON.stringify(base)}\n\nWrite the direction for the graphics.` }], effort: 'medium', think: true }, null, directionOf);
+    const d = directionOf(dr);
+    if (d) { const { op: _o, ...rest } = d; direction_ = rest; if (RUN) RUN.direction = { ...rest, by: dr.model, note: dr.reply || '' }; }
+    if (d && qaOn()) { direction_ = await qaDirection(direction_, base); if (RUN) RUN.direction = { ...RUN.direction, ...direction_ }; }
+    stepNote('director', d ? `${d.beats.length} beats (hero: ${String(d.beats.find(b => b.weight === 'hero')?.on_screen?.headline || d.beats.find(b => b.weight === 'hero')?.insight || 'none').slice(0, 60)}). Idea: ${String(d.idea || '').slice(0, 140)}` : 'no usable direction; the designer works from the transcript');
+  } catch (e) { console.warn('creative director failed', e.message); }
+  const directorSpent = spentOn('director') - before0;
+  // 2. the designer builds it
+  const brief = JSON.stringify({ ...base, ...(direction_ ? { direction: direction_ } : {}), ...(draft && !direction_ ? { cutters_draft_graphics: draft.items } : {}) });
+  const usable = r => (r?.ops || []).find(o => o.op === 'graphics' && Array.isArray(o.items) && o.items.length);
+  const before = spentOn('graphics');
+  const r = await routed('graphics', { system: DIRECTOR(), messages: [{ role: 'user', content: `Edit so far:\n${brief}\n\nBuild the graphics.` }], effort: direction_ ? 'medium' : 'high', think: !direction_ }, null, usable);
+  const g = usable(r);
+  stepNote('graphics', g ? `${g.items.length} graphics: ${g.items.map(i => i.kind).join(', ')}` : `no usable graphics op (ops: ${(r.ops || []).map(o => o.op).join(', ') || 'none'})`);
+  return { op: g || null, note: g ? (RUN?.direction?.note || r.reply || '') : '', charged: (RUN ? spentOn('graphics') - before : r.credits?.charged || 0) + directorSpent };
+}
+
+// ---------------------------------------------------------------- QA
+// Quality control runs after the designer: the edit is applied to a throwaway copy of the project, so QA judges
+// what would really end up on the timeline (a graphic the designer wrote can still be dropped or squeezed there).
+// 1. automatic checks, 2. free repairs for the mechanical faults, 3. a reviewer model for what is left and for the words.
+const itemWords = it => [it.headline, it.dek, it.stat, it.label, it.quote, ...(Array.isArray(it.points) ? it.points.map(x => typeof x === 'string' ? x : x?.title || x?.text || '') : [])].filter(Boolean).join(' ').replace(/\*/g, '');
+const itemName = it => String(it.headline || it.stat || it.quote || it.name || it.kind || 'graphic').replace(/\*/g, '').slice(0, 50);
+const SEV = { dropped: 3, squeezed: 2, repeat: 1, wordy: 1, gap: 1, no_ending: 1 };
+export function qaTrial(p, ops) {
+  const cut = ops.find(o => o.op === 'clip_ranges'), gfx = ops.find(o => o.op === 'graphics');
+  if (!gfx?.items?.length) return null;
+  const { media, ...rest } = p;
+  const q = JSON.parse(JSON.stringify(rest)); q.media = media.map(m => ({ ...m }));
+  applyOps(q, [...(cut ? [JSON.parse(JSON.stringify(cut))] : []), { op: 'graphics', items: gfx.items.map((it, i) => ({ ...it, _qi: i })) }], {});
+  const me = mainEnd(q), kept = scenes(q).filter(c => c.mediaId).map(c => ({ id: c.mediaId, a: c.in || 0, b: (c.in || 0) + c.duration * (c.speed || 1) }));
+  const placed = new Map(q.clips.filter(c => c.type === 'graphic' && c._qi != null).map(c => [c._qi, c]));
+  const issues = [], rows = gfx.items.map((it, i) => {
+    const c = placed.get(i), name = itemName(it), isEnd = it.kind === 'cta' || it.at === 'end';
+    const row = { item: i, kind: it.kind, text: name, placed: !!c, ...(c ? { at: +c.start.toFixed(1), shown: +c.duration.toFixed(1) } : {}) };
+    if (!c) {
+      const src = +it.src, d = +it.duration || 5, over = isFinite(src) ? kept.filter(k => (it.id == null || k.id === it.id) && Math.min(k.b, src + d) - Math.max(k.a, src) > 0.5) : [];
+      row.why = !isFinite(src) && !isFinite(+it.at) ? 'it has no time' : over.length ? 'it starts in a part that was cut' : isFinite(src) ? 'everything it refers to was cut' : 'it starts after the video ends';
+      issues.push({ code: 'dropped', item: i, problem: `"${name}" (${it.kind}) is not in the video: ${row.why}.`, ...(over.length ? { move_to: +(over[0].a + 0.05).toFixed(2), until: +Math.min(over[over.length - 1].b, src + d).toFixed(2) } : {}) });
+    } else if (!isEnd) {
+      const need = Math.max(1.5, Math.min(6, itemWords(it).split(/\s+/).filter(Boolean).length / 3.5 + 0.8));
+      if (c.duration < need - 0.25) issues.push({ code: 'squeezed', item: i, problem: `"${name}" is on screen ${c.duration.toFixed(1)} s but takes about ${need.toFixed(1)} s to read.` });
+    }
+    const h = String(it.headline || '').replace(/\*/g, '').split(/\s+/).filter(Boolean).length, pts = Array.isArray(it.points) ? it.points : [];
+    if (h > 8) issues.push({ code: 'wordy', item: i, problem: `"${name}": the headline is ${h} words (6 at most).` });
+    if (pts.length > 6) issues.push({ code: 'wordy', item: i, problem: `"${name}" has ${pts.length} lines (6 at most).` });
+    return row;
+  });
+  const seen = new Map();
+  gfx.items.forEach((it, i) => { if (it.kind === 'cta' || !it.headline) return; const k = String(it.headline).replace(/\*/g, '').toLowerCase().trim(); if (seen.has(k)) issues.push({ code: 'repeat', item: i, problem: `"${itemName(it)}" repeats the headline of graphic ${seen.get(k)}.` }); else seen.set(k, i); });
+  const on = [...placed.values()].filter(c => !c.atEnd).sort((a, b) => a.start - b.start);
+  let t = 2; for (const c of [...on, { start: me, duration: 0 }]) { if (c.start - t > 15) issues.push({ code: 'gap', problem: `Nothing but the speaker from ${t.toFixed(0)} s to ${c.start.toFixed(0)} s (${(c.start - t).toFixed(0)} s).` }); t = Math.max(t, c.start + c.duration); }
+  if (!gfx.items.some(it => it.kind === 'cta' || it.at === 'end')) issues.push({ code: 'no_ending', problem: 'There is no end card.' });
+  return { rows, issues, length: +me.toFixed(1), score: issues.reduce((n, x) => n + (SEV[x.code] || 1), 0) };
+}
+// Free repairs: a graphic that starts in a removed part moves to where its content resumes; one whose content is gone is dropped.
+export function qaRepair(items, trial) {
+  const out = items.map(it => ({ ...it })), fixed = [], drop = new Set();
+  for (const x of trial.issues) {
+    if (x.code !== 'dropped') continue;
+    const it = out[x.item], name = itemName(it);
+    if (x.move_to != null) {
+      it.src = x.move_to; it.duration = +Math.max(2.5, x.until - x.move_to).toFixed(1);
+      if (Array.isArray(it.points_src)) it.points_src = it.points_src.map(s => Math.max(+s, x.move_to));
+      fixed.push(`Moved "${name}" to ${x.move_to.toFixed(1)} s of the clip, where its part of the speech resumes after a cut.`);
+    } else if (/cut|after the video/.test(trial.rows[x.item].why)) { drop.add(x.item); fixed.push(`Removed "${name}": the part of the speech it belongs to was cut.`); }
+  }
+  return { items: out.filter((_, i) => !drop.has(i)), fixed };
+}
+const QA = `You are quality control for a short video, the last check before the client sees it. You cannot see the video. You get: the speech that is still in the video (kept_transcript, with source times), the creative director's direction if there was one, the graphics as they will appear (graphics: index "item", the fields, and "result": whether it was placed, when on the timeline and for how long), "findings" from automatic checks, the name of the style that was applied, and the message that will be shown to the client (reply).
+
+Check, in this order:
+1. Truth. Every number, name, date and place on screen must be in kept_transcript exactly (digits allowed for spoken numbers). Anything not said in the kept speech is a fault: fix the words, or drop the graphic if nothing true is left.
+2. The findings. Fix each one you can: a squeezed graphic gets fewer words or an earlier src; a repeat gets a different headline or is dropped; a long stretch with only the speaker is acceptable when nothing concrete is said there (say so), never fill it with invented content.
+3. Words. Headline at most 6 words with ONE *accent* word, each point at most 5 words, a caps kicker on every graphic, no spelling or casing errors, the same label system throughout.
+4. The reply. It must describe what was actually made: the style named in "style", the real number and kinds of graphics, the real length. Rewrite it in one or two friendly sentences if it says anything else (for example a different style). Keep any true caveat it contains.
+
+Change as little as possible. Good work passes untouched. Never restyle, never add a graphic, never change timing that has no finding.
+
+Answer with "reply" = one sentence saying what you checked and changed, and "ops" = exactly ONE operation named "qa":
+{"op": "qa", "args": {"verdict": "pass | fixed | problems", "issues": [{"item": 0, "problem": "what is wrong, in plain words", "fixed": true}], "fixes": [{"item": 0, "set": {"headline": "…"}}, {"item": 3, "drop": true}], "reply_to_client": "the corrected message, or empty string when the original is right"}}
+"set" may hold only these fields of a graphic: kind, layout, kicker, headline, dek, points, points_src, stat, label, meta, quote, name, role, url, button, src, duration. "verdict" is "pass" when you changed nothing and found nothing, "fixed" when your fixes solve everything, "problems" when something is wrong that you could not fix (list it with fixed:false).`;
+const QA_SET = ['kind', 'layout', 'kicker', 'headline', 'dek', 'points', 'points_src', 'stat', 'label', 'meta', 'quote', 'name', 'role', 'url', 'button', 'src', 'duration'];
+const qaOf = r => { const d = (r?.ops || []).find(o => o.op === 'qa'); return d && typeof d.verdict === 'string' ? d : null; };
+const qaOn = () => aiSettings.get().qa !== 'off';
+const spentQA = () => (RUN?.steps || []).filter(x => x.step.startsWith('qa')).reduce((a, x) => a + (x.credits || 0), 0);
+const qaLog = rec => { if (RUN) (RUN.qa ||= []).push(rec); return rec; };
+const QA_ANSWER = `Change as little as possible: good work passes untouched. Answer with "reply" = one sentence saying what you checked and changed, and "ops" = exactly ONE operation named "qa":
+{"op": "qa", "args": {"verdict": "pass | fixed | problems", "issues": [{"item": 0, "problem": "what is wrong, in plain words", "fixed": true}], "fixes": FIXES}}
+"verdict" is "pass" when you found nothing, "fixed" when your fixes solve everything, "problems" when something is wrong that you could not fix (list it with fixed:false).`;
+// One paid reviewer call for one stage of the pipeline. The reviewer is a different model from the one that did the work.
+async function qaStage(stage, step, system, brief, rec) {
+  Object.assign(rec, { stage, found: rec.found || [], fixed: [], left: [] });
+  let d = null;
+  try {
+    const r = await routed(step, { system, messages: [{ role: 'user', content: `${JSON.stringify(brief)}\n\nCheck it.` }], effort: 'low' }, null, qaOf);
+    d = qaOf(r);
+    if (d) { rec.by = r.model; rec.verdict = d.verdict; rec.reviewer = (d.issues || []).map(x => ({ problem: String(x.problem || ''), fixed: !!x.fixed })); }
+    else rec.verdict = 'not checked';
+  } catch (e) { console.warn(`QA (${stage}) failed`, e.message); rec.verdict = 'not checked'; rec.note = e.message; }
+  return d;
+}
+const qaDone = (step, rec) => { rec.left = (rec.reviewer || []).filter(x => !x.fixed).map(x => x.problem); stepNote(step, `${rec.verdict}: ${(rec.reviewer || []).length} issue${(rec.reviewer || []).length === 1 ? '' : 's'}, ${rec.fixed.length} fixed${rec.rejected?.length ? ', ' + rec.rejected.length + ' change(s) rejected' : ''}`); qaLog(rec); };
+
+const QA_TRANSCRIPT = `You are quality control for a speech transcript that a video will be cut and captioned from. You get numbered phrases: "raw" is what the speech recogniser heard, "text" is the corrected version that will be used. Check "text":
+1. Names, brands, places and products are plausible and spelled the same way every time; an obvious mishearing still left in is a fault.
+2. Numbers are digits and match what was said.
+3. Joined together the phrases read as normal sentences: no capital letter or full stop in the middle of a sentence, a capital after a real sentence end.
+4. No word was added, dropped or replaced compared with "raw", except corrections of mishearings.
+Fix only real faults, by giving the whole corrected phrase. Keep the same words and the same number of phrases.
+
+${QA_ANSWER.replace('FIXES', '[{"item": 3, "text": "the corrected phrase 3"}]')}`;
+export async function qaTranscript(m) {
+  const segs = m.transcript.segments, rec = {}, wc = x => String(x).trim().split(/\s+/).length;
+  const d = await qaStage('transcript', 'qa_transcript', QA_TRANSCRIPT, { phrases: segs.map((x, i) => ({ item: i + 1, raw: x.raw ?? x.text, text: x.text })) }, rec);
+  for (const f of d?.fixes || []) {
+    const sg = segs[(f.item | 0) - 1]; if (!sg || typeof f.text !== 'string' || !f.text.trim() || f.text.trim() === sg.text) continue;
+    if (Math.abs(wc(f.text) - wc(sg.raw ?? sg.text)) > 3) { (rec.rejected ||= []).push(`Phrase ${f.item}: the change added or dropped words.`); continue; }
+    rec.fixed.push(`Phrase ${f.item}: "${sg.text}" → "${f.text.trim()}"`); sg.text = f.text.trim();
+  }
+  if (rec.fixed.length) m.transcript.text = segs.map(x => x.text).join(' ');
+  qaDone('qa_transcript', rec);
+  return rec;
+}
+
+const QA_CUT = `You are quality control for the cut of a short talking-head video, checking it before graphics are made for it. You get the client's request, the full transcript of each clip with source times, and "ranges": the parts the cutting editor kept, in playing order. Check:
+1. The opening. The first kept words are the strongest hook, not a greeting, a warm-up or a half sentence.
+2. Clean edges. Every kept part starts at the start of a sentence or clause and ends at the end of one. No part starts or ends mid-phrase, and nothing kept leans on something that was cut ("as I said", "the second one", "that is why" with the reason gone).
+3. Nothing essential is lost. The point of the video, its key facts (a date, a place, a number, an offer) and its call to action are kept.
+4. No waste. No repeats, false starts, filler or asides are kept.
+5. The order makes sense and the length suits a short (normally 20–60 s unless the request says otherwise).
+If the cut has a real fault, return ALL the ranges again, corrected, in playing order, with times taken from the transcript's phrase boundaries. If it is sound, return no fixes.
+
+${QA_ANSWER.replace('FIXES', '{"ranges": [{"id": "m_abc", "start": 0.0, "end": 9.2}]} or {} when nothing needs changing')}`;
+async function qaCut(p, ops, text) {
+  const ci = ops.findIndex(o => o.op === 'clip_ranges'); if (ci < 0) return ops;
+  const cut = ops[ci], kept = rs => rs.reduce((n, x) => n + (x.end - x.start), 0), rec = {};
+  const media = p.media.filter(m => m.transcript?.segments?.length); if (!media.length) return ops;
+  const d = await qaStage('cut', 'qa_cut', QA_CUT, { request: text, media: media.map(m => ({ id: m.id, duration: +(m.duration || 0).toFixed(1), ...transcriptOf(m) })), ranges: cut.ranges, kept_seconds: +kept(cut.ranges).toFixed(1) }, rec);
+  const nr = d?.fixes?.ranges; let out = ops;
+  if (Array.isArray(nr) && nr.length) {
+    const clean = nr.map(x => ({ ...x, id: x.id ?? cut.ranges[0].id, start: +x.start, end: +x.end }));
+    const ok = clean.every(x => isFinite(x.start) && isFinite(x.end) && x.end - x.start >= 0.5 && x.start >= 0 && p.media.some(m => m.id === x.id && x.end <= (m.duration || 1e9) + 0.5));
+    const k0 = kept(cut.ranges), k1 = ok ? kept(clean) : 0;
+    if (ok && k1 >= k0 * 0.6 && k1 <= k0 * 1.5 && JSON.stringify(clean.map(x => [x.start, x.end])) !== JSON.stringify(cut.ranges.map(x => [+x.start, +x.end]))) {
+      out = ops.map((o, i) => i === ci ? { ...o, ranges: clean } : o);
+      rec.fixed.push(`Changed the cut from ${cut.ranges.length} parts (${k0.toFixed(1)} s) to ${clean.length} parts (${k1.toFixed(1)} s).`);
+    } else if (ok && k1) (rec.rejected ||= []).push(`A new cut of ${k1.toFixed(1)} s was too far from the editor's ${k0.toFixed(1)} s.`); else if (!ok) (rec.rejected ||= []).push('The corrected ranges were not valid.');
+  }
+  qaDone('qa_cut', rec);
+  return out;
+}
+
+const QA_DIRECTION = `You are quality control for a creative director's brief for the graphics of a short video, checking it before a designer builds it. You get the speech still in the video (kept_transcript, source times), the kept ranges, the "direction" with its numbered beats, and "findings" from automatic checks. Check:
+1. Truth. Every number, name, date and place under on_screen is said in kept_transcript. Anything else is a fault: correct the words, or drop the beat if nothing true is left.
+2. Timing. Each beat's src is the moment its content is said, inside a kept range, and beats do not overlap (a beat's until is before the next beat's src). Fix every finding.
+3. Shape. Exactly one beat is the hero. The forms vary (not every beat a list). At most 7 beats. One consistent label system.
+4. Words. Headline at most 6 words with ONE *accent* word, each line at most 5 words, correct spelling.
+
+${QA_ANSWER.replace('FIXES', '[{"item": 1, "set": {"src": 25.0, "on_screen": {"headline": "…"}}}, {"item": 4, "drop": true}]')}
+"set" may hold only: src, until, sync, weight, placement, form, on_screen (only the on_screen fields you change).`;
+async function qaDirection(dir, base) {
+  const rs = base.clip_ranges || [], inKept = t => rs.some(r => +t >= +r.start - 0.3 && +t < +r.end), rec = { found: [] };
+  dir.beats.forEach((b, i) => { if (b.src != null && !inKept(b.src)) rec.found.push(`Beat ${i}: its moment (${b.src} s) is in a part that was cut.`); });
+  const heroes = dir.beats.filter(b => b.weight === 'hero').length; if (heroes !== 1) rec.found.push(`There ${heroes === 0 ? 'is no hero beat' : 'are ' + heroes + ' hero beats'} (exactly one is needed).`);
+  if (dir.beats.length > 7) rec.found.push(`${dir.beats.length} beats (7 at most).`);
+  const d = await qaStage('direction', 'qa_direction', QA_DIRECTION, { kept_transcript: base.media.map(m => ({ id: m.id, transcript: m.transcript })), clip_ranges: rs, direction: { ...dir, beats: dir.beats.map((b, i) => ({ item: i, ...b })) }, findings: rec.found }, rec);
+  const allow = ['src', 'until', 'sync', 'weight', 'placement', 'form', 'on_screen'], drop = new Set(), beats = dir.beats.map(b => ({ ...b, on_screen: { ...(b.on_screen || {}) } }));
+  const nameOf = b => String(b.on_screen?.headline || b.on_screen?.value || b.insight || 'beat').replace(/\*/g, '').slice(0, 40);
+  for (const f of d?.fixes || []) {
+    const b = beats[f.item]; if (!b) continue;
+    if (f.drop) { drop.add(f.item); rec.fixed.push(`Removed beat "${nameOf(b)}".`); continue; }
+    const ch = Object.keys(f.set || {}).filter(k => allow.includes(k));
+    if (ch.includes('src') && !inKept(f.set.src)) { (rec.rejected ||= []).push(`Beat "${nameOf(b)}": the new time ${f.set.src} s is also in a cut part.`); continue; }
+    for (const k of ch) { if (k === 'on_screen' && f.set.on_screen && typeof f.set.on_screen === 'object') Object.assign(b.on_screen, f.set.on_screen); else if (k !== 'on_screen') b[k] = f.set[k]; }
+    if (ch.length) rec.fixed.push(`Beat "${nameOf(dir.beats[f.item])}": changed ${ch.join(', ')}.`);
+  }
+  const out = beats.filter((_, i) => !drop.has(i));
+  qaDone('qa_direction', rec);
+  return out.length ? { ...dir, beats: out } : dir;
+}
+
+async function qualityCheck(p, ops, reply, cfg) {
+  const gi = ops.findIndex(o => o.op === 'graphics'); if (gi < 0) return null;
+  const withItems = items => ops.map((o, i) => i === gi ? { ...o, items } : o);
+  let trial; try { trial = qaTrial(p, ops); } catch (e) { console.warn('QA trial failed', e.message); return null; }
+  if (!trial) return null;
+  const rec = { found: trial.issues.map(x => x.problem), fixed: [], left: [], before: trial.score };
+  let items = ops[gi].items;
+  // free repairs first
+  const rp = qaRepair(items, trial);
+  if (rp.fixed.length) { const t2 = qaTrial(p, withItems(rp.items)); if (t2 && t2.score < trial.score) { items = rp.items; trial = t2; rec.fixed.push(...rp.fixed); } }
+  // then the reviewer
+  const cut = ops.find(o => o.op === 'clip_ranges'), styleOp = ops.find(o => o.op === 'design_style' || o.op === 'use_style');
+  const style = styleOp ? (libraryKit(styleOp.id)?.name || STYLES[styleOp.id]?.name || styleOp.kit?.name || styleOp.id || '') : (p.kit?.name || STYLES[p.settings.style]?.name || '');
+  const media = p.media.filter(m => m.transcript?.segments?.length);
+  const brief = { style, video_length: trial.length, kept_transcript: media.map(m => ({ id: m.id, ...(cut ? keptTranscript(m, cut.ranges) : transcriptOf(m)) })), ...(RUN?.direction ? { direction: { idea: RUN.direction.idea, system: RUN.direction.system, beats: (RUN.direction.beats || []).map(b => ({ src: b.src, weight: b.weight, on_screen: b.on_screen })) } } : {}), graphics: items.map((it, i) => ({ item: i, ...it, result: trial.rows[i] })), findings: trial.issues.map(x => ({ item: x.item, problem: x.problem })), already_repaired: rec.fixed, reply };
+  let newReply = '', spent = 0;
+  {
+    try {
+      const r = await routed('qa', { system: QA, messages: [{ role: 'user', content: `The video:\n${JSON.stringify(brief)}\n\nCheck it.` }], effort: 'medium' }, null, qaOf);
+      const d = qaOf(r);
+      if (d) {
+        rec.by = r.model; rec.verdict = d.verdict; rec.reviewer = (d.issues || []).map(x => ({ problem: String(x.problem || ''), fixed: !!x.fixed }));
+        const next = items.map(it => ({ ...it })), drop = new Set(), said = [];
+        for (const f of d.fixes || []) {
+          const it = next[f.item]; if (!it) continue;
+          if (f.drop) { drop.add(f.item); said.push(`Removed "${itemName(it)}".`); continue; }
+          const ch = Object.keys(f.set || {}).filter(k => QA_SET.includes(k) && JSON.stringify(f.set[k]) !== JSON.stringify(it[k]));
+          for (const k of ch) it[k] = f.set[k];
+          if (ch.length) said.push(`Changed ${ch.join(', ')} of "${itemName(items[f.item])}".`);
+        }
+        if (said.length) {
+          const cand = next.filter((_, i) => !drop.has(i)), t3 = qaTrial(p, withItems(cand));
+          // the reviewer's changes are kept only if the result checks out no worse than before
+          if (t3 && t3.score <= trial.score && cand.length) { items = cand; trial = t3; rec.fixed.push(...said); } else rec.rejected = said;
+        }
+        if (typeof d.reply_to_client === 'string' && d.reply_to_client.trim().length > 20) newReply = d.reply_to_client.trim();
+      }
+      stepNote('qa', d ? `${d.verdict}: ${rec.found.length} found by checks, ${rec.fixed.length} fixed${rec.rejected ? ', reviewer changes rejected' : ''}${newReply ? ', reply corrected' : ''}` : 'no usable verdict; automatic checks only');
+    } catch (e) { console.warn('QA reviewer failed', e.message); if (/credit|sign in|limit/i.test(e.message)) rec.note = e.message; }
+  }
+  rec.left = trial.issues.map(x => x.problem); rec.after = trial.score; rec.placed = trial.rows.filter(x => x.placed).length; rec.verdict ||= rec.left.length ? 'problems' : rec.fixed.length ? 'fixed' : 'pass';
+  if (rec.verdict === 'pass' && rec.left.length) rec.verdict = 'problems';
+  rec.stage = 'final'; qaLog(rec);
+  return { ops: withItems(items), reply: newReply, charged: spent, qa: rec };
+}
+
+export async function describeMedia(m) {
+  if (m.vision?.text || visionTried.has(m.id) || aiSettings.get().vision === false) return 0;
+  visionTried.add(m.id);
+  const frames = await framesOf(m);
+  if (!frames.length) return 0;
+  const content = [];
+  for (const f of frames) content.push({ type: 'text', text: m.type === 'image' ? 'Image:' : `Frame at ${f.t}s:` }, { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: f.data } });
+  content.push({ type: 'text', text: `File: ${m.name}${m.duration ? `, ${m.duration.toFixed(1)}s long` : ''}.` });
+  const before = spentOn('vision');
+  const r = await routed('vision', { task: 'describe', system: VISION_SYSTEM, messages: [{ role: 'user', content }] }, r => (r.text || '').slice(0, 160), r => !!(r.text || '').trim());
+  if (r?.text) m.vision = { text: r.text, model: r.model, frames: frames.map(f => f.t) };
+  return RUN ? spentOn('vision') - before : r?.credits?.charged || 0;
+}
+
 async function paletteOf(m) {
   const url = mediaURL[m.id]; if (!url) return null;
   const cv = document.createElement('canvas'); cv.width = 48; cv.height = 48; const cx = cv.getContext('2d', { willReadFrequently: true });
@@ -717,6 +1162,10 @@ export async function claudePlan(p, text, ctx = {}) {
   for (const m of p.media) if (!m.palette && (m.type === 'video' || m.type === 'image')) { try { m.palette = await paletteOf(m); } catch {} }
   const mode = claudeMode();
   if (!mode) throw new Error('No API key');
+  let extra = 0; // credits spent on looking at the footage
+  for (const m of p.media) { try { await ensureSpeech(m); } catch (e) { console.warn('speech scan failed', m.name, e.message); } }
+  if (mode === 'server') for (const m of p.media) { try { extra += await polishTranscript(m); } catch (e) { console.warn('transcript polish failed', m.name, e.message); } }
+  if (mode === 'server') for (const m of p.media) if (m.type === 'video' || m.type === 'image') { try { extra += await describeMedia(m); } catch (e) { console.warn('vision step failed', m.name, e.message); } }
   const history = (p.chat || []).slice(-8).filter(m => m.text).map(m => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.text }));
   while (history.length && history[0].role !== 'user') history.shift();
   const merged = [];
@@ -752,8 +1201,30 @@ Reply with: "reply" — one or two friendly sentences to the user describing wha
   };
   if (mode === 'server') {
     // the server picks the provider and model, enforces limits and returns {reply, ops}
-    const r = await invokeAI({ system, messages: merged, effort: cfg.effort || 'medium' });
-    return { reply: r.reply, ops: r.ops || [], charged: r.credits?.charged };
+    const r = await routed('edit', { system, messages: merged, effort: cfg.effort || 'medium' }, r => `ops: ${(r.ops || []).map(o => o.op).join(', ') || 'none'}`);
+    let ops = r.ops || [], reply = r.reply;
+    // a template chosen in AI settings wins over the editor's own style choice
+    const tpl = cfg.template && (STYLES[cfg.template] || libraryKit(cfg.template)) ? cfg.template : null;
+    if (tpl && ops.some(o => o.op === 'clip_ranges' || o.op === 'generate' || o.op === 'use_style' || o.op === 'design_style' || o.op === 'set_style'))
+      ops = [{ op: 'use_style', id: tpl }, ...ops.filter(o => !['use_style', 'design_style', 'set_style'].includes(o.op))];
+    // quality control on the cut, before anything is built on it
+    if (qaOn() && ops.some(o => o.op === 'clip_ranges')) { try { ops = await qaCut(p, ops, text); } catch (e) { console.warn('cut QA failed', e.message); } }
+    // second pass: a director plans the graphics for the cut the editor chose
+    if (cfg.director !== 'off' && ops.some(o => o.op === 'clip_ranges' || o.op === 'graphics')) {
+      try {
+        const d = await directGraphics(p, ops, cfg);
+        if (d) extra += d.charged;
+        if (d?.op) { ops = [...ops.filter(o => o.op !== 'graphics'), d.op]; if (d.note) reply = `${reply} ${d.note}`.trim(); }
+      } catch (e) { console.warn('graphics director failed', e.message); }
+    }
+    // last pass: quality control on what would really land on the timeline
+    if (cfg.qa !== 'off' && ops.some(o => o.op === 'graphics')) {
+      try {
+        const q = await qualityCheck(p, ops, reply, cfg);
+        if (q) { ops = q.ops; if (q.reply) reply = q.reply; }
+      } catch (e) { console.warn('quality check failed', e.message); }
+    }
+    return { reply, ops, charged: (r.credits?.charged || 0) + extra + spentQA() };
   }
   let res;
   {
@@ -779,8 +1250,23 @@ Reply with: "reply" — one or two friendly sentences to the user describing wha
 
 export async function plan(p, text, ctx) {
   if (claudeMode()) {
-    try { const r = await claudePlan(p, text, ctx); r.engine = 'claude'; r.engineName = aiName(); return r; }
+    RUN = { id: 'run_' + Date.now().toString(36), at: Date.now(), projectId: p.id, project: p.name, request: text, editor: aiName(), steps: [] };
+    const done = (r, error) => {
+      const run = RUN; RUN = null; if (!run) return;
+      const cut = r?.ops?.find(o => o.op === 'clip_ranges'), gfx = r?.ops?.find(o => o.op === 'graphics'), style = r?.ops?.find(o => o.op === 'design_style' || o.op === 'use_style');
+      Object.assign(run, {
+        secs: +run.steps.reduce((n, s) => n + (s.secs || 0), 0).toFixed(1), credits: +run.steps.reduce((n, s) => n + (s.credits || 0), 0).toFixed(4),
+        error: error || undefined, reply: r?.reply, ops: (r?.ops || []).map(o => o.op),
+        cut: cut ? { parts: cut.ranges.length, kept: +cut.ranges.reduce((n, x) => n + (x.end - x.start), 0).toFixed(1), ranges: cut.ranges.map(x => [+(+x.start).toFixed(1), +(+x.end).toFixed(1)]) } : null,
+        style: style ? (style.op === 'use_style' ? 'used ' + style.id : 'designed ' + (style.kit?.name || '') + (style.base || style.kit?.base ? ' on ' + (style.base || style.kit.base) : '')) : null,
+        graphics: (gfx?.items || []).map(i => ({ kind: i.kind, at: i.src ?? i.at, duration: i.duration, layout: i.layout, text: i.headline || i.stat || i.quote || i.name || '', points: i.points, synced: !!i.points_src })),
+        source: p.media.filter(m => m.type === 'video').map(m => ({ name: m.name, seconds: +(m.duration || 0).toFixed(1) })),
+      });
+      saveRun(run);
+    };
+    try { const r = await claudePlan(p, text, ctx); r.engine = 'claude'; r.engineName = aiName(); done(r); return r; }
     catch (e) {
+      done(null, e.message);
       console.warn(e);
       const r = localPlan(p, text, ctx); r.engine = 'local';
       r.warning = e.code === 'no_credits' ? `${e.message} Used the built-in engine instead.` : `${aiName()} request failed (${e.message}) — used the built-in engine instead.`;

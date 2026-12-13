@@ -141,6 +141,25 @@ async function decode16k(blob) {
 }
 
 // Speech segments of ~1–12 s (roughly one phrase each), split at pauses, so captions get real timing and each request stays small.
+// Voiced runs [start, end] in seconds; a pause longer than 250 ms ends a run. Used to cut dead air out of an edit.
+export function voicedRuns(x) {
+  const F = 320, n = Math.floor(x.length / F); if (!n) return [];
+  const e = new Float32Array(n);
+  for (let i = 0; i < n; i++) { let s = 0; for (let j = i * F, k = j + F; j < k; j++) s += x[j] * x[j]; e[i] = Math.sqrt(s / F); }
+  const sorted = Float32Array.from(e).sort();
+  const noise = sorted[Math.floor(n * 0.1)], peak = sorted[Math.floor(n * 0.95)];
+  const thr = Math.max(noise * 2.5, noise + (peak - noise) * 0.06, 0.003);
+  const runs = [];
+  for (let i = 0; i < n; i++) { if (e[i] <= thr) continue; const last = runs[runs.length - 1]; if (last && i - last[1] <= 12) last[1] = i; else runs.push([i, i]); }
+  return runs.filter(([a, b]) => b - a >= 6).map(([a, b]) => [+(a * 0.02).toFixed(2), +((b + 1) * 0.02).toFixed(2)]);
+}
+// m.speech = voiced runs of a clip, measured once
+export async function ensureSpeech(m) {
+  if (m.speech || (m.type !== 'video' && m.type !== 'audio') || m.hasAudio === false) return;
+  const blob = await mediaStore.get(m.id); if (!blob || blob.size > 1.5e9) return;
+  m.speech = voicedRuns(await decode16k(blob));
+}
+
 export function speechSegments(x) {
   const F = 320, n = Math.floor(x.length / F); // 20 ms frames
   if (!n) return [];

@@ -421,14 +421,19 @@ export class Engine {
       const active = t >= c.start && t < end(c) && !c.disabled;
       let rec = this.els[c.id];
       if (!rec && active) rec = this.elFor(c);
+      // cue up the clips that start in the next few seconds: load them and park them on their first frame,
+      // so a cut shows the new shot at once instead of a black frame while the file seeks
+      const soon = !active && !c.disabled && c.start > t && c.start - t < 4;
+      if (!rec && soon) rec = this.elFor(c);
       if (!rec) continue;
       const el = rec.el;
+      if (soon && el.paused && el.readyState >= 1 && !el.seeking && Math.abs(el.currentTime - c.in) > 0.03) { try { el.currentTime = c.in; } catch {} }
       if (c.type === 'audio' && this.ac) { this.route(c, rec); if (rec.g) rec.g.gain.value = c.volume ?? 1; }
       if (active) {
         const target = c.in + (t - c.start) * (c.speed || 1);
         el.playbackRate = (c.speed || 1) * (this.rate || 1);
         if (this.playing) {
-          if (el.paused) { try { el.currentTime = target; } catch {} el.play().catch(() => {}); }
+          if (el.paused) { if (Math.abs(el.currentTime - target) > 0.05) { try { el.currentTime = target; } catch {} } el.play().catch(() => {}); }   // a cued clip is already on its frame: seeking again would blank it
           else if (Math.abs(el.currentTime - target) > 0.3) el.currentTime = target;
         } else {
           if (!el.paused) el.pause();
@@ -585,8 +590,13 @@ export class Engine {
         if (img.complete) drawCover(lc, img, img.naturalWidth, img.naturalHeight, W, H);
       } else {
         const rec = this.elFor(c);
-        if (rec && rec.el.readyState >= 2) drawCover(lc, rec.el, rec.el.videoWidth, rec.el.videoHeight, W, H);
-        else { lc.fillStyle = '#111'; lc.fillRect(0, 0, W, H); }
+        if (rec && rec.el.readyState >= 2) { drawCover(lc, rec.el, rec.el.videoWidth, rec.el.videoHeight, W, H); (this._held ||= {})[c.trackId] = rec.el; }
+        else {
+          // not decoded yet: hold the last frame shown on this track rather than flashing black
+          const held = this._held?.[c.trackId];
+          if (held && held.readyState >= 2) drawCover(lc, held, held.videoWidth, held.videoHeight, W, H);
+          else { lc.fillStyle = '#111'; lc.fillRect(0, 0, W, H); }
+        }
       }
     }
     lc.restore();

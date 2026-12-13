@@ -9,6 +9,8 @@
 //   DEEPSEEK_ASR_USD_PER_HOUR — speech-to-text price, default 0.116 (list price)
 //   AI_PROVIDER         — "deepseek" (default) or "anthropic"
 //   ANTHROPIC_API_KEY, ANTHROPIC_INPUT_USD_PER_M, ANTHROPIC_OUTPUT_USD_PER_M — only for AI_PROVIDER=anthropic
+//   OPENROUTER_API_KEY  — OpenRouter (optional): lets a request name a model, e.g. a GPT editor or a vision model
+//   OPENROUTER_MODELS   — comma-separated allowlist of model ids a request may name (default below)
 // Provided by Supabase: SUPABASE_URL, and a secret key (SUPABASE_SECRET_KEYS / SUPABASE_SERVICE_ROLE_KEY)
 // used only to hold and settle credits.
 // Deploy with "Verify JWT with legacy secret" OFF: the caller is checked below with auth.getUser.
@@ -47,11 +49,11 @@ function deepseekRates(model: string, d = new Date()) {
 }
 const toCredits = (usd: number) => Math.round(usd * MARGIN * CREDITS_PER_USD * 10000) / 10000;
 
-type Block = { type: string; text?: string };
+type Block = { type: string; text?: string; source?: { data?: string; media_type?: string } };
 type Msg = { role: 'user' | 'assistant'; content: string | Block[] };
 type Op = { op: string; [k: string]: unknown };
 type Usage = { model: string; input: number; cached: number; output: number; costUSD: number };
-type Plan = { reply: string; ops: Op[]; usage: Usage };
+type Plan = { reply: string; ops: Op[]; usage: Usage; text?: string };
 
 // Accepts {op, args_json:"{...}"}, {op, args:{...}} or {op, ...fields}; keeps only known ops.
 function normalize(raw: unknown): { reply: string; ops: Op[] } {
@@ -76,7 +78,7 @@ Output format: respond with a single json object and nothing else, shaped like t
 {"reply": "Made scene 2's headline punchier.", "ops": [{"op": "update_scene", "args": {"index": 2, "headline": "Start *small*"}}]}
 "reply" is one or two friendly sentences for the user; "ops" is the list of operations to apply in order (empty list if you are only asking a question). Each op's "args" holds the fields described above for that operation.`;
 
-async function deepseek(system: string, messages: Msg[]): Promise<Plan> {
+async function deepseek(system: string, messages: Msg[], think = false): Promise<Plan> {
   const key = Deno.env.get('DEEPSEEK_API_KEY');
   if (!key) throw Object.assign(new Error('DeepSeek is not set up on the server yet.'), { status: 503 });
   // DeepSeek reads text only: images (drawn markup) are dropped; the markup is still described in the text.
@@ -92,7 +94,7 @@ async function deepseek(system: string, messages: Msg[]): Promise<Plan> {
   };
   const total: Usage = { model: DEEPSEEK_MODEL, input: 0, cached: 0, output: 0, costUSD: 0 };
   for (let attempt = 0; attempt < 2; attempt++) {
-    let res = await call(true);
+    let res = await call(!think);
     if (res.status === 400) res = await call(false); // in case `thinking` isn't accepted
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
@@ -118,10 +120,83 @@ async function deepseek(system: string, messages: Msg[]): Promise<Plan> {
   throw Object.assign(new Error('DeepSeek returned an empty answer. Try again.'), { status: 502, usage: total });
 }
 
+// ---------------------------------------------------------------- OpenRouter (one key, many models)
+// A request may name a model from the allowlist: another editor (e.g. GPT) or a vision model that looks at frames.
+// OpenRouter reports what each call cost (usage.cost, USD); that is what gets billed.
+const OPENROUTER_MODELS = (Deno.env.get('OPENROUTER_MODELS') || 'openai/gpt-6-luna,openai/gpt-6-sol,openai/gpt-5.4,qwen/qwen3-vl-30b-a3b-instruct,qwen/qwen3-vl-235b-a22b-instruct,qwen/qwen4-35b-a3b,google/gemma-4-31b-it,meta-llama/llama-4-scout').split(',').map(x => x.trim()).filter(Boolean);
+const FALLBACK_RATE = { in: 5, out: 30 }; // USD per 1M tokens, used only when a price can't be looked up
+let priceCache: { at: number; map: Record<string, { in: number; out: number }> } | null = null;
+async function openrouterRate(model: string) {
+  if (!priceCache || Date.now() - priceCache.at > 3600_000) {
+    try {
+      const r = await fetch('https://openrouter.ai/api/v1/models');
+      const map: Record<string, { in: number; out: number }> = {};
+      for (const m of (await r.json()).data || []) map[m.id] = { in: Number(m.pricing?.prompt) * 1e6, out: Number(m.pricing?.completion) * 1e6 };
+      priceCache = { at: Date.now(), map };
+    } catch (e) { console.error('openrouter price list failed', e); }
+  }
+  const p = priceCache?.map[model];
+  return p && p.in >= 0 && p.out >= 0 ? p : FALLBACK_RATE;
+}
+const imagesIn = (messages: Msg[]) => messages.reduce((n, m) => n + (typeof m.content === 'string' ? 0 : m.content.filter(b => b.type === 'image').length), 0);
+const DESCRIBE_OUTPUT = 900;
+
+async function openrouter(model: string, system: string, messages: Msg[], task: string, effort = 'medium'): Promise<Plan> {
+  const key = Deno.env.get('OPENROUTER_API_KEY');
+  if (!key) throw Object.assign(new Error('OpenRouter is not set up on the server yet.'), { status: 503 });
+  const edit = task !== 'describe';
+  const chat = [{ role: 'system', content: system + (edit ? JSON_RULES : '') }, ...messages.map(m => ({
+    role: m.role,
+    content: typeof m.content === 'string' ? m.content : m.content.map(b => b.type === 'image' && b.source?.data
+      ? { type: 'image_url', image_url: { url: `data:${b.source.media_type || 'image/jpeg'};base64,${b.source.data}` } }
+      : { type: 'text', text: b.text || '' }),
+  }))];
+  const rate = await openrouterRate(model);
+  const total: Usage = { model, input: 0, cached: 0, output: 0, costUSD: 0 };
+  for (let attempt = 0; attempt < (edit ? 2 : 1); attempt++) {
+    const body: Record<string, unknown> = { model, messages: chat, max_tokens: edit ? MAX_OUTPUT : DESCRIBE_OUTPUT, usage: { include: true } };
+    if (edit) body.response_format = { type: 'json_object' };
+    // keep the model's private reasoning from eating the whole output allowance (an empty answer is still billed)
+    if (edit) body.reasoning = { effort: attempt ? 'low' : effort === 'high' ? 'medium' : 'low' };
+    const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', 'X-Title': 'Zhorts' },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      const detail = await res.text().catch(() => '');
+      console.error('openrouter error', model, res.status, detail.slice(0, 500));
+      throw Object.assign(new Error(res.status === 401 ? 'The OpenRouter API key was rejected.' : res.status === 402 ? 'The OpenRouter account is out of credit.' : res.status === 429 || res.status === 503 ? 'That model is busy right now. Try again in a moment.' : res.status === 404 ? 'That model is not available on OpenRouter.' : 'OpenRouter request failed.'), { status: res.status === 401 ? 502 : res.status, usage: total });
+    }
+    const data = await res.json();
+    const u = data.usage || {};
+    const input = u.prompt_tokens ?? 0, output = u.completion_tokens ?? 0, cached = u.prompt_tokens_details?.cached_tokens ?? 0;
+    total.model = data.model || model;
+    total.input += input; total.cached += cached; total.output += output;
+    total.costUSD += typeof u.cost === 'number' ? u.cost : (input * rate.in + output * rate.out) / 1e6;
+    const text: string = data.choices?.[0]?.message?.content || '';
+    if (!text.trim()) console.error('openrouter empty answer', model, data.choices?.[0]?.finish_reason, output);
+    if (!edit) {
+      if (text.trim()) return { reply: '', ops: [], text: text.trim().slice(0, 4000), usage: total };
+      break;
+    }
+    if (text.trim()) {
+      // some models wrap the JSON in a code fence
+      const cleaned = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/```$/, '');
+      try { return { ...normalize(JSON.parse(cleaned)), usage: total }; } catch { console.error('openrouter returned non-JSON', model, text.slice(0, 300)); }
+    }
+  }
+  throw Object.assign(new Error('The model returned an empty answer. Try again.'), { status: 502, usage: total });
+}
+
 // Worst case for one request, used to put credits on hold before calling the API.
-function estimateCredits(system: string, messages: Msg[]) {
+async function estimateCredits(system: string, messages: Msg[], model: string | null, task: string) {
   const chars = system.length + JSON_RULES.length + messages.reduce((n, m) => n + textOf(m).length, 0);
-  const inTok = Math.ceil(chars / 2.5) + 50; // generous: real text averages 3–4 characters per token
+  const inTok = Math.ceil(chars / 2.5) + 50 + imagesIn(messages) * 1500; // generous: real text averages 3–4 characters per token
+  if (model) {
+    const r = await openrouterRate(model), edit = task !== 'describe';
+    return toCredits((edit ? 2 : 1) * (inTok * r.in + (edit ? MAX_OUTPUT : DESCRIBE_OUTPUT) * r.out) / 1e6);
+  }
   if (PROVIDER === 'anthropic') {
     const { inRate, outRate } = anthropicRates();
     return toCredits((inTok * inRate + 16000 * outRate) / 1e6);
@@ -246,19 +321,23 @@ Deno.serve(async req => {
   if (req.headers.get('x-zhorts-action') === 'transcribe') return transcribe(admin, user.id, req);
 
   // what they sent
-  let body: { system?: unknown; messages?: unknown; effort?: unknown };
+  let body: { system?: unknown; messages?: unknown; effort?: unknown; model?: unknown; task?: unknown; think?: unknown };
   try { body = await req.json(); } catch { return json({ error: 'Bad request' }, 400); }
   const { system } = body;
   const messages = body.messages as Msg[];
   const effort = ['low', 'medium', 'high'].includes(body.effort as string) ? body.effort as string : 'medium';
+  const task = body.task === 'describe' ? 'describe' : 'edit';
+  const model = typeof body.model === 'string' && body.model ? body.model : null;
+  if (model && !OPENROUTER_MODELS.includes(model)) return json({ error: 'That model is not enabled on the server.' }, 400);
+  if (task === 'describe' && !model) return json({ error: 'Bad request' }, 400);
   if (typeof system !== 'string' || system.length > 30000) return json({ error: 'Bad request' }, 400);
   if (!Array.isArray(messages) || !messages.length || messages.length > 20) return json({ error: 'Bad request' }, 400);
   if (JSON.stringify(messages).length > 4_000_000) return json({ error: 'That request is too large.' }, 413);
 
   // put credits on hold
   let estimate: number;
-  try { estimate = estimateCredits(system, messages); } catch (e) { return json({ error: (e as Error).message }, 503); }
-  const { data: hold, error: holdError } = await admin.rpc('hold_credits', { p_user: user.id, p_estimate: estimate, p_min: 0.5 });
+  try { estimate = await estimateCredits(system, messages, model, task); } catch (e) { return json({ error: (e as Error).message }, 503); }
+  const { data: hold, error: holdError } = await admin.rpc('hold_credits', { p_user: user.id, p_estimate: estimate, p_min: Math.min(0.5, estimate) });
   if (holdError) { console.error('hold failed', holdError); return json({ error: 'Billing check failed.' }, 500); }
   if (!hold) {
     const { data: acct } = await admin.from('credit_accounts').select('monthly_balance, extra_balance').eq('user_id', user.id).single();
@@ -266,6 +345,7 @@ Deno.serve(async req => {
   }
 
   // call the AI, then charge what it really cost
+  const provider = model ? 'openrouter' : PROVIDER;
   const settle = async (u: Usage | undefined, provider: string | null) => {
     const credits = u ? toCredits(u.costUSD) : 0;
     const { data, error } = await admin.rpc('settle_credits', {
@@ -276,13 +356,13 @@ Deno.serve(async req => {
     return { charged: credits, balance: data };
   };
   try {
-    const plan = PROVIDER === 'anthropic' ? await anthropic(system, messages, effort) : await deepseek(system, messages);
-    const credits = await settle(plan.usage, PROVIDER);
-    return json({ reply: plan.reply, ops: plan.ops, provider: PROVIDER, model: plan.usage.model, credits });
+    const plan = model ? await openrouter(model, system, messages, task, effort) : PROVIDER === 'anthropic' ? await anthropic(system, messages, effort) : await deepseek(system, messages, body.think === true);
+    const credits = await settle(plan.usage, provider);
+    return json({ reply: plan.reply, ops: plan.ops, ...(plan.text ? { text: plan.text } : {}), provider, model: plan.usage.model, credits });
   } catch (e) {
     const err = e as Error & { status?: number; usage?: Usage };
     // tokens the API already billed us for are charged; a call that never ran is free
-    const credits = await settle(err.usage && err.usage.costUSD > 0 ? err.usage : undefined, PROVIDER);
+    const credits = await settle(err.usage && err.usage.costUSD > 0 ? err.usage : undefined, provider);
     const status = err.status || 502;
     console.error('ai error', status, err.message);
     return json({ error: err.message || 'AI request failed.', credits }, status >= 500 ? 502 : status);

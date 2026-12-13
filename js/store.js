@@ -73,7 +73,7 @@ export function newProject(name = 'Untitled short') {
   return {
     id: uid('p'), name, createdAt: Date.now(), updatedAt: Date.now(),
     settings: {
-      aspect: '9:16', fps: 30, style: 'dreamy', look: 'none',
+      aspect: '9:16', fps: 30, style: 'lib_clean_slate', look: 'none',
       captions: { on: true, style: 'bold' },
       music: { on: true, mood: 'chill', bpm: null, volume: 0.55 },
       transition: 'cross',
