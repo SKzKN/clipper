@@ -45,14 +45,21 @@ export async function initCloud() {
     sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { flowType: 'pkce', detectSessionInUrl: true, persistSession: true, storageKey: 'zhorts.auth' } });
     const params = new URLSearchParams(location.search);
     const urlError = params.get('error_description') || params.get('error');
+    const cameBack = params.has('code');
     const { data } = await sb.auth.getSession(); // also finishes a login that just redirected back
     session = data.session;
+    // A password-reset link signs the person in; they still have to choose the new password.
+    const asked = +localStorage.getItem(RESET_ASKED) || 0;
+    if (session && cameBack && Date.now() - asked < 3600e3) resetPending = true;
+    if (session) localStorage.removeItem(RESET_ASKED);
     if (location.search) history.replaceState(null, '', location.pathname + location.hash);
     if (urlError) toast('Sign-in failed: ' + urlError, 'error', 5000);
     installHooks();
     sb.auth.onAuthStateChange((event, s) => {
       const before = session?.user?.id;
       session = s;
+      if (event === 'PASSWORD_RECOVERY' && !resetPending) { resetPending = true; emit(); }
+      if (!s) resetPending = false;
       if (s?.user?.id !== before) { if (s) { afterSignIn(); refreshCredits(); } else { credits = null; emitCredits(); } emit(); }
     });
     if (session) { await afterSignIn(); refreshCredits(); }
@@ -63,9 +70,30 @@ export async function initCloud() {
 }
 
 // ---------------------------------------------------------------- sign in / out
-export async function signInWithEmail(email) {
-  const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: redirectURL() } });
+const RESET_ASKED = 'zhorts.reset';
+let resetPending = false;
+export const passwordResetPending = () => resetPending;
+// New account with a password chosen on the spot. Returns { signedIn } — false means Supabase wants the email confirmed first.
+export async function signUpWithPassword(email, password) {
+  const { data, error } = await sb.auth.signUp({ email, password, options: { emailRedirectTo: redirectURL() } });
   if (error) throw error;
+  // Supabase hides whether an address is taken: an existing one comes back with no identities.
+  if (data.user && !data.session && data.user.identities?.length === 0) throw new Error('That email already has an account. Log in instead.');
+  return { signedIn: !!data.session };
+}
+export async function signInWithPassword(email, password) {
+  const { error } = await sb.auth.signInWithPassword({ email, password });
+  if (error) throw error;
+}
+export async function sendPasswordReset(email) {
+  const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: redirectURL() });
+  if (error) throw error;
+  localStorage.setItem(RESET_ASKED, String(Date.now()));
+}
+export async function setPassword(password) {
+  const { error } = await sb.auth.updateUser({ password });
+  if (error) throw error;
+  resetPending = false;
 }
 export async function signInWithGoogle() {
   const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: redirectURL() } });

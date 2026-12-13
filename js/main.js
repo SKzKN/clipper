@@ -6,7 +6,7 @@ import { mountCreators, mountEditors, mountPricing } from './marketing.js';
 import { mountVibe } from './vibe.js';
 import { mountStudio } from './studio.js';
 import { toast } from './util.js';
-import { initCloud, cloudEnabled, user, onAuthChange, rememberAfterLogin } from './cloud.js';
+import { initCloud, cloudEnabled, user, onAuthChange, rememberAfterLogin, passwordResetPending } from './cloud.js';
 import { mountLogin } from './login.js';
 
 const app = document.getElementById('app');
@@ -42,6 +42,8 @@ async function route() {
     location.replace('#/login');
     return;
   }
+  // Came back from a password-reset email: choose the new password before anything else.
+  if (passwordResetPending() && h !== '/login') { location.replace('#/login'); return; }
   if (h === '/login') {
     if (S.project) { saveProjectNow(S.project); engine.pause(); }
     document.title = 'Log in — Zhorts';
