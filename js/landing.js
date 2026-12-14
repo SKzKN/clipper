@@ -1,11 +1,12 @@
 // Landing page: hero prompt box, your projects, community templates
-import { LOGO_SVG, WORDMARK, esc, timeAgo, toast, $ } from './util.js';
+import { esc, timeAgo, toast, $ } from './util.js';
 import { newProject, saveProjectNow, listProjects, deleteProject, importFile, ASPECTS, STYLES } from './store.js';
 import { I, openSettings } from './ui.js';
 import { LIBRARY, libraryKit } from './style-library.js';
 import { Engine } from './engine.js';
 import { localPlan, applyOps } from './ai.js';
-import { headerHTML, bindHeader, footerHTML } from './marketing.js';
+import { headerHTML, bindHeader, footerHTML, bindAspect, isLoggedIn, IMPORT_IC } from './marketing.js';
+import { PIC_DESCRIBE, PIC_CUT, PIC_ASK, PIC_EXPORT, PIC_YOUTUBE, PIC_EDITOR } from './site-art.js';
 
 export const TEMPLATES = [
   { title: 'Compound interest in 20s', prompt: 'Make a 20 second explainer short about compound interest', style: 'lib_terminal', aspect: '9:16', by: 'finance' },
@@ -20,51 +21,73 @@ export const TEMPLATES = [
 
 const SUGGEST = ['Explainer about black holes', 'Launch teaser for my app', 'Recap video from my clips', 'Top 3 tips for public speaking', 'Recipe short: 10-minute ramen'];
 
+const CARD_H = 276; // every thumbnail is shown whole, in its true aspect ratio, at this height
+const cardBox = aspect => { const [w, h] = String(aspect || '9:16').split(':').map(Number); return `width:${Math.round(CARD_H * w / h)}px;--ar:${w}/${h}`; };
+const HOW = [
+  ['Describe the video', 'Type what you want, paste a YouTube link, or attach your own clips, photos and audio.', PIC_DESCRIBE, -3],
+  ['Get a finished cut', 'Zhorts builds it with a hook, captions and a music bed, in the aspect ratio you picked.', PIC_CUT, -8],
+  ['Change anything by asking', 'Ask like you’d text an editor. Every change is saved as a version, so you can always go back.', PIC_ASK, -12],
+  ['Post it, or finish in your editor', 'Download an MP4 for Shorts, TikTok and Reels, or send the timeline to DaVinci Resolve or Premiere Pro.', PIC_EXPORT, -6],
+];
+const CONN = ['#FF4F8B', '#FF8A3D', '#5B8CFF'];
+const howHTML = () => `<section class="z-wrap z-how" id="how">
+      <h2 class="z-h2">How Zhorts works</h2>
+      ${HOW.map(([title, text, pic, delay], i) => `<div class="z-step ${i % 2 ? 'flip' : ''}">
+        <div class="z-pic z-sweep" aria-hidden="true" style="animation-delay:${delay}s">${pic}</div>
+        <div class="z-step-copy"><span class="n">${i + 1}</span><h3>${title}</h3><p>${text}</p></div>
+      </div>${i < 3 ? `<svg class="z-conn" aria-hidden="true" viewBox="0 0 400 88" preserveAspectRatio="none" fill="none"><path class="z-dash" d="${i % 2 ? 'M392 4 C 392 60, 8 28, 8 84' : 'M8 4 C 8 60, 392 28, 392 84'}" stroke="${CONN[i]}" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="2 10" vector-effect="non-scaling-stroke"/></svg>` : ''}`).join('')}
+    </section>
+    <section class="z-wrap z-which">
+      <h2 class="z-h2">Which one are you?</h2>
+      <div class="z-which-grid">
+        <a class="z-which-card z-sweep" href="#/youtube" style="animation-delay:-13s"><div aria-hidden="true" style="display:flex;align-items:center;flex-wrap:wrap;gap:14px;min-height:108px">${PIC_YOUTUBE}</div><div><h3>I have a YouTube video</h3><p>Paste a link and get vertical Shorts cut from it, each with a hook, captions and music.</p><span class="more">See Zhorts for YouTubers</span></div></a>
+        <a class="z-which-card z-sweep" href="#/editors" style="animation-delay:-5s"><div aria-hidden="true" class="z-num" style="display:flex;flex-direction:column;justify-content:center;gap:6px;min-height:108px;font-size:10px">${PIC_EDITOR}</div><div><h3>I’m a video editor</h3><p>Describe the cut and get a real timeline. Finish it in Studio, or send it to DaVinci Resolve or Premiere Pro.</p><span class="more">See Zhorts for editors</span></div></a>
+      </div>
+    </section>`;
+const homeHTML = () => `<section class="z-wrap" id="projects" style="padding-bottom:56px"></section>
+    <section class="z-wrap" id="templates">
+      <div class="z-sec-head"><h2>Start from a template</h2><p>Opens as a new project you can change</p></div>
+      <div class="z-cards" id="tpl"></div>
+    </section>`;
+const importBtn = cls => `<label class="zb ${cls}" tabindex="0">${IMPORT_IC}<span>Import project</span><input type="file" class="imp" accept=".json" hidden></label>`;
+
 let thumbEngine;
 function templateThumb(t) {
   thumbEngine ||= new Engine();
   const p = newProject(t.title); p.settings.style = t.style; p.settings.aspect = t.aspect;
   applyOps(p, localPlan(p, t.prompt).ops.map(o => (o.op === 'generate' ? { ...o, style: t.style, aspect: t.aspect } : o)));
   thumbEngine.p = p; thumbEngine.resize(0.5);
-  const c = thumbEngine.still(Math.min(1.6, p.clips[0]?.duration * 0.7 || 1), 240);
+  const [aw, ah] = t.aspect.split(':').map(Number);
+  const c = thumbEngine.still(Math.min(1.6, p.clips[0]?.duration * 0.7 || 1), Math.min(900, Math.round(CARD_H * 2 * aw / ah)));
   return c.toDataURL('image/jpeg', 0.8);
 }
 
 export function mountLanding(root, { open }) {
   const files = [];
+  const signedIn = isLoggedIn();
   root.innerHTML = `
-  <div class="landing">
-    <div class="landing-glow"></div>
+  <div class="landing z">
     ${headerHTML()}
-    <section class="hero">
-      <h1>Edit something Zhorts</h1>
-      <p class="sub">Create shorts and videos by chatting with AI</p>
-      <div class="prompt-box" id="pb">
-        <div class="attach-list" id="atts"></div>
-        <textarea id="prompt" rows="3" placeholder="Ask Zhorts to create a short about…"></textarea>
-        <div class="prompt-actions">
-          <button class="round" title="Attach clips, photos or audio" data-attach>${I.plus}</button>
-          <select class="chip" id="aspect">${Object.entries(ASPECTS).map(([k, a]) => `<option value="${k}">${k} ${a.label.split(' ')[0]}</option>`).join('')}</select>
-          <select class="chip" id="style"><option value="">Auto style</option>${Object.entries(STYLES).some(([, s]) => s.kit && !s.kit.library) ? `<optgroup label="Client styles">${Object.entries(STYLES).filter(([, s]) => s.kit && !s.kit.library).map(([k, s]) => `<option value="${k}">${s.name}</option>`).join('')}</optgroup>` : ''}<optgroup label="Style library">${LIBRARY.map(k => `<option value="${k.id}">${k.name}</option>`).join('')}</optgroup></select>
-          <div class="spacer"></div>
-          <button class="send" id="go" disabled title="Create">${I.up}</button>
+    <header class="z-hero">
+      <h1 class="z-h1">Vibe edit your <span style="white-space:nowrap"><img class="zmark" src="assets/zhorts-mark.svg" alt="Z">horts</span></h1>
+      <p class="z-lead">Describe a Short or drop in your clips. Zhorts cuts it, captions it and adds the music. Then you change anything by asking.</p>
+      <div class="z-box-wrap">
+        <div class="z-glow" aria-hidden="true"></div>
+        <div class="z-box z-flow" id="pb">
+          <div class="attach-list" id="atts"></div>
+          <textarea id="prompt" rows="3" aria-label="Describe the video you want" placeholder="Ask Zhorts to create a short about…"></textarea>
+          <div class="z-box-actions">
+            <button class="zround" type="button" title="Attach clips, photos or audio" aria-label="Attach clips, photos or audio" data-attach>${I.plus}</button>
+            <label class="zsel"><i class="ar" aria-hidden="true"></i><select id="aspect" aria-label="Aspect ratio">${Object.entries(ASPECTS).map(([k, a]) => `<option value="${k}">${k} ${a.label.split(' ')[0]}</option>`).join('')}</select></label>
+            <label class="zsel"><select id="style" aria-label="Style"><option value="">Auto style</option>${Object.entries(STYLES).some(([, s]) => s.kit && !s.kit.library) ? `<optgroup label="Client styles">${Object.entries(STYLES).filter(([, s]) => s.kit && !s.kit.library).map(([k, s]) => `<option value="${k}">${s.name}</option>`).join('')}</optgroup>` : ''}<optgroup label="Style library">${LIBRARY.map(k => `<option value="${k.id}">${k.name}</option>`).join('')}</optgroup></select></label>
+            <button class="zsend" type="button" id="go" disabled title="Create" aria-label="Create">${I.up}</button>
+          </div>
+          <input type="file" id="file" multiple accept="video/*,image/*,audio/*" hidden>
         </div>
-        <input type="file" id="file" multiple accept="video/*,image/*,audio/*" hidden>
       </div>
-      <div class="suggests">${SUGGEST.map(s => `<button class="chip" data-sug="${esc(s)}">${esc(s)} ${I.up.replace('class="icon"', 'class="icon" style="transform:rotate(45deg);width:12px;height:12px"')}</button>`).join('')}</div>
-    </section>
-    <section class="section" id="projects">
-      <div class="section-card">
-        <div class="row"><h2>Your projects</h2><div class="spacer"></div><label class="btn sm">${I.share} Import project<input type="file" id="imp" accept=".json" hidden></label></div>
-        <div class="grid" id="mine"></div>
-      </div>
-    </section>
-    <section class="section" id="templates" style="padding-top:0">
-      <div class="section-card">
-        <div class="row"><h2>Templates</h2><div class="spacer"></div><span style="color:var(--dim);font-size:13px">Opens as a new project you can change</span></div>
-        <div class="grid" id="tpl"></div>
-      </div>
-    </section>
+      <div class="z-suggests">${SUGGEST.map(s => `<button class="zchip" type="button" data-sug="${esc(s)}">${esc(s)}</button>`).join('')}</div>
+    </header>
+    ${signedIn ? homeHTML() : howHTML()}
     ${footerHTML()}
   </div>`;
 
@@ -105,33 +128,48 @@ export function mountLanding(root, { open }) {
   root.querySelectorAll('[data-sug]').forEach(b => (b.onclick = () => { ta.value = b.dataset.sug; upd(); ta.focus(); }));
   bindHeader(root, { onStart: () => ta.focus() });
 
-  // projects
+  bindAspect(root);
+  if (!signedIn) return () => {};
+
+  // projects: a slim strip when there are none, cards like the templates otherwise
+  const mine = $('#projects', root);
   const renderMine = () => {
     const list = listProjects();
-    $('#mine', root).innerHTML = list.length ? list.map(x => `
-      <div class="card" data-open="${x.id}">
-        <div class="thumb">${x.thumb ? `<div class="bgblur" style="background-image:url(${x.thumb})"></div><img src="${x.thumb}">` : `<div style="color:var(--dim)">${I.film}</div>`}</div>
-        <div class="meta"><div class="av">${esc((x.name || 'U')[0].toUpperCase())}</div><div style="min-width:0"><b>${esc(x.name)}</b><small>Edited ${timeAgo(x.updatedAt)} · ${x.aspect}</small></div><button class="del" data-del="${x.id}" title="Delete">${I.trash}</button></div>
-      </div>`).join('') : `<div class="empty-note" style="grid-column:1/-1">No projects yet — describe a video above and Zhorts will cut it for you.</div>`;
+    mine.innerHTML = list.length ? `<div class="z-sec-head" style="align-items:center"><h2>Your projects</h2>${importBtn('sm')}</div>
+      <div class="z-cards">${list.map(x => `
+      <div class="z-card" data-open="${x.id}" style="${cardBox(x.aspect)}" tabindex="0" role="link" aria-label="Open ${esc(x.name)}">
+        <div class="z-thumb">${x.thumb ? `<img src="${x.thumb}" alt="">` : I.film}</div>
+        <div><div class="t">${esc(x.name)}</div><div class="m"><span>Edited ${timeAgo(x.updatedAt)}</span><span class="z-num">${x.aspect}</span></div></div>
+        <button class="del" data-del="${x.id}" title="Delete" aria-label="Delete ${esc(x.name)}">${I.trash}</button>
+      </div>`).join('')}</div>`
+      : `<div class="z-strip z-sweep" style="animation-delay:-2s"><h2>Your projects</h2><p>No projects yet. Describe a video above and Zhorts will cut it for you.</p>${importBtn('sm')}</div>`;
   };
   renderMine();
-  $('#mine', root).onclick = e => {
+  mine.onclick = e => {
     const d = e.target.closest('[data-del]');
     if (d) { e.stopPropagation(); if (confirm('Delete this project? This cannot be undone.')) { deleteProject(d.dataset.del); renderMine(); } return; }
     const c = e.target.closest('[data-open]'); if (c) open(c.dataset.open);
   };
-  $('#imp', root).onchange = async e => {
+  root.addEventListener('keydown', e => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const el = e.target.closest?.('.z-card[tabindex], label.zb'); if (!el || e.target !== el) return;
+    e.preventDefault(); el.matches('label') ? el.querySelector('input').click() : el.click();
+  });
+  root.addEventListener('change', async e => {
+    if (!e.target.matches?.('.imp')) return;
     const f = e.target.files[0]; if (!f) return;
     try {
       const p = JSON.parse(await f.text()); if (!p.clips || !p.settings) throw new Error('Not a Zhorts project');
       p.id = 'p_' + Math.random().toString(36).slice(2, 9); saveProjectNow(p); toast('Project imported (media must be re-imported)'); renderMine();
     } catch (err) { toast(err.message, 'error'); }
-  };
+    e.target.value = '';
+  });
 
-  // templates (thumbnails rendered by the real engine)
+  // templates (thumbnails rendered by the real engine), each shown whole in its true aspect ratio
   const tpl = $('#tpl', root);
-  tpl.innerHTML = TEMPLATES.map((t, i) => `<div class="card" data-tpl="${i}"><div class="thumb" id="tt${i}"></div><div class="meta"><div style="min-width:0"><b>${esc(t.title)}</b><small>${libraryKit(t.style)?.name || ''} · ${t.aspect}</small></div></div></div>`).join('');
-  const draw = () => TEMPLATES.forEach((t, i) => { const url = templateThumb(t); const el = $('#tt' + i, root); if (el) el.innerHTML = `<div class="bgblur" style="background-image:url(${url})"></div><img src="${url}">`; });
+  tpl.innerHTML = TEMPLATES.map((t, i) => `<div class="z-card" data-tpl="${i}" style="${cardBox(t.aspect)}" tabindex="0" role="link" aria-label="Start from ${esc(t.title)}"><div class="z-thumb" id="tt${i}"></div><div><div class="t">${esc(t.title)}</div><div class="m"><span>${libraryKit(t.style)?.name || ''}</span><span class="z-num">${t.aspect}</span></div></div></div>`).join('')
+    + `<div class="z-own z-sweep" style="animation-delay:-9s"><h3 class="z-h3">Or bring your own footage</h3><p>Attach clips, photos or audio to your prompt and ask for a cut. A project from Zhorts or another editor can be imported too.</p>${importBtn('md')}</div>`;
+  const draw = () => TEMPLATES.forEach((t, i) => { const url = templateThumb(t); const el = $('#tt' + i, root); if (el) el.innerHTML = `<img src="${url}" alt="">`; });
   (document.fonts?.ready || Promise.resolve()).then(() => setTimeout(draw, 30));
   tpl.onclick = e => { const c = e.target.closest('[data-tpl]'); if (!c) return; const t = TEMPLATES[+c.dataset.tpl]; create(t.prompt, { style: t.style, aspect: t.aspect }); };
   return () => {};

@@ -17,8 +17,8 @@ export function mountLogin(root, { home }) {
   let mode = passwordResetPending() ? 'new' : localStorage.getItem(KNOWN) ? 'login' : 'signup';
   let keepEmail = '';
   const shell = inner => `
-  <div class="landing auth">
-    <div class="landing-glow soft"></div>
+  <div class="landing auth z">
+    <div class="z-glow auth-glow" aria-hidden="true"></div>
     <a class="auth-brand" href="#/">${LOGO_SVG(26)}${WORDMARK}</a>
     <div class="auth-card" id="card">${inner}</div>
   </div>`;
