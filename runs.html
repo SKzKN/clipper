@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zhorts run log</title>
+<style>
+  body { margin: 0; background: #141416; color: #e9e9ec; font: 14px/1.5 system-ui, sans-serif; }
+  header, main { max-width: 1200px; margin: 0 auto; padding: 0 24px; }
+  header { padding-top: 26px; }
+  h1 { margin: 0 0 4px; font-size: 24px; }
+  h2 { font-size: 15px; margin: 26px 0 8px; color: #b9b9c2; font-weight: 600; }
+  p.lead { margin: 0; color: #9a9aa3; max-width: 75ch; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid #2a2a30; vertical-align: top; }
+  th { color: #8d8d97; font-weight: 500; font-size: 12px; }
+  td.n, th.n { text-align: right; }
+  .run { background: #1c1c20; border: 1px solid #2a2a30; border-radius: 12px; margin: 12px 0; padding: 14px 16px; }
+  .top { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+  .top b { font-size: 15px; }
+  .dim { color: #8d8d97; }
+  .tag { background: #2a2a30; border-radius: 6px; padding: 1px 7px; font-size: 12px; }
+  .bad { color: #ff8a70; }
+  .ok { color: #7fd69a; }
+  a { color: #e8643c; }
+  .steps { margin: 10px 0 6px; }
+  .reply { color: #c9c9cf; margin: 8px 0; }
+  details { margin-top: 6px; } summary { cursor: pointer; color: #b9b9c2; }
+  .g { margin: 4px 0 0 0; padding: 0; list-style: none; } .g li { padding: 2px 0; }
+  .rate { display: flex; gap: 10px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+  .stars button { background: none; border: 0; font-size: 20px; cursor: pointer; color: #55555e; padding: 0 1px; }
+  .stars button.on { color: #f5b942; }
+  .rate input { flex: 1; min-width: 220px; background: #141416; border: 1px solid #2a2a30; border-radius: 8px; color: inherit; padding: 6px 10px; font: inherit; }
+  .bar { display: flex; gap: 10px; align-items: center; margin: 14px 0 0; }
+  .bar select, .bar button { background: #1c1c20; color: inherit; border: 1px solid #2a2a30; border-radius: 8px; padding: 6px 10px; font: inherit; }
+  .empty { color: #8d8d97; padding: 40px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Run log</h1>
+  <p class="lead">Every AI creation, step by step: which model did what, how long it took and what it cost. Open a project to watch it, then rate it here. Kept in this browser only.</p>
+  <h2>By editor model</h2>
+  <table id="sum"></table>
+  <h2>By step</h2>
+  <table id="steps"></table>
+  <div class="bar"><select id="filter"><option value="">All editors</option></select><button id="export">Download as JSON</button><span class="dim" id="count"></span></div>
+</header>
+<main id="list"></main>
+<script>
+const KEY = 'zhorts.runs';
+const load = () => { try { return JSON.parse(localStorage.getItem(KEY) || '[]'); } catch { return []; } };
+const save = runs => localStorage.setItem(KEY, JSON.stringify(runs));
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const usd = credits => '$' + (credits / 1000).toFixed(4); // 1 credit = $0.01 to the user = $0.001 of real API cost at 10×
+const avg = a => a.length ? a.reduce((n, x) => n + x, 0) / a.length : 0;
+
+function render() {
+  const runs = load(), f = document.getElementById('filter').value;
+  const editors = [...new Set(runs.map(r => r.editor))];
+  const sel = document.getElementById('filter');
+  sel.innerHTML = '<option value="">All editors</option>' + editors.map(e => `<option ${e === f ? 'selected' : ''}>${esc(e)}</option>`).join('');
+  document.getElementById('sum').innerHTML = '<tr><th>Editor</th><th class="n">Runs</th><th class="n">Failed</th><th class="n">Avg time</th><th class="n">Avg credits</th><th class="n">Avg real cost</th><th class="n">Avg graphics</th><th class="n">Rated</th><th class="n">Avg rating</th></tr>' +
+    editors.map(e => { const rs = runs.filter(r => r.editor === e), ok = rs.filter(r => !r.error), rated = rs.filter(r => r.rating);
+      return `<tr><td>${esc(e)}</td><td class="n">${rs.length}</td><td class="n">${rs.length - ok.length}</td><td class="n">${avg(ok.map(r => r.secs)).toFixed(1)} s</td><td class="n">${avg(ok.map(r => r.credits)).toFixed(2)}</td><td class="n">${usd(avg(ok.map(r => r.credits)))}</td><td class="n">${avg(ok.map(r => r.graphics?.length || 0)).toFixed(1)}</td><td class="n">${rated.length}</td><td class="n">${rated.length ? avg(rated.map(r => r.rating)).toFixed(1) + ' ★' : '—'}</td></tr>`; }).join('');
+  const all = runs.flatMap(r => r.steps || []), keys = [...new Set(all.map(s => s.step + ' · ' + (s.model || s.asked)))];
+  document.getElementById('steps').innerHTML = '<tr><th>Step · model</th><th class="n">Calls</th><th class="n">Failed</th><th class="n">Avg time</th><th class="n">Avg credits</th><th class="n">Avg real cost</th></tr>' +
+    keys.map(k => { const ss = all.filter(s => s.step + ' · ' + (s.model || s.asked) === k), ok = ss.filter(s => s.ok);
+      return `<tr><td>${esc(k)}</td><td class="n">${ss.length}</td><td class="n">${ss.length - ok.length}</td><td class="n">${avg(ok.map(s => s.secs)).toFixed(1)} s</td><td class="n">${avg(ok.map(s => s.credits)).toFixed(3)}</td><td class="n">${usd(avg(ok.map(s => s.credits)))}</td></tr>`; }).join('');
+  const shown = runs.filter(r => !f || r.editor === f);
+  document.getElementById('count').textContent = `${shown.length} run${shown.length === 1 ? '' : 's'}`;
+  document.getElementById('list').innerHTML = shown.length ? shown.map(r => `
+    <div class="run" data-id="${esc(r.id)}">
+      <div class="top"><b>${esc(r.project || 'Project')}</b><span class="tag">${esc(r.editor)}</span><span class="dim">${new Date(r.at).toLocaleString()}</span>
+        <span>${r.secs ?? '?'} s</span><span>${(r.credits ?? 0).toFixed(2)} credits (${usd(r.credits || 0)})</span>
+        ${r.error ? `<span class="bad">failed: ${esc(r.error)}</span>` : ''}<a href="/#/p/${esc(r.projectId)}" target="_blank">Open project</a></div>
+      <div class="dim">Request: “${esc(r.request)}”${r.source?.length ? ' · source: ' + r.source.map(s => esc(s.name) + ' (' + s.seconds + ' s)').join(', ') : ''}</div>
+      <table class="steps"><tr><th>Step</th><th>Model</th><th class="n">Time</th><th class="n">Credits</th><th>Result</th></tr>
+        ${(r.steps || []).map(s => `<tr><td>${esc(s.step)}</td><td>${esc(s.model || s.asked)}</td><td class="n">${s.secs} s</td><td class="n">${(s.credits || 0).toFixed(3)}</td><td class="${s.ok ? '' : 'bad'}">${esc(s.ok ? s.out || 'ok' : s.error)}</td></tr>`).join('')}</table>
+      ${r.cut ? `<div>Cut: ${r.cut.parts} parts, ${r.cut.kept} s kept${r.style ? ' · style: ' + esc(r.style) : ''}</div>` : r.style ? `<div>Style: ${esc(r.style)}</div>` : ''}
+      ${r.reply ? `<div class="reply">${esc(r.reply)}</div>` : ''}
+      ${(Array.isArray(r.qa) ? r.qa : r.qa ? [r.qa] : []).map(q => `<details ${q.verdict === 'pass' ? '' : 'open'}><summary>QA · ${esc(q.stage || 'final')}: <b class="${q.verdict === 'problems' || q.verdict === 'not checked' ? 'bad' : ''}">${esc(q.verdict || '')}</b>${q.by ? ' (' + esc(q.by) + ')' : ''} — ${(q.found || []).length + (q.reviewer || []).length} found, ${(q.fixed || []).length} fixed, ${(q.left || []).length} left</summary><ul class="g">${(q.found || []).map(x => `<li><span class="tag">check</span> ${esc(x)}</li>`).join('')}${(q.reviewer || []).map(x => `<li><span class="tag">reviewer</span> ${esc(x.problem)}${x.fixed ? ' (fixed)' : ''}</li>`).join('')}${(q.fixed || []).map(x => `<li><span class="tag">fixed</span> ${esc(x)}</li>`).join('')}${(q.rejected || []).map(x => `<li><span class="tag">rejected</span> ${esc(x)}</li>`).join('')}${(q.left || []).map(x => `<li><span class="tag bad">left</span> ${esc(x)}</li>`).join('')}${q.note ? `<li class="bad">${esc(q.note)}</li>` : ''}</ul></details>`).join('')}
+      ${r.direction ? `<details><summary>Director's brief (${esc(r.direction.by || '')}): ${esc(r.direction.idea || '')}</summary><div class="reply">${esc(r.direction.spine || '')}${r.direction.system ? '<br>System: ' + esc(r.direction.system) : ''}</div><ul class="g">${(r.direction.beats || []).map(b => `<li><span class="tag">${esc(b.weight || 'beat')}</span> ${esc(b.src)} s, ${esc(b.placement || '')} — <b>${esc(b.on_screen?.headline || b.on_screen?.value || '')}</b>${b.on_screen?.lines?.length ? ' [' + b.on_screen.lines.map(esc).join(' · ') + ']' : ''}<br><span class="dim">Insight: ${esc(b.insight || '')}<br>Form: ${esc(b.form || '')}</span></li>`).join('')}</ul></details>` : ''}
+      ${r.graphics?.length ? `<details open><summary>${r.graphics.length} graphics</summary><ul class="g">${r.graphics.map(g => `<li><span class="tag">${esc(g.kind)}</span> at ${esc(g.at)} s${g.duration ? ', ' + esc(g.duration) + ' s' : ''}${g.layout ? ', ' + esc(g.layout) : ''}${g.synced ? ', builds with speech' : ''} — ${esc(String(g.text).replace(/\*/g, ''))}${g.points ? ' <span class="dim">[' + g.points.map(esc).join(' · ') + ']</span>' : ''}</li>`).join('')}</ul></details>` : '<div class="dim">No graphics</div>'}
+      ${r.cut ? `<details><summary>Kept ranges</summary><div class="dim">${r.cut.ranges.map(x => x.join('–')).join(', ')}</div></details>` : ''}
+      <div class="rate"><span class="stars">${[1, 2, 3, 4, 5].map(n => `<button data-star="${n}" class="${(r.rating || 0) >= n ? 'on' : ''}" title="${n} of 5">★</button>`).join('')}</span>
+        <input data-note placeholder="Your notes: what worked, what didn't" value="${esc(r.note || '')}"></div>
+    </div>`).join('') : '<p class="empty">No runs yet. Ask the AI to edit a video in Zhorts and it will show up here.</p>';
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-star]'); if (!b) return;
+  const id = b.closest('.run').dataset.id, runs = load(), r = runs.find(x => x.id === id); if (!r) return;
+  r.rating = r.rating === +b.dataset.star ? 0 : +b.dataset.star; save(runs); render();
+});
+document.addEventListener('change', e => {
+  if (e.target.id === 'filter') return render();
+  if (!e.target.matches('[data-note]')) return;
+  const id = e.target.closest('.run').dataset.id, runs = load(), r = runs.find(x => x.id === id); if (!r) return;
+  r.note = e.target.value; save(runs);
+});
+document.getElementById('export').onclick = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(load(), null, 2)], { type: 'application/json' })); a.download = 'zhorts-runs.json'; a.click(); };
+addEventListener('storage', e => { if (e.key === KEY) render(); });
+render();
+</script>
+</body>
+</html>

@@ -249,18 +249,28 @@ export function renderVideo(engine, { scale = 1, bitrate = 12e6, onProgress } = 
     engine.recordDest.stream.getAudioTracks().forEach(t => stream.addTrack(t));
     const mimeType = pickMime();
     const rec = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: bitrate, audioBitsPerSecond: 192000 });
-    const chunks = [];
+    const chunks = []; let cancelled = false;
     rec.ondataavailable = e => e.data.size && chunks.push(e.data);
     const off = engine.onTime(t => onProgress?.(t / Math.max(0.01, engine.duration())));
     const finish = ok => { off(); engine.onEnded = null; engine.resize(prevScale); engine.draw(); if (!ok) reject(new Error('cancelled')); };
     rec.onstop = () => { finish(true); resolve({ blob: new Blob(chunks, { type: mimeType.split(';')[0] }), ext: mimeType.includes('mp4') ? 'mp4' : 'webm' }); };
-    cancel = () => { engine.pause(); rec.onstop = null; try { rec.stop(); } catch {} finish(false); };
+    cancel = () => { cancelled = true; engine.pause(); rec.onstop = null; try { rec.stop(); } catch {} finish(false); };
     engine.seek(0);
-    setTimeout(() => {
+    // start only once the opening shot is decoded and parked on its frame, so the file never opens on black
+    const t0 = performance.now();
+    const ready = () => engine.p.clips.every(c => {
+      if (c.disabled || c.start > 0.01 || (c.type !== 'video' && !(c.type === 'graphic' && c.mediaId))) return true;
+      const el = engine.els[c.id]?.el; return !el || el.tagName !== 'VIDEO' || (el.readyState >= 2 && !el.seeking);
+    });
+    const begin = () => {
+      if (cancelled) return;
+      if (performance.now() - t0 < 400 || (!ready() && performance.now() - t0 < 6000)) return setTimeout(begin, 50);
+      engine.draw();
       rec.start(250);
       engine.onEnded = () => setTimeout(() => rec.state !== 'inactive' && rec.stop(), 150);
       engine.play();
-    }, 400);
+    };
+    begin();
   });
   return { done, cancel: () => cancel?.() };
 }

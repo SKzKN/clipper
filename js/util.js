@@ -81,5 +81,6 @@ export function hexToRgb(hex) {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
-export const LOGO_SVG = (size = 22) => `<svg width="${size}" height="${size}" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#e8643c"/><path d="M12 9.5v13l10.5-6.5z" fill="#fff"/></svg>`;
-export const WORDMARK = `<span class="wordmark"><b>Z</b>horts</span>`;
+// The Z mark (assets/zhorts-mark.svg is 356 by 384). `size` is its height in px.
+export const LOGO_SVG = (size = 26) => `<img class="zlogo" src="assets/zhorts-mark.svg" alt="" width="${Math.round(size * 356 / 384)}" height="${size}" style="display:block;flex:none">`;
+export const WORDMARK = `<span class="wordmark">Zhorts</span>`;
