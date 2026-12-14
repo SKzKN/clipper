@@ -77,7 +77,7 @@
 .z-login, .z a.z-login { display: flex; align-items: center; height: 40px; padding: 0 12px; font-size: 14px; font-weight: 500; }
 .z .avatar { width: 40px; height: 40px; border: 0; background: var(--z-fill); color: var(--z-text); font-family: var(--z-font); font-size: 15px; }
 .z .avatar:hover { background: #2e2e33; }
-@media (max-width: 820px) { .z-navlinks, .z-login, .z-keylabel { display: none !important; } .z-nav { gap: 16px; padding: 12px 18px; } }
+@media (max-width: 820px) { .z-navlinks, .z-login { display: none !important; } .z-nav { gap: 16px; padding: 12px 18px; } }
 
 /* ---- hero + prompt box ---- */
 .z-hero { position: relative; overflow: hidden; display: flex; flex-direction: column; align-items: center; text-align: center; padding: 104px 24px 72px; }
