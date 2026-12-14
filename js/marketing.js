@@ -1,7 +1,7 @@
 // Footer pages: #/youtube (YouTube creators), #/editors (video editors), #/pricing. Also the shared header/footer.
 import { LOGO_SVG, WORDMARK, esc, toast, $ } from './util.js';
 import { newProject, saveProjectNow, importFile, STYLES } from './store.js';
-import { I, openSettings, dropdown } from './ui.js';
+import { I, dropdown } from './ui.js';
 import { cloudEnabled, user, signOut, creditsNow, refreshCredits, fmtCredits } from './cloud.js';
 import { Engine } from './engine.js';
 import { localPlan, applyOps } from './ai.js';
@@ -9,7 +9,6 @@ import { localPlan, applyOps } from './ai.js';
 // ------------------------------------------------------------------ shared chrome
 const check = `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`;
 
-const KEY_IC = `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9"/><path d="M16 7l3 3"/></svg>`;
 export const IMPORT_IC = `<svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>`;
 // The one switch between the visitor pages and the signed-in home. Without accounts (running locally) projects live in this browser, so that counts as signed in.
 export const isLoggedIn = () => (cloudEnabled ? !!user() : true);
@@ -22,7 +21,7 @@ export function headerHTML(active = '') {
   return `<nav class="z-nav">
       <a class="z-brand" href="#/" aria-label="Zhorts home">${LOGO_SVG(26)}${WORDMARK}</a>
       <div class="z-navlinks">${links}</div>
-      <div class="z-navright"><button class="zb text" type="button" data-settings>${KEY_IC}<span class="z-keylabel">Connect Claude</span></button>${accountHTML()}</div>
+      <div class="z-navright">${accountHTML()}</div>
     </nav>`;
 }
 // Right side of the header: the account button when signed in, otherwise Log in and Get started.
@@ -54,7 +53,6 @@ export function bindHeader(root, { onStart } = {}) {
     else { sessionStorage.setItem(SCROLL_KEY, id); location.hash = '#/'; }
   };
   root.querySelectorAll('[data-scroll]').forEach(a => (a.onclick = e => { e.preventDefault(); goSection(a.dataset.scroll); }));
-  const st = $('[data-settings]', root); if (st) st.onclick = openSettings;
   const acct = $('[data-account]', root);
   if (acct) acct.onclick = () => {
     const u = user();
