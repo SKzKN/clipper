@@ -3,6 +3,7 @@ import { S, loadProject, hydrateMedia, saveProjectNow, isDirty } from './store.j
 import { engine } from './engine.js';
 import { mountLanding, mountTemplates } from './landing.js';
 import { mountCreators, mountEditors, mountPricing } from './marketing.js';
+import { mountLegal } from './legal.js';
 import { mountVibe } from './vibe.js';
 import { mountStudio } from './studio.js';
 import { toast } from './util.js';
@@ -83,6 +84,9 @@ async function route() {
     } else if (page === '/editors') {
       document.title = 'Zhorts for video editors — Don\'t just edit. Vibe edit.';
       dispose = mountEditors(app);
+    } else if (page === '/privacy' || page === '/terms') {
+      document.title = (page === '/terms' ? 'Terms of Service' : 'Privacy Policy') + ' — Zhorts';
+      dispose = mountLegal(app, page.slice(1));
     } else if (page === '/pricing') {
       document.title = 'Pricing — Zhorts';
       dispose = mountPricing(app);

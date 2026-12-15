@@ -37,10 +37,31 @@ const emit = () => listeners.forEach(f => { try { f(user()); } catch (e) { conso
 // Where Supabase sends people back to after a magic link / Google sign-in.
 const redirectURL = () => location.origin + location.pathname;
 
+// The Supabase library ships with the site (js/vendor), pinned, so login never depends on a third-party CDN.
+const SUPABASE_LIB = new URL('./vendor/supabase-2.120.0.js', import.meta.url).href;
+function loadSupabase() {
+  if (globalThis.supabase?.createClient) return Promise.resolve(globalThis.supabase);
+  return new Promise((resolve, reject) => {
+    const s = document.createElement('script');
+    s.src = SUPABASE_LIB;
+    s.onload = () => globalThis.supabase?.createClient ? resolve(globalThis.supabase) : reject(new Error('Supabase library did not load'));
+    s.onerror = () => reject(new Error('Supabase library did not load'));
+    document.head.appendChild(s);
+  });
+}
+// Accounts are switched on but the connection couldn't be set up (offline, blocked network).
+export const CLOUD_DOWN = "We can't reach the Zhorts servers right now. Check your connection and reload the page.";
+let cloudDown = false;
+export const cloudUnavailable = () => cloudEnabled && cloudDown;
+function auth() {
+  if (!sb) throw new Error(CLOUD_DOWN);
+  return sb.auth;
+}
+
 export async function initCloud() {
   if (!cloudEnabled) return;
   try {
-    const { createClient } = await import('https://esm.sh/@supabase/supabase-js@2');
+    const { createClient } = await loadSupabase();
     // PKCE puts the login code in ?code= (not the #hash), so it doesn't clash with the hash router.
     sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { flowType: 'pkce', detectSessionInUrl: true, persistSession: true, storageKey: 'zhorts.auth' } });
     const params = new URLSearchParams(location.search);
@@ -65,7 +86,7 @@ export async function initCloud() {
     if (session) { await afterSignIn(); refreshCredits(); }
   } catch (e) {
     console.warn('Cloud unavailable, working locally', e);
-    sb = null;
+    sb = null; cloudDown = true;
   }
 }
 
@@ -75,28 +96,28 @@ let resetPending = false;
 export const passwordResetPending = () => resetPending;
 // New account with a password chosen on the spot. Returns { signedIn } — false means Supabase wants the email confirmed first.
 export async function signUpWithPassword(email, password) {
-  const { data, error } = await sb.auth.signUp({ email, password, options: { emailRedirectTo: redirectURL() } });
+  const { data, error } = await auth().signUp({ email, password, options: { emailRedirectTo: redirectURL() } });
   if (error) throw error;
   // Supabase hides whether an address is taken: an existing one comes back with no identities.
   if (data.user && !data.session && data.user.identities?.length === 0) throw new Error('That email already has an account. Log in instead.');
   return { signedIn: !!data.session };
 }
 export async function signInWithPassword(email, password) {
-  const { error } = await sb.auth.signInWithPassword({ email, password });
+  const { error } = await auth().signInWithPassword({ email, password });
   if (error) throw error;
 }
 export async function sendPasswordReset(email) {
-  const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: redirectURL() });
+  const { error } = await auth().resetPasswordForEmail(email, { redirectTo: redirectURL() });
   if (error) throw error;
   localStorage.setItem(RESET_ASKED, String(Date.now()));
 }
 export async function setPassword(password) {
-  const { error } = await sb.auth.updateUser({ password });
+  const { error } = await auth().updateUser({ password });
   if (error) throw error;
   resetPending = false;
 }
 export async function signInWithGoogle() {
-  const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: redirectURL() } });
+  const { error } = await auth().signInWithOAuth({ provider: 'google', options: { redirectTo: redirectURL() } });
   if (error) throw error;
 }
 export async function signOut() {
