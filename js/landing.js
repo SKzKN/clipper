@@ -1,11 +1,12 @@
 // Landing page: hero prompt box, your projects, community templates
 import { esc, timeAgo, toast, $ } from './util.js';
-import { newProject, saveProjectNow, listProjects, deleteProject, importFile, ASPECTS, STYLES } from './store.js';
+import { newProject, saveProjectNow, listProjects, importFile, ASPECTS, STYLES } from './store.js';
 import { I, openSettings } from './ui.js';
 import { LIBRARY, libraryKit } from './style-library.js';
 import { Engine } from './engine.js';
 import { localPlan, applyOps } from './ai.js';
 import { headerHTML, bindHeader, footerHTML, bindAspect, isLoggedIn, IMPORT_IC } from './marketing.js';
+import { sideHTML, fillSide, sideCredits, sideJumps, firstName, projectCard } from './dashboard.js';
 import { PIC_DESCRIBE, PIC_CUT, PIC_ASK, PIC_EXPORT, PIC_YOUTUBE, PIC_EDITOR } from './site-art.js';
 
 export const TEMPLATES = [
@@ -44,8 +45,8 @@ const howHTML = () => `<section class="z-wrap z-how" id="how">
         <a class="z-which-card z-sweep" href="#/editors" style="animation-delay:-5s"><div aria-hidden="true" class="z-num" style="display:flex;flex-direction:column;justify-content:center;gap:6px;min-height:108px;font-size:10px">${PIC_EDITOR}</div><div><h3>I’m a video editor</h3><p>Describe the cut and get a real timeline. Finish it in Studio, or send it to DaVinci Resolve or Premiere Pro.</p><span class="more">See Zhorts for editors</span></div></a>
       </div>
     </section>`;
-const homeHTML = () => `<section class="z-wrap" id="projects" style="padding-bottom:56px"></section>
-    <section class="z-wrap" id="templates">
+const homeHTML = () => `<section id="projects"></section>
+    <section id="templates">
       <div class="z-sec-head"><h2>Start from a template</h2><p>Opens as a new project you can change</p></div>
       <div class="z-cards" id="tpl"></div>
     </section>`;
@@ -65,14 +66,9 @@ function templateThumb(t) {
 export function mountLanding(root, { open }) {
   const files = [];
   const signedIn = isLoggedIn();
-  root.innerHTML = `
-  <div class="landing z">
-    ${headerHTML()}
-    <header class="z-hero">
-      <h1 class="z-h1">Vibe edit your <span style="white-space:nowrap"><img class="zmark" src="assets/zhorts-mark.svg" alt="Z">horts</span></h1>
-      <p class="z-lead">Describe a Short or drop in your clips. Zhorts cuts it, captions it and adds the music. Then you change anything by asking.</p>
+  const boxHTML = `
       <div class="z-box-wrap">
-        <div class="z-glow" aria-hidden="true"></div>
+${signedIn ? '' : '<div class="z-glow" aria-hidden="true"></div>'}
         <div class="z-box z-flow" id="pb">
           <div class="attach-list" id="atts"></div>
           <textarea id="prompt" rows="3" aria-label="Describe the video you want" placeholder="Ask Zhorts to create a short about…"></textarea>
@@ -86,8 +82,28 @@ export function mountLanding(root, { open }) {
         </div>
       </div>
       <div class="z-suggests">${SUGGEST.map(s => `<button class="zchip" type="button" data-sug="${esc(s)}">${esc(s)}</button>`).join('')}</div>
+`;
+  // Signed in: the workspace (rail, prompt on the aurora, projects sheet). Signed out: the marketing page.
+  root.innerHTML = signedIn ? `
+  <div class="landing z z-dash z-home">
+    ${sideHTML('new')}
+    <main class="z-dash-main z-home-main">
+      <div class="z-aurora" aria-hidden="true"></div>
+      <header class="z-home-hero">
+        <h1>${esc(firstName() ? `What should we make, ${firstName()}?` : 'What should we make?')}</h1>
+        ${boxHTML}
+      </header>
+      <div class="z-sheet">${homeHTML()}</div>
+    </main>
+  </div>` : `
+  <div class="landing z">
+    ${headerHTML()}
+    <header class="z-hero">
+      <h1 class="z-h1">Vibe edit your <span style="white-space:nowrap"><img class="zmark" src="assets/zhorts-mark.svg" alt="Z">horts</span></h1>
+      <p class="z-lead">Describe a Short or drop in your clips. Zhorts cuts it, captions it and adds the music. Then you change anything by asking.</p>
+      ${boxHTML}
     </header>
-    ${signedIn ? homeHTML() : howHTML()}
+    ${howHTML()}
     ${footerHTML()}
   </div>`;
 
@@ -135,24 +151,18 @@ export function mountLanding(root, { open }) {
   const mine = $('#projects', root);
   const renderMine = () => {
     const list = listProjects();
-    mine.innerHTML = list.length ? `<div class="z-sec-head" style="align-items:center"><h2>Your projects</h2>${importBtn('sm')}</div>
-      <div class="z-cards">${list.map(x => `
-      <div class="z-card" data-open="${x.id}" style="${cardBox(x.aspect)}" tabindex="0" role="link" aria-label="Open ${esc(x.name)}">
-        <div class="z-thumb">${x.thumb ? `<img src="${x.thumb}" alt="">` : I.film}</div>
-        <div><div class="t">${esc(x.name)}</div><div class="m"><span>Edited ${timeAgo(x.updatedAt)}</span><span class="z-num">${x.aspect}</span></div></div>
-        <button class="del" data-del="${x.id}" title="Delete" aria-label="Delete ${esc(x.name)}">${I.trash}</button>
-      </div>`).join('')}</div>`
-      : `<div class="z-strip z-sweep" style="animation-delay:-2s"><h2>Your projects</h2><p>No projects yet. Describe a video above and Zhorts will cut it for you.</p>${importBtn('sm')}</div>`;
+    mine.innerHTML = list.length ? `<div class="z-sheet-head"><h2>Your projects</h2><div class="z-sec-acts">${importBtn('outline')}<a class="zb text" href="#/projects">View all <span aria-hidden="true">→</span></a></div></div>
+      <div class="z-dash-grid">${list.slice(0, 8).map(x => projectCard(x, { more: false })).join('')}</div>`
+      : `<div class="z-sheet-head"><h2>Your projects</h2><div class="z-sec-acts">${importBtn('outline')}</div></div><p class="z-sheet-empty">No projects yet. Describe a video above and Zhorts will cut it for you.</p>`;
+    fillSide(root);
   };
   renderMine();
-  mine.onclick = e => {
-    const d = e.target.closest('[data-del]');
-    if (d) { e.stopPropagation(); if (confirm('Delete this project? This cannot be undone.')) { deleteProject(d.dataset.del); renderMine(); } return; }
-    const c = e.target.closest('[data-open]'); if (c) open(c.dataset.open);
-  };
+  mine.onclick = e => { const c = e.target.closest('[data-open]'); if (c) open(c.dataset.open); };
+  sideCredits(root); sideJumps(root.firstElementChild);
+  $('[data-side-new]', root)?.addEventListener('click', e => { e.preventDefault(); $('.z-home-main', root)?.scrollTo({ top: 0, behavior: 'smooth' }); ta.focus(); });
   root.addEventListener('keydown', e => {
     if (e.key !== 'Enter' && e.key !== ' ') return;
-    const el = e.target.closest?.('.z-card[tabindex], label.zb'); if (!el || e.target !== el) return;
+    const el = e.target.closest?.('.z-card[tabindex], .z-pcard[tabindex], label.zb'); if (!el || e.target !== el) return;
     e.preventDefault(); el.matches('label') ? el.querySelector('input').click() : el.click();
   });
   root.addEventListener('change', async e => {

@@ -166,7 +166,9 @@ async function uploadMedia(p, id, file) {
     const big = /size|large|exceed/i.test(error.message || '');
     toast(big ? `“${file.name}” is too big for cloud storage, so it's kept on this device only.` : `Couldn't upload “${file.name}”; it's kept on this device.`, 'error', 5000);
     console.warn('media upload failed', error);
+    return false;
   }
+  return true;
 }
 async function uploadStoredMedia(p, id) {
   const { mediaStore } = await import('./store.js');
@@ -191,6 +193,46 @@ function installHooks() {
     const { data, error } = await sb.storage.from('media').download(mediaPath(p.owner || uid, m.id));
     return error ? null : data;
   };
+}
+
+// ---------------------------------------------------------------- hand-off links (supabase/migrations/0003_handoffs.sql)
+// Make a link that lets someone else copy these projects into their own account.
+export async function createHandoff(projectIds, label = '') {
+  const uid = user()?.id; if (!sb || !uid) throw new Error('Sign in first.');
+  const { mediaStore } = await import('./store.js');
+  const ps = projectIds.map(id => loadProject(id)).filter(p => p && (!p.owner || p.owner === uid));
+  if (!ps.length) throw new Error('Pick at least one project.');
+  // the link copies from the account, so everything has to be there first
+  for (const p of ps) {
+    clearTimeout(pushTimers[p.id]);
+    const { error } = await sb.from('projects').upsert({ id: p.id, user_id: uid, name: p.name, data: p, thumb: p.thumb || null, updated_at: new Date(p.updatedAt || Date.now()).toISOString() });
+    if (error) throw error;
+  }
+  const { data: have, error: le } = await sb.storage.from('media').list(uid, { limit: 1000 });
+  if (le) throw le;
+  const stored = new Set((have || []).map(o => o.name));
+  for (const p of ps) for (const m of p.media) {
+    if (stored.has(m.id)) continue;
+    const blob = await mediaStore.get(m.id);
+    if (!blob) throw new Error(`“${m.name}” is not in your account or on this device, so it can't be handed off.`);
+    if (await uploadMedia(p, m.id, new File([blob], m.name || m.id, { type: blob.type })) === false) throw new Error(`“${m.name}” could not be uploaded.`);
+    stored.add(m.id);
+  }
+  const { data, error } = await sb.from('handoffs').insert({ label: String(label).slice(0, 80), project_ids: ps.map(p => p.id), media_ids: [...new Set(ps.flatMap(p => p.media.map(m => m.id)))] }).select('id').single();
+  if (error) throw error;
+  return data.id;
+}
+// What a link holds: { label, owner, mine, projects: [{ id, name, thumb, data }] } or null when the link is not valid.
+export async function openHandoff(link) {
+  if (!sb || !user()) throw new Error('Sign in first.');
+  const { data, error } = await sb.rpc('handoff_open', { link });
+  if (error) throw error;
+  return data;
+}
+export async function handoffMedia(owner, id) {
+  const { data, error } = await sb.storage.from('media').download(mediaPath(owner, id));
+  if (error) throw error;
+  return data;
 }
 
 // ---------------------------------------------------------------- AI through the server

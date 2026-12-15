@@ -16,7 +16,7 @@ export const isLoggedIn = () => (cloudEnabled ? !!user() : true);
 export function headerHTML(active = '') {
   const on = k => (k === active ? ' class="on"' : '');
   const links = isLoggedIn()
-    ? `<a href="#/" data-scroll="templates">Templates</a><a href="#/" data-scroll="projects">Projects</a><a href="#/pricing"${on('pricing')}>Pricing</a>`
+    ? `<a href="#/" data-scroll="templates">Templates</a><a href="#/projects"${on('projects')}>Projects</a><a href="#/pricing"${on('pricing')}>Pricing</a>`
     : `<a href="#/" data-scroll="how">How it works</a><a href="#/youtube"${on('youtube')}>For YouTubers</a><a href="#/editors"${on('editors')}>For editors</a><a href="#/pricing"${on('pricing')}>Pricing</a>`;
   return `<nav class="z-nav">
       <a class="z-brand" href="#/" aria-label="Zhorts home">${LOGO_SVG(26)}${WORDMARK}</a>
@@ -25,7 +25,7 @@ export function headerHTML(active = '') {
     </nav>`;
 }
 // Right side of the header: the account button when signed in, otherwise Log in and Get started.
-function accountHTML() {
+export function accountHTML() {
   const u = cloudEnabled && user();
   if (u) return `<button class="avatar" data-account title="${esc(u.email || 'Account')}" aria-label="Account">${avatarInner(u)}</button>`;
   return `${cloudEnabled ? `<a class="z-login" href="#/login">Log in</a>` : ''}<button class="zb primary nav" type="button" data-start>Get started</button>`;
@@ -37,7 +37,7 @@ function creditsHTML(c) {
     <div class="bar"><i style="width:${pct}%"></i></div>
     <small>${fmtCredits(c.monthly)} of ${fmtCredits(c.allowance)} monthly left${Number(c.extra) ? ` · ${fmtCredits(c.extra)} extra` : ''} · refills ${esc(c.resets_on)}</small>`;
 }
-function avatarInner(u) {
+export function avatarInner(u) {
   const pic = u.user_metadata?.avatar_url;
   if (pic) return `<img src="${esc(pic)}" alt="" referrerpolicy="no-referrer">`;
   return esc((u.user_metadata?.full_name || u.email || '?').trim()[0].toUpperCase());
@@ -63,12 +63,13 @@ export function bindHeader(root, { onStart } = {}) {
       <div class="it" data-go="pricing">Plans &amp; pricing</div>
       <div class="sep"></div>
       <div class="it" data-go="out">Log out</div>`, {
+      align: acct.getBoundingClientRect().left < 320 ? 'left' : 'right', // in the workspace sidebar the menu opens to the right
       onMount(d, close) {
         refreshCredits().then(c => { const el = d.querySelector('#acct-credits'); if (el) el.innerHTML = creditsHTML(c); });
         d.querySelectorAll('[data-go]').forEach(it => (it.onclick = async () => {
           close();
           const g = it.dataset.go;
-          if (g === 'projects') goSection('projects');
+          if (g === 'projects') location.hash = '#/projects';
           else if (g === 'pricing') location.hash = '#/pricing';
           else { await signOut(); toast('Logged out'); }
         }));

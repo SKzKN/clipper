@@ -16,16 +16,31 @@ export function mountLogin(root, { home }) {
   if (user() && !passwordResetPending()) { localStorage.setItem(KNOWN, '1'); home(); return () => {}; }
   let mode = passwordResetPending() ? 'new' : localStorage.getItem(KNOWN) ? 'login' : 'signup';
   let keepEmail = '';
+  // Form on the left; on the right, the aurora with a prompt that types itself.
   const shell = inner => `
-  <div class="landing auth z">
-    <div class="z-glow auth-glow" aria-hidden="true"></div>
-    <a class="auth-brand" href="#/">${LOGO_SVG(26)}${WORDMARK}</a>
-    <div class="auth-card" id="card">${inner}</div>
+  <div class="landing auth z auth-split">
+    <div class="auth-left"><div class="auth-card" id="card">${inner}</div></div>
+    <div class="auth-art z-aurora-bg" aria-hidden="true"><div class="auth-demo"><span>Ask Zhorts to make <span id="typed"></span><i class="caret"></i></span><b class="send"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg></b></div></div>
   </div>`;
+  const LOGO = `<a class="auth-logo" href="#/" aria-label="Zhorts home">${LOGO_SVG(48)}</a>`;
+  const PHRASES = ['a Short from my podcast.', 'a launch teaser for my app.', 'a recap of my trip to Lisbon.', 'three tips for better sleep.'];
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let pi = 0, ci = still ? PHRASES[0].length : 0, dir = 1, hold = 0;
+  const type = () => {
+    const el = root.querySelector('#typed'); if (!el) return;
+    if (!still) {
+      if (hold > 0) hold--;
+      else { ci += dir; if (ci >= PHRASES[pi].length) { dir = -1; hold = 28; } else if (ci <= 0) { dir = 1; pi = (pi + 1) % PHRASES.length; hold = 6; } }
+    }
+    el.textContent = PHRASES[pi].slice(0, Math.max(0, ci));
+  };
+  const timer = setInterval(type, 55);
+  const done = () => clearInterval(timer);
   if (!cloudEnabled) {
-    root.innerHTML = shell(`${LOGO_SVG(40)}<h1>Log in to Zhorts</h1><p class="auth-sub">Your projects, on every device.</p>
+    root.innerHTML = shell(`${LOGO}<h1>Log in to Zhorts</h1><p class="auth-sub">Your projects, on every device.</p>
       <div class="auth-note">Accounts aren't connected yet. Add your Supabase details to <code>js/config.js</code>. Until then everything is saved in this browser.</div><a class="btn primary full" href="#/">Continue without an account</a>`);
-    return () => {};
+    type();
+    return done;
   }
   const T = {
     signup: { h: 'Create your account', sub: 'Choose a password and start editing.', go: 'Create account', busy: 'Creating…' },
@@ -34,12 +49,12 @@ export function mountLogin(root, { home }) {
     new: { h: 'Choose a new password', sub: 'Then you\'re back in.', go: 'Save password', busy: 'Saving…' },
   };
   const sent = (title, body) => {
-    $('#card', root).innerHTML = `${LOGO_SVG(40)}<h1>${title}</h1><p class="auth-sub">${body}</p><button class="btn full" id="again">Back to log in</button>`;
+    $('#card', root).innerHTML = `${LOGO}<h1>${title}</h1><p class="auth-sub">${body}</p><button class="btn full" id="again">Back to log in</button>`;
     $('#again', root).onclick = () => { mode = 'login'; draw(); };
   };
   function draw() {
     const t = T[mode], pw = mode !== 'forgot', em = mode !== 'new', google = GOOGLE_SIGN_IN && (mode === 'signup' || mode === 'login');
-    root.innerHTML = shell(`${LOGO_SVG(40)}
+    root.innerHTML = shell(`${LOGO}
       <h1>${t.h}</h1>
       <p class="auth-sub">${t.sub}</p>
       ${google ? `<button class="btn full auth-google" id="google">${GOOGLE_G} Continue with Google</button><div class="auth-or"><span>or</span></div>` : ''}
@@ -51,6 +66,7 @@ export function mountLogin(root, { home }) {
       <p class="auth-fine">${mode === 'signup' ? 'Already have an account? <a href="#" data-mode="login">Log in</a>'
         : mode === 'login' ? 'New here? <a href="#" data-mode="signup">Create an account</a> · <a href="#" data-mode="forgot">Forgot password?</a>'
         : mode === 'forgot' ? '<a href="#" data-mode="login">Back to log in</a>' : ''}</p>`);
+    type();
     const form = $('#form', root), email = $('#email', root), pass = $('#pw', root), go = $('#go', root);
     setTimeout(() => (email && !email.value ? email : pass || email)?.focus(), 60);
     root.querySelectorAll('[data-mode]').forEach(a => { a.onclick = e => { e.preventDefault(); keepEmail = email?.value.trim() || ''; mode = a.dataset.mode; draw(); }; });
@@ -79,5 +95,5 @@ export function mountLogin(root, { home }) {
     };
   }
   draw();
-  return () => {};
+  return done;
 }
