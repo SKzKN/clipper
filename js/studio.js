@@ -614,7 +614,7 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
     if (open) aiIn.focus();
   }
   function aiRender() {
-    const msgs = p.chat.slice(-40);
+    const msgs = p.chat.filter(m => !m.original).slice(-40);
     aiMsgs.innerHTML = msgs.length ? msgs.map(m => m.role === 'user'
       ? `<div class="ai-u">${esc(m.text)}</div>`
       : `<div class="ai-a"><p>${esc(m.text)}</p>${m.edits?.length ? `<ul>${m.edits.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>`).join('')

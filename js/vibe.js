@@ -102,6 +102,7 @@ export function mountVibe(root, { home, studio }) {
         const mk = m.markup ? `<div class="mk-shot"><img src="${m.markup.img}" alt="Markup"><span>${PEN} Scene ${m.markup.scene + 1}${m.markup.targets?.[0] ? ' · ' + KIND_LABEL[m.markup.targets[0].kind] : ''}</span></div>` : '';
         return `<div class="msg-user">${mk}${esc(m.text)}${atts.length ? `<div class="atts">${atts.map(a => a.thumb ? `<img src="${a.thumb}" title="${esc(a.name)}">` : `<span class="chip">${esc(a.name)}</span>`).join('')}</div>` : ''}</div>`;
       }
+      if (m.original) return `<div class="msg-ai"><div class="version"><span class="vbadge">v0</span><b>Original</b><div class="spacer"></div><button class="btn sm" data-restore="${i}">Restore</button></div></div>`;
       if (m.version) v++;
       return `<div class="msg-ai">
         <div class="who">${LOGO_SVG(20)} Zhorts</div>
@@ -150,11 +151,14 @@ export function mountVibe(root, { home, studio }) {
     $('#genmsg', root).textContent = res.ops.some(o => o.op === 'generate') ? 'Writing the script and cutting scenes…' : 'Applying your edits…';
     await new Promise(r => setTimeout(r, res.engine === 'local' ? 450 : 100));
     let log = [];
+    // the first change to a video that was already there keeps that video as "Original", so there is always a way back
+    const before = p.clips.length && !p.chat.some(m => m.version) ? snapshotOf(p) : null;
     if (res.ops.length === 1 && res.ops[0].op === 'undo') {
       const l = undo(); log = l ? [`Reverted: ${l}`] : []; res.reply = l ? 'Undone.' : 'Nothing to undo.';
     } else if (res.ops.length) {
       log = commit('AI: ' + text.slice(0, 40), pp => applyOps(pp, res.ops, ctx)) || [];
     }
+    if (before && log.length) p.chat.splice(p.chat.length - 1, 0, { role: 'assistant', original: true, text: '', version: before, vlabel: 'Original', time: Date.now() });
     const thought = ((performance.now() - t0) / 1000).toFixed(0);
     const generated = res.ops.some(o => o.op === 'generate' || o.op === 'use_media');
     const helpedBefore = p.chat.some(m => m.role === 'assistant' && m.text === HELP);
@@ -222,7 +226,7 @@ export function mountVibe(root, { home, studio }) {
     const r = e.target.closest('[data-restore]'); if (!r) return;
     const m = p.chat[+r.dataset.restore];
     commit('Restore version', pp => { restoreSnapshot(pp, m.version); });
-    p.chat.push({ role: 'assistant', text: `Restored the version from “${m.vlabel}”.`, edits: [], version: snapshotOf(p), vlabel: 'Restore: ' + m.vlabel, time: Date.now() });
+    p.chat.push({ role: 'assistant', text: m.original ? 'Back to the original video.' : `Restored the version from “${m.vlabel}”.`, edits: [], version: snapshotOf(p), vlabel: m.original ? 'Back to the original' : 'Restore: ' + m.vlabel, time: Date.now() });
     saveProject(p); renderMsgs(); renderAll(); toast('Version restored');
   });
 

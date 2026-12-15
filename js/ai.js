@@ -767,7 +767,7 @@ const route = step => { if (step.startsWith('qa')) return routeFor(aiSettings.ge
 const HOUSE = {
   brief: { id: 'brief', name: 'Pioneerlands — Brief', client: 'Pioneerlands (Jo, pioneerlands.org, Pioneer Bonds)', keywords: ['pioneerlands', 'pioneer bonds', 'jo', 'investing', 'stocks', 'AI', 'markets', 'Warsaw', 'TalTech'] },
 };
-const kitOf = p => p.kit || STYLES[p.settings.style]?.kit || null;
+const kitOf = p => STYLES[p.settings.style]?.kit || p.kit || null; // the style the video is drawn with
 const titlesOf = p => p.clips.filter(c => c.type === 'title').sort((a, b) => a.start - b.start);
 // The parts of a client style a small request may change (adjust_style), and what to call them in the log.
 const STYLE_PARTS = ['colors', 'fonts', 'caption', 'title', 'stage', 'end'];
