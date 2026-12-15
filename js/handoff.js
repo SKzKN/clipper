@@ -33,7 +33,7 @@ export async function importRecipe(r, kitRaw, getFile) {
     t += v.duration;
   }
   for (const x of r.titles || []) {
-    p.clips.push(makeClip('title', tt.id, x.start, x.duration, { name: x.text.split('\n')[0].slice(0, 30), text: { content: x.text, y: x.y, anim: 'pop', bg: 'none' } }));
+    p.clips.push(makeClip('title', tt.id, x.start, x.duration, { name: x.text.split('\n')[0].slice(0, 30), text: { content: x.text, y: x.y, anim: r.titleAnim || 'pop', bg: 'none' } }));
   }
   if (r.end) {
     p.clips.push(makeClip('graphic', tt.id, t, r.end.duration || 3, {

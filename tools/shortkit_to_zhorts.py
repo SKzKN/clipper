@@ -21,11 +21,30 @@ def probe(ff, path):
     d = re.search(r'Duration: (\d+):(\d+):([\d.]+)', out); v = re.search(r'Video:.*? (\d{3,5})x(\d{3,5})', out)
     return int(d[1]) * 3600 + int(d[2]) * 60 + float(d[3]), int(v[1]), int(v[2])
 
+def paper(theme):   # the "paper" family of themes: flat paper with a grid, no blurred footage behind the card
+    return theme.get('background', {}).get('texture') in ('graph', 'grid') or theme.get('card', {}).get('chrome') == 'tape'
+
 def kit(theme, client, sample):
     pal, lay = theme['palette'], sample['layouts'][sample['layout']]
     x, y, w, h = lay['card']
+    base = 'kit_' + re.sub(r'[^a-z0-9]', '', client.lower())[:12]
+    if paper(theme):
+        t, e = theme['title'], theme.get('end', {})
+        return {
+            'id': base + '_paper', 'name': client + ' – Paper', 'client': client,
+            'colors': {'bg': pal['bg'], 'bg2': pal['bg2'], 'ink': pal['fg'], 'accent': pal['accent2'], 'accent2': pal['accent2'], 'card': pal['panel'], 'muted': pal['muted']},
+            'fonts': {'head': 'Permanent Marker', 'body': 'Permanent Marker', 'label': 'League Spartan'},
+            'upper': False, 'corners': 4, 'texture': 'grid', 'rail': False, 'frame': False,
+            'caption': {'shape': 'plain', 'bg': pal['bg'], 'text': pal['fg'], 'case': 'sentence', 'font': 'Permanent Marker', 'y': lay['captions']['cy'] / H},
+            'title': {'color': pal['fg'], 'line2': pal.get(t.get('line2'), pal['accent2']), 'outline': None, 'width': 0, 'size': t['size'], 'weight': 400, 'leading': 1.29, 'shadow': False},
+            'stage': {'card': [x / W, y / H, w / W, h / H], 'radius': 3, 'paper': True, 'grid': pal['line'], 'border': 18, 'borderColor': pal['panel'],
+                      'tape': theme.get('card', {}).get('tape', '#E9DFC4').split('@')[0]},
+            'end': {'label': True, 'flat': True, 'last': pal.get(e.get('last_color'), pal['accent2']), 'chip': pal.get(e.get('chip_color'), pal['good']), 'logoW': e.get('logo_w', 300)},
+            'music': 'none', 'mood': 'Paper collage: his footage as a taped print, marker titles with a red second line; hard cuts, nothing else.',
+            'direction': theme.get('about', '')[:380], 'why': theme.get('signature', ''),
+        }
     return {
-        'id': 'kit_' + re.sub(r'[^a-z0-9]', '', client.lower())[:12], 'name': client + ' – Marker', 'client': client,
+        'id': base, 'name': client + ' – Marker', 'client': client,
         'colors': {'bg': pal['bg'], 'bg2': pal['bg2'], 'ink': pal['fg'], 'accent': pal['accent1'], 'accent2': pal['accent2'], 'card': pal['bg2'], 'muted': '#C9CED6'},
         'fonts': {'head': 'Permanent Marker', 'body': 'Permanent Marker', 'label': 'Permanent Marker'},
         'upper': False, 'corners': theme['card']['radius'], 'texture': 'plain', 'rail': False, 'frame': False,
@@ -36,7 +55,7 @@ def kit(theme, client, sample):
         'direction': theme.get('about', '')[:380], 'why': theme.get('signature', ''),
     }
 
-def convert(folder, out, ff, logo):
+def convert(folder, out, ff, logo, theme):
     plan = json.load(open(f'{folder}/plan.json')); res = json.load(open(f'{folder}/audio/resolved.json'))
     words = json.load(open(f'{folder}/words.json'))
     src = f"{folder}/{plan['source']['video']}"; off = plan['source']['offset']; fps = plan['fps']
@@ -94,13 +113,15 @@ def convert(folder, out, ff, logo):
     for e, r in zip(plan['events'], res['events']):
         if e['type'] != 'title': continue
         x, y, w, h = e['rect']
-        titles.append({'start': round(r['at'] / fps, 4), 'duration': round((r['until'] - r['at']) / fps, 4), 'text': '\n'.join(l for l in (e.get('l1'), e.get('l2')) if l), 'y': round((y + h / 2) / H, 4)})
+        titles.append({'start': round(r['at'] / fps, 4), 'duration': round((r['until'] - r['at']) / fps, 4), 'text': '\n'.join(l for l in (e.get('l1'), e.get('l2')) if l),
+                       # paper titles hang from the top of their box (first line one font size down); the others are centred in it
+                       'y': round((y + theme['title']['size'] * (1 + 1.29 / 2) if paper(theme) else y + h / 2) / H, 4)})
     end = plan['end']
     return {
         'name': re.sub(r'^RAS (\d+) ', r'\1 · ', name), 'aspect': '9:16', 'fps': fps,
         'media': [{'key': 'src', 'file': fname, 'name': fname, 'transcript': {'status': 'done', 'lang': 'en', 'engine': 'import', 'lined': True, 'segments': segs, 'text': ' '.join(s['text'] for s in segs), 'seconds': round(total, 1), 'credits': 0}},
                   {'key': 'logo', 'file': logo, 'name': logo}],
-        'cuts': cuts, 'titles': titles,
+        'cuts': cuts, 'titles': titles, 'titleAnim': 'slide' if theme['title'].get('anim') == 'slide' else 'pop',
         'end': {'duration': end['dur'], 'kicker': end.get('kicker', ''), 'headline': '\n'.join(end.get('title', [])), 'button': end.get('chip', ''), 'logo': 'logo'},
         'note': {'source': plan['meta'].get('video'), 'trimmed_seconds': round(total, 2), 'short_seconds': round(res['end'] / fps, 2)},
     }
@@ -113,7 +134,7 @@ def main():
     logo = os.path.basename(first['end']['logo']); shutil.copy(first['end']['logo'], f'{a.out}/{logo}')
     recipes = []
     for f in folders:
-        r = convert(f.rstrip('/'), a.out, a.ffmpeg, logo); recipes.append(r)
+        r = convert(f.rstrip('/'), a.out, a.ffmpeg, logo, theme); recipes.append(r)
         mb = os.path.getsize(f"{a.out}/{r['media'][0]['file']}") / 1e6
         print(f"{r['name']}: {len(r['cuts'])} cuts, {len(r['titles'])} titles, {len(r['media'][0]['transcript']['segments'])} caption lines, {r['note']['trimmed_seconds']}s of footage, {mb:.1f} MB")
     json.dump({'version': 1, 'client': a.client, 'kit': kit(theme, a.client, first), 'projects': recipes}, open(f'{a.out}/manifest.json', 'w'), indent=1)

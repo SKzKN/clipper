@@ -2,7 +2,7 @@
 import { STYLES, canvasSize, clipsOn, end, timelineDuration, mediaURL, mediaOf, roleTrack } from './store.js';
 import { clamp, lerp, easeInOut, easeOut, bus } from './util.js';
 import { MusicPlayer } from './music.js';
-import { drawGraphic, drawBlockCaption, themeFor, fontsReady, drawProgress } from './graphics.js';
+import { drawGraphic, drawBlockCaption, themeFor, fontsReady, drawProgress, paperGrid } from './graphics.js';
 
 const KF_PROPS = ['x', 'y', 'scale', 'rotation', 'opacity'];
 
@@ -255,7 +255,7 @@ export function drawTitle(ctx, W, H, c, lt, p) {
     ctx.fillStyle = tx.bgColor || (lower ? st.accent : 'rgba(0,0,0,.55)');
     ctx.beginPath(); ctx.roundRect(lower ? -pad : -lw / 2 - pad, -h / 2, lw + pad * 2, h, tx.bg === 'pill' ? h / 2 : fs * 0.18); ctx.fill();
   } else {
-    ctx.shadowColor = 'rgba(0,0,0,.5)'; ctx.shadowBlur = 20 * u;
+    if (kt?.shadow !== false) { ctx.shadowColor = 'rgba(0,0,0,.5)'; ctx.shadowBlur = 20 * u; }
     const oc = tx.outline ?? kt?.outline, ow = (tx.outlineWidth ?? kt?.width ?? 0) * u;
     if (oc && oc !== 'none' && ow > 0) {
       ctx.lineJoin = 'round'; ctx.lineWidth = ow; ctx.strokeStyle = oc;
@@ -263,8 +263,8 @@ export function drawTitle(ctx, W, H, c, lt, p) {
       ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0;
     }
   }
-  ctx.fillStyle = tx.color || kt?.color || '#ffffff';
-  lines.forEach((l, i) => ctx.fillText(l, 0, (i - (lines.length - 1) / 2) * lead));
+  const ink = tx.color || kt?.color || '#ffffff', ink2 = tx.color2 || (tx.color ? null : kt?.line2); // a style can colour the second line
+  lines.forEach((l, i) => { ctx.fillStyle = i === 1 && ink2 ? ink2 : ink; ctx.fillText(l, 0, (i - (lines.length - 1) / 2) * lead); });
   ctx.restore();
 }
 
@@ -318,17 +318,25 @@ function drawCover(ctx, src, sw, sh, W, H) {
 function drawStaged(ctx, src, sw, sh, W, H, stage, crop, small) {
   if (!sw || !sh) return;
   const u = Math.min(W, H) / 1080;
-  const sc = small._ctx; sc.clearRect(0, 0, small.width, small.height); drawCover(sc, src, sw, sh, small.width, small.height);
-  ctx.save(); ctx.fillStyle = stage.tint || '#0E1116'; ctx.fillRect(0, 0, W, H);
-  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; ctx.globalAlpha = 1 - (stage.strength ?? 0.5); ctx.filter = `blur(${Math.round(14 * u)}px)`;
-  ctx.drawImage(small, -W * 0.04, -H * 0.04, W * 1.08, H * 1.08); // a little oversize: blurred edges would show the tint
-  ctx.filter = 'none'; ctx.globalAlpha = 1; ctx.fillStyle = `rgba(0,0,0,${stage.dim})`; ctx.fillRect(0, 0, W, H); ctx.restore();
+  if (stage.paper) { ctx.save(); ctx.fillStyle = stage.tint || '#EDEBE4'; ctx.fillRect(0, 0, W, H); ctx.restore(); paperGrid(ctx, W, H, u, stage.grid); }
+  else {
+    const sc = small._ctx; sc.clearRect(0, 0, small.width, small.height); drawCover(sc, src, sw, sh, small.width, small.height);
+    ctx.save(); ctx.fillStyle = stage.tint || '#0E1116'; ctx.fillRect(0, 0, W, H);
+    ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; ctx.globalAlpha = 1 - (stage.strength ?? 0.5); ctx.filter = `blur(${Math.round(14 * u)}px)`;
+    ctx.drawImage(small, -W * 0.04, -H * 0.04, W * 1.08, H * 1.08); // a little oversize: blurred edges would show the tint
+    ctx.filter = 'none'; ctx.globalAlpha = 1; ctx.fillStyle = `rgba(0,0,0,${stage.dim})`; ctx.fillRect(0, 0, W, H); ctx.restore();
+  }
   const x = stage.card[0] * W, y = stage.card[1] * H, w = stage.card[2] * W, h = stage.card[3] * H, ar = w / h, r = stage.radius * u;
   let px = 0, py = 0, pw = sw, ph = sh;
   if (Array.isArray(crop) && crop.length === 4 && crop[2] > 0 && crop[3] > 0) { px = crop[0] * sw; py = crop[1] * sh; pw = Math.min(crop[2] * sw, sw - px); ph = Math.min(crop[3] * sh, sh - py); }
   if (pw / ph > ar) { const nw = ph * ar; px += (pw - nw) / 2; pw = nw; } else { const nh = pw / ar; py += (ph - nh) / 2; ph = nh; }
-  ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.5)'; ctx.shadowBlur = 40 * u; ctx.shadowOffsetY = 12 * u; ctx.fillStyle = '#000'; ctx.beginPath(); ctx.roundRect(x, y, w, h, r); ctx.fill(); ctx.restore();
-  ctx.save(); ctx.beginPath(); ctx.roundRect(x, y, w, h, r); ctx.clip(); ctx.drawImage(src, px, py, pw, ph, x, y, w, h); ctx.restore();
+  const b = (stage.border || 0) * u; // a print: the border sits outside the picture
+  ctx.save(); ctx.shadowColor = stage.paper ? 'rgba(40,30,10,.3)' : 'rgba(0,0,0,.5)'; ctx.shadowBlur = (stage.paper ? 22 : 40) * u; ctx.shadowOffsetY = (stage.paper ? 8 : 12) * u; ctx.fillStyle = b ? stage.borderColor : '#000'; ctx.beginPath(); ctx.roundRect(x - b, y - b, w + 2 * b, h + 2 * b, r); ctx.fill(); ctx.restore();
+  ctx.save(); ctx.beginPath(); ctx.roundRect(x, y, w, h, b ? 0 : r); ctx.clip(); ctx.drawImage(src, px, py, pw, ph, x, y, w, h); ctx.restore();
+  if (stage.tape) { // a strip of tape across each top corner
+    const tw = 96 * u, th = 30 * u;
+    for (const [cx, cy, rot] of [[x - b, y - b, -0.62], [x + w + b, y - b, 0.62]]) { ctx.save(); ctx.translate(cx, cy); ctx.rotate(rot); ctx.globalAlpha = 0.85; ctx.fillStyle = stage.tape; ctx.shadowColor = 'rgba(40,30,10,.18)'; ctx.shadowBlur = 5 * u; ctx.fillRect(-tw / 2, -th / 2, tw, th); ctx.restore(); }
+  }
 }
 function drawOffline(ctx, W, H, name) {
   ctx.fillStyle = '#5a0f12'; ctx.fillRect(0, 0, W, H);
