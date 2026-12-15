@@ -8,6 +8,8 @@ import { mountStudio } from './studio.js';
 import { toast } from './util.js';
 import { initCloud, cloudEnabled, user, onAuthChange, rememberAfterLogin, passwordResetPending } from './cloud.js';
 import { mountLogin } from './login.js';
+import { mountImport, mountClaim } from './handoff.js';
+import { mountDashboard } from './dashboard.js';
 
 const app = document.getElementById('app');
 let dispose = null;
@@ -36,7 +38,7 @@ async function route() {
   document.querySelectorAll('.dropdown').forEach(d => d.remove());
   let m;
   // Editors need an account once accounts are switched on; come back here after signing in.
-  if (cloudEnabled && !user() && /^\/(p|studio)\//.test(h)) {
+  if (cloudEnabled && !user() && /^\/(p|studio|import|claim|projects)(\/|\?|$)/.test(h)) {
     rememberAfterLogin('#' + h);
     if (S.project) { saveProjectNow(S.project); engine.pause(); S.project = null; }
     location.replace('#/login');
@@ -63,7 +65,16 @@ async function route() {
   } else {
     if (S.project) { saveProjectNow(S.project); engine.pause(); }
     const page = h.split(/[?#]/)[0];
-    if (page === '/youtube') {
+    if ((m = page.match(/^\/claim\/([\w-]+)$/))) {
+      document.title = 'Your videos — Zhorts';
+      dispose = mountClaim(app, { id: m[1], home: nav.home });
+    } else if (page === '/projects') {
+      document.title = 'Projects — Zhorts';
+      dispose = mountDashboard(app, { open: nav.open });
+    } else if (page === '/import') {
+      document.title = 'Import — Zhorts';
+      dispose = mountImport(app, { home: nav.home, src: new URLSearchParams(h.split('?')[1] || '').get('src') });
+    } else if (page === '/youtube') {
       document.title = 'Zhorts — Turn your YouTube videos into Shorts';
       dispose = mountCreators(app);
     } else if (page === '/editors') {

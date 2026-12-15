@@ -9,7 +9,7 @@
 // "*word*" (or "*two words*") in headline/quote/points marks the accent.
 import { clamp, easeOut, easeInOut, lerp } from './util.js';
 
-export const GRAPHIC_KINDS = ['page', 'statement', 'points', 'cards', 'stat', 'quote', 'article', 'chart', 'chapter', 'lower', 'cta'];
+export const GRAPHIC_KINDS = ['page', 'statement', 'points', 'cards', 'stat', 'quote', 'article', 'chart', 'chapter', 'lower', 'cta', 'endcard'];
 
 const SERIF = '"Source Serif 4", "Source Serif Pro", Georgia, serif';
 const SANS = '"IBM Plex Sans", Inter, "Helvetica Neue", sans-serif';
@@ -110,7 +110,9 @@ export function normalizeKit(k = {}) {
     fonts: { head: font(k.fonts?.head) || 'Source Serif 4', body: font(k.fonts?.body) || 'IBM Plex Sans', label: font(k.fonts?.label) || 'IBM Plex Mono' },
     upper: !!k.upper, corners: clamp(+k.corners || 0, 0, 48), texture: ['dots', 'grid', 'lines', 'plain', 'noise', 'gradient'].includes(k.texture) ? k.texture : 'dots',
     rail: !!k.rail, frame: k.frame !== false,
-    caption: { shape: ['block', 'pill', 'outline'].includes(cap.shape) ? cap.shape : 'block', bg: capBg, text: readable(hex(cap.text) || (lum(capBg) > 0.4 ? '#111111' : '#FFFFFF'), capBg, 4.5), upper: cap.upper !== false && cap.case !== 'sentence', font: font(cap.font) || null },
+    caption: { shape: ['block', 'pill', 'outline'].includes(cap.shape) ? cap.shape : 'block', bg: capBg, text: readable(hex(cap.text) || (lum(capBg) > 0.4 ? '#111111' : '#FFFFFF'), capBg, 4.5), upper: cap.upper !== false && cap.case !== 'sentence', font: font(cap.font) || null, stroke: clamp(+cap.stroke || 0, 0, 0.4) || null, y: cap.y != null && isFinite(+cap.y) ? clamp(+cap.y, 0.05, 0.95) : null },
+    title: k.title ? { color: hex(k.title.color) || null, outline: hex(k.title.outline) || null, width: clamp(+k.title.width || 0, 0, 40), size: clamp(+k.title.size || 0, 0, 220) || null, weight: +k.title.weight || null, leading: clamp(+k.title.leading || 0, 0, 2) || null } : null,
+    stage: Array.isArray(k.stage?.card) && k.stage.card.length === 4 ? { card: k.stage.card.map(v => clamp(+v || 0, 0, 1)), radius: clamp(+k.stage.radius || 0, 0, 80), dim: clamp(k.stage.dim == null ? 0.45 : +k.stage.dim || 0, 0, 1), strength: clamp(k.stage.strength == null ? 0.5 : +k.stage.strength || 0, 0, 1), tint: bg } : null,
     progress: k.progress?.on ? { on: true, icon: String(k.progress.icon || '').slice(0, 4) } : { on: false },
     music: k.music && k.music !== 'none' ? k.music : null,
     mood: String(k.mood || '').slice(0, 120), why: String(k.why || '').slice(0, 400),
@@ -126,7 +128,7 @@ export function kitTheme(k, brandColor) {
     tint: mix(c.card, accent, 0.06), line: rgba(c.ink, 0.13), frame: k.frame ? c.ink : rgba(c.ink, 0.18), shadow: dark ? 'rgba(0,0,0,.5)' : rgba(mix(c.ink, '#000000', 0.5), 0.16),
     block: c.ink, serif: F(k.fonts.head), sans: F(k.fonts.body), mono: F(k.fonts.label), hw: FONTS[k.fonts.head]?.w || 800,
     r: k.corners, texture: k.texture, rail: k.rail, upper: k.upper,
-    cap: { shape: k.caption.shape, bg: k.caption.bg, text: k.caption.text, upper: k.caption.upper, font: F(k.caption.font || k.fonts.body), weight: FONTS[k.caption.font || k.fonts.body]?.w || 700 },
+    cap: { shape: k.caption.shape, bg: k.caption.bg, text: k.caption.text, upper: k.caption.upper, font: F(k.caption.font || k.fonts.body), weight: FONTS[k.caption.font || k.fonts.body]?.w || 700, y: k.caption.y ?? null, stroke: k.caption.stroke || null },
   };
 }
 // a STYLES entry for a kit, so every part of the app can use it like a built-in style
@@ -437,6 +439,7 @@ export function drawGraphic(ctx, W, H, g, lt, d, T, opts = {}) {
 
   ctx.save();
   if (kind === 'lower') { drawLower(ctx, W, H, g, T, u, vertical, Math.min(ain, aout)); ctx.restore(); return res; }
+  if (kind === 'endcard') { drawEndcard(ctx, W, H, g, T, u, lt, opts.media, opts.hit); ctx.restore(); return res; }
 
   if (layout === 'overlay') {
     // a framed card floating over the speaker, kept clear of the face (lower part of the frame)
@@ -599,6 +602,39 @@ function drawLower(ctx, W, H, g, T, u, vertical, vis) {
   if (role) { ctx.fillStyle = T.accent; ctx.font = `500 ${rs}px ${T.mono}`; spaced(ctx, role, x + slide + 46 * u, y + 22 * u + ns * 1.2 + 4 * u, rs * 0.18); }
 }
 
+// End card: the client's logo, a kicker, the title of the full video and a chip, centred on the style's background.
+function drawEndcard(ctx, W, H, g, T, u, lt, media, hitFn) {
+  ctx.fillStyle = T.paper; ctx.fillRect(0, 0, W, H);
+  const a = i => clamp((lt - 0.07 * i) / 0.28, 0, 1), maxW = W * 0.88, cx = W / 2;
+  const face = s => `${T.hw} ${s}px ${T.serif}`;
+  const fit = (txt, s) => { ctx.font = face(s); const w = ctx.measureText(txt).width; return w > maxW ? s * maxW / w : s; };
+  const mw = media ? (media.naturalWidth || media.videoWidth || 0) : 0, mh = media ? (media.naturalHeight || media.videoHeight || 0) : 0;
+  const lw = mw ? 380 * u : 0, lh = mw ? lw * mh / mw : 0;
+  const clean = v => String(v || '').replace(/\*/g, '').trim(), kicker = clean(g.kicker), chip = clean(g.button);
+  let lines = String(g.headline || '').replace(/\*/g, '').split('\n').map(s => s.trim()).filter(Boolean);
+  let ts = 74 * u;
+  if (lines.length === 1) { // one long line: wrap it
+    ctx.font = face(ts); const words = lines[0].split(/\s+/); lines = []; let cur = '';
+    for (const w of words) { const t = cur ? cur + ' ' + w : w; if (cur && ctx.measureText(t).width > maxW) { lines.push(cur); cur = w; } else cur = t; }
+    if (cur) lines.push(cur);
+  }
+  for (const l of lines) ts = Math.min(ts, fit(l, ts));
+  const ks = kicker ? fit(kicker, 96 * u) : 0, cs = chip ? fit(chip, 52 * u) : 0, chipH = cs * 1.7;
+  const total = (lh ? lh + 70 * u : 0) + (ks ? ks * 1.3 : 0) + lines.length * ts * 1.2 + (cs ? 44 * u + chipH : 0);
+  let y = H * 0.47 - total / 2; const top = y;
+  const row = (i, fn) => { const v = a(i); if (v <= 0) return; ctx.save(); ctx.globalAlpha = v; ctx.translate(0, (1 - easeOut(v)) * 16 * u); fn(); ctx.restore(); };
+  const text = (txt, s, yy, fill) => { ctx.font = face(s); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round'; ctx.lineWidth = s * 0.16; ctx.strokeStyle = '#000'; ctx.strokeText(txt, cx, yy); ctx.fillStyle = fill; ctx.fillText(txt, cx, yy); };
+  if (lh) { row(0, () => ctx.drawImage(media, cx - lw / 2, y, lw, lh)); y += lh + 70 * u; }
+  if (ks) { row(1, () => text(kicker, ks, y + ks * 0.6, T.accent)); y += ks * 1.3; }
+  lines.forEach((l, i) => { const yy = y + ts * 0.6; row(2, () => text(l, ts, yy, T.accent2 || T.ink)); y += ts * 1.2; });
+  if (cs) {
+    y += 44 * u; ctx.font = face(cs); const bw = ctx.measureText(chip).width + cs * 1.3, yy = y;
+    row(3, () => { ctx.fillStyle = T.accent; rr(ctx, cx - bw / 2, yy, bw, chipH, 10 * u); ctx.fill(); ctx.font = face(cs); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = T.paper; ctx.fillText(chip, cx, yy + chipH * 0.54); });
+    y += chipH;
+  }
+  hitFn?.(cx - maxW / 2, top, maxW, y - top);
+}
+
 // "Ink block" captions: white caps on a black block (the house caption look). Returns the block's box.
 export function drawBlockCaption(ctx, W, H, text, lt, T, pos = {}) {
   const u = Math.min(W, H) / 1080;
@@ -611,11 +647,11 @@ export function drawBlockCaption(ctx, W, H, text, lt, T, pos = {}) {
   ctx.font = `${C.weight} ${fs}px ${C.font}`;
   let tw = ctx.measureText(line).width;
   if (tw > maxW - fs) { fs *= (maxW - fs) / tw; ctx.font = `${C.weight} ${fs}px ${C.font}`; tw = ctx.measureText(line).width; }
-  const cx = (pos.capX ?? 0.5) * W, cy = (pos.capY ?? (W > H ? 0.86 : 0.76)) * H;
+  const cx = (pos.capX ?? 0.5) * W, cy = (pos.capY ?? C.y ?? (W > H ? 0.86 : 0.76)) * H;
   const bw = tw + fs * (C.shape === 'pill' ? 1.3 : 0.9), bh = fs * 1.45;
   ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
   if (C.shape === 'outline') {
-    ctx.lineJoin = 'round'; ctx.lineWidth = fs * 0.2; ctx.strokeStyle = C.bg; ctx.strokeText(line, cx, cy + fs * 0.04);
+    ctx.lineJoin = 'round'; ctx.lineWidth = fs * (C.stroke || 0.2); ctx.strokeStyle = C.bg; ctx.strokeText(line, cx, cy + fs * 0.04);
   } else {
     ctx.fillStyle = C.bg; rr(ctx, cx - bw / 2, cy - bh / 2, bw, bh, C.shape === 'pill' ? bh / 2 : (T?.r ? Math.min(T.r, 14) * u : 0)); ctx.fill();
   }

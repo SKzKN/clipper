@@ -228,7 +228,8 @@ export function drawScene(ctx, W, H, c, lt, p) {
 export function drawTitle(ctx, W, H, c, lt, p) {
   const tx = c.text || {}; const u = Math.min(W, H) / 1080; const d = c.duration;
   const st = STYLES[p.settings.style] || STYLES.dreamy;
-  const fs = (tx.size || 72) * u;
+  const kt = st.kit?.title || null; // a client style can set how every title looks (colour, outline)
+  const fs = (tx.size || kt?.size || 72) * u;
   const anim = tx.anim || 'pop';
   const ain = clamp(lt / 0.3, 0, 1), aout = clamp((d - lt) / 0.25, 0, 1);
   let alpha = anim === 'none' ? 1 : Math.min(ain, aout), sc = 1, dx = 0;
@@ -239,22 +240,31 @@ export function drawTitle(ctx, W, H, c, lt, p) {
   const font = tx.font || st.font;
   ctx.save();
   ctx.globalAlpha = alpha;
-  ctx.font = `${tx.weight || 800} ${fs}px ${font}`;
+  ctx.font = `${tx.weight || kt?.weight || 800} ${fs}px ${font}`;
   ctx.textBaseline = 'middle';
+  const lead = fs * (tx.leading || kt?.leading || 1.15);
   const lower = tx.layout === 'lower';
   const x = lower ? W * 0.07 : W / 2, y = (tx.y ?? (lower ? 0.82 : 0.2)) * H;
   ctx.translate(x + dx, y); ctx.scale(sc, sc);
   ctx.textAlign = lower ? 'left' : 'center';
   const lines = content.split('\n');
   const lw = Math.max(...lines.map(l => ctx.measureText(l).width));
-  { const pad = fs * 0.45, h = lines.length * fs * 1.15 + pad; hit('title', c, (lower ? x - pad : x - lw / 2 - pad) + dx, y - h / 2, lw + pad * 2, h, content); }
+  { const pad = fs * 0.45, h = lines.length * lead + pad; hit('title', c, (lower ? x - pad : x - lw / 2 - pad) + dx, y - h / 2, lw + pad * 2, h, content); }
   if (tx.bg && tx.bg !== 'none') {
-    const pad = fs * 0.45, h = lines.length * fs * 1.15 + pad;
+    const pad = fs * 0.45, h = lines.length * lead + pad;
     ctx.fillStyle = tx.bgColor || (lower ? st.accent : 'rgba(0,0,0,.55)');
     ctx.beginPath(); ctx.roundRect(lower ? -pad : -lw / 2 - pad, -h / 2, lw + pad * 2, h, tx.bg === 'pill' ? h / 2 : fs * 0.18); ctx.fill();
-  } else { ctx.shadowColor = 'rgba(0,0,0,.5)'; ctx.shadowBlur = 20 * u; }
-  ctx.fillStyle = tx.color || '#ffffff';
-  lines.forEach((l, i) => ctx.fillText(l, 0, (i - (lines.length - 1) / 2) * fs * 1.15));
+  } else {
+    ctx.shadowColor = 'rgba(0,0,0,.5)'; ctx.shadowBlur = 20 * u;
+    const oc = tx.outline ?? kt?.outline, ow = (tx.outlineWidth ?? kt?.width ?? 0) * u;
+    if (oc && oc !== 'none' && ow > 0) {
+      ctx.lineJoin = 'round'; ctx.lineWidth = ow; ctx.strokeStyle = oc;
+      lines.forEach((l, i) => ctx.strokeText(l, 0, (i - (lines.length - 1) / 2) * lead));
+      ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0;
+    }
+  }
+  ctx.fillStyle = tx.color || kt?.color || '#ffffff';
+  lines.forEach((l, i) => ctx.fillText(l, 0, (i - (lines.length - 1) / 2) * lead));
   ctx.restore();
 }
 
@@ -302,6 +312,23 @@ function drawCover(ctx, src, sw, sh, W, H) {
   if (!sw || !sh) return;
   const s = Math.max(W / sw, H / sh);
   ctx.drawImage(src, (W - sw * s) / 2, (H - sh * s) / 2, sw * s, sh * s);
+}
+// A client style can show footage in a card over a blurred, dimmed copy of itself (kit.stage). crop = the part of the
+// source shown in the card, as fractions [x, y, w, h]; without one the middle of the picture is used.
+function drawStaged(ctx, src, sw, sh, W, H, stage, crop, small) {
+  if (!sw || !sh) return;
+  const u = Math.min(W, H) / 1080;
+  const sc = small._ctx; sc.clearRect(0, 0, small.width, small.height); drawCover(sc, src, sw, sh, small.width, small.height);
+  ctx.save(); ctx.fillStyle = stage.tint || '#0E1116'; ctx.fillRect(0, 0, W, H);
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high'; ctx.globalAlpha = 1 - (stage.strength ?? 0.5); ctx.filter = `blur(${Math.round(14 * u)}px)`;
+  ctx.drawImage(small, -W * 0.04, -H * 0.04, W * 1.08, H * 1.08); // a little oversize: blurred edges would show the tint
+  ctx.filter = 'none'; ctx.globalAlpha = 1; ctx.fillStyle = `rgba(0,0,0,${stage.dim})`; ctx.fillRect(0, 0, W, H); ctx.restore();
+  const x = stage.card[0] * W, y = stage.card[1] * H, w = stage.card[2] * W, h = stage.card[3] * H, ar = w / h, r = stage.radius * u;
+  let px = 0, py = 0, pw = sw, ph = sh;
+  if (Array.isArray(crop) && crop.length === 4 && crop[2] > 0 && crop[3] > 0) { px = crop[0] * sw; py = crop[1] * sh; pw = Math.min(crop[2] * sw, sw - px); ph = Math.min(crop[3] * sh, sh - py); }
+  if (pw / ph > ar) { const nw = ph * ar; px += (pw - nw) / 2; pw = nw; } else { const nh = pw / ar; py += (ph - nh) / 2; ph = nh; }
+  ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.5)'; ctx.shadowBlur = 40 * u; ctx.shadowOffsetY = 12 * u; ctx.fillStyle = '#000'; ctx.beginPath(); ctx.roundRect(x, y, w, h, r); ctx.fill(); ctx.restore();
+  ctx.save(); ctx.beginPath(); ctx.roundRect(x, y, w, h, r); ctx.clip(); ctx.drawImage(src, px, py, pw, ph, x, y, w, h); ctx.restore();
 }
 function drawOffline(ctx, W, H, name) {
   ctx.fillStyle = '#5a0f12'; ctx.fillRect(0, 0, W, H);
@@ -583,18 +610,20 @@ export class Engine {
         lc.translate(W / 2 + px, H / 2); lc.scale(z, z); lc.translate(-W / 2, -H / 2);
       }
       const media = mediaOf(this.p, c.mediaId);
+      const stage = STYLES[this.p.settings.style]?.kit?.stage;
+      const put = (el, w, h) => stage ? drawStaged(lc, el, w, h, W, H, stage, c.crop, this.layer('S', 54, 96)) : drawCover(lc, el, w, h, W, H);
       if (!mediaURL[c.mediaId]) drawOffline(lc, W, H, media?.name);
       else if (c.type === 'image') {
         let img = this.imgs[c.mediaId];
         if (!img) { img = this.imgs[c.mediaId] = new Image(); img.onload = () => this.draw(); img.src = mediaURL[c.mediaId]; }
-        if (img.complete) drawCover(lc, img, img.naturalWidth, img.naturalHeight, W, H);
+        if (img.complete) put(img, img.naturalWidth, img.naturalHeight);
       } else {
         const rec = this.elFor(c);
-        if (rec && rec.el.readyState >= 2) { drawCover(lc, rec.el, rec.el.videoWidth, rec.el.videoHeight, W, H); (this._held ||= {})[c.trackId] = rec.el; }
+        if (rec && rec.el.readyState >= 2) { put(rec.el, rec.el.videoWidth, rec.el.videoHeight); (this._held ||= {})[c.trackId] = rec.el; }
         else {
           // not decoded yet: hold the last frame shown on this track rather than flashing black
           const held = this._held?.[c.trackId];
-          if (held && held.readyState >= 2) drawCover(lc, held, held.videoWidth, held.videoHeight, W, H);
+          if (held && held.readyState >= 2) put(held, held.videoWidth, held.videoHeight);
           else { lc.fillStyle = '#111'; lc.fillRect(0, 0, W, H); }
         }
       }

@@ -58,8 +58,14 @@ export function syncCaptions(p) {
     if (!segs?.length) continue;
     const sp = c.speed || 1, a = c.in || 0, b = a + c.duration * sp;
     const toT = t => c.start + (t - a) / sp;
+    const lined = !!mediaOf(p, c.mediaId).transcript.lined; // segments are finished caption lines (an imported edit): show them as they are
     for (const seg of segs) {
       if (seg.end <= a || seg.start >= b) continue;
+      if (lined) {
+        const s0 = Math.max(a, seg.start), s1 = Math.min(b, seg.end), text = String(seg.text || '').trim();
+        if (text && s1 - s0 >= 0.08 && s1 - s0 >= (seg.end - seg.start) * 0.5) p.clips.push(makeClip('caption', ct.id, toT(s0), Math.max(1 / 30, (s1 - s0) / sp), { name: text, text: { content: text }, auto: true }));
+        continue;
+      }
       const words = String(seg.text).split(/\s+/).filter(Boolean);
       if (!words.length) continue;
       // time each word by its length within the segment, then group 3 words per caption (breaking after punctuation)

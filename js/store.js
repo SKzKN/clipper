@@ -169,7 +169,7 @@ export function listProjects() {
 }
 export function allLocalProjects() { return readIndex(); }
 function writeIndex(list) { localStorage.setItem(IDX, JSON.stringify(list)); }
-const indexEntry = p => ({ id: p.id, name: p.name, updatedAt: p.updatedAt, aspect: p.settings.aspect, thumb: p.thumb || null, owner: p.owner || null });
+const indexEntry = p => ({ id: p.id, name: p.name, updatedAt: p.updatedAt, aspect: p.settings.aspect, thumb: p.thumb || null, owner: p.owner || null, folder: p.folder || null });
 
 // Several tabs can hold the same project. A tab only writes when it has changes of its own, so an
 // old tab left open can never put its stale copy over newer work saved elsewhere.
