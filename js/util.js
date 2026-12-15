@@ -84,3 +84,14 @@ export function hexToRgb(hex) {
 // The Z mark (assets/zhorts-mark.svg is 356 by 384). `size` is its height in px.
 export const LOGO_SVG = (size = 26) => `<img class="zlogo" src="assets/zhorts-mark.svg" alt="" width="${Math.round(size * 356 / 384)}" height="${size}" style="display:block;flex:none">`;
 export const WORDMARK = `<span class="wordmark">Zhorts</span>`;
+
+// The fonts video styles draw with load without blocking the page (index.html, #video-fonts). Anything that draws
+// a still frame once (thumbnails, scene cards) waits for this first, so it isn't drawn in a fallback font.
+let fontsP = null;
+export function videoFontsReady() {
+  return fontsP ||= new Promise(r => {
+    const l = document.getElementById('video-fonts');
+    if (!l || l.media === 'all') return r();
+    l.addEventListener('load', r); l.addEventListener('error', r); setTimeout(r, 4000);
+  }).then(() => document.fonts?.ready);
+}

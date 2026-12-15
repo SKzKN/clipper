@@ -4,7 +4,6 @@ import { aiSettings } from './ai.js';
 import { EDITOR_MODELS, DEFAULT_EDITOR, PIPELINES } from './config.js';
 import { LIBRARY } from './style-library.js';
 import { serverAIAvailable } from './cloud.js';
-import { FORMATS, exportTimeline, exportMusic, exportProjectFile, renderVideo, pickMime } from './export.js';
 import { engine } from './engine.js';
 import { S } from './store.js';
 
@@ -101,8 +100,10 @@ export function dropdown(anchor, html, { align = 'right', onMount } = {}) {
   return d;
 }
 
-export function exportMenu(anchor, { onStudio } = {}) {
+// export.js loads on first use: only the editors need it.
+export async function exportMenu(anchor, { onStudio } = {}) {
   const p = S.project;
+  const { FORMATS, exportTimeline, exportMusic, exportProjectFile, pickMime } = await import('./export.js');
   const fmt = pickMime().includes('mp4') ? 'MP4' : 'WebM';
   dropdown(anchor, `
     <div class="it" data-x="render">${I.film}<div>Render video<small>${fmt} · full resolution with music</small></div></div>
@@ -127,8 +128,9 @@ export function exportMenu(anchor, { onStudio } = {}) {
   });
 }
 
-export function renderDialog({ scale = 1, bitrate = 12e6, name } = {}) {
+export async function renderDialog({ scale = 1, bitrate = 12e6, name } = {}) {
   const p = S.project;
+  const { renderVideo } = await import('./export.js');
   if (engine.duration() <= 0) return toast('Nothing to render yet', 'error');
   let job;
   const close = modal(`

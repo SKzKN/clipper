@@ -3,14 +3,20 @@ import { S, loadProject, hydrateMedia, saveProjectNow, isDirty } from './store.j
 import { engine } from './engine.js';
 import { mountLanding, mountTemplates } from './landing.js';
 import { mountCreators, mountEditors, mountPricing } from './marketing.js';
-import { mountLegal } from './legal.js';
-import { mountVibe } from './vibe.js';
-import { mountStudio } from './studio.js';
+import { applyMeta, routeOfPath } from './seo.js';
 import { toast } from './util.js';
 import { initCloud, cloudEnabled, user, onAuthChange, rememberAfterLogin, passwordResetPending } from './cloud.js';
 import { mountLogin } from './login.js';
-import { mountImport, mountClaim } from './handoff.js';
 import { mountDashboard } from './dashboard.js';
+
+// The editors, hand-off and legal pages load only when someone opens them, so the home page downloads less.
+const lazy = { vibe: () => import('./vibe.js'), studio: () => import('./studio.js'), handoff: () => import('./handoff.js'), legal: () => import('./legal.js') };
+
+// A public page opened at its own address (zhorts.pro/youtube/, see js/seo.js) shows that route.
+{
+  const r = !location.hash && routeOfPath(location.pathname);
+  if (r) history.replaceState(null, '', '/#' + r);
+}
 
 const app = document.getElementById('app');
 let dispose = null;
@@ -33,7 +39,9 @@ const nav = {
   vibe: () => { location.hash = '#/p/' + S.project.id; },
 };
 
+let routing = 0;
 async function route() {
+  const ticket = ++routing; // a newer route() started while this one waited for a module: let it win
   const h = location.hash.replace(/^#/, '') || '/';
   dispose?.(); dispose = null;
   document.querySelectorAll('.dropdown').forEach(d => d.remove());
@@ -56,17 +64,23 @@ async function route() {
   if ((m = h.match(/^\/p\/([\w-]+)/))) {
     const p = await openProject(m[1]);
     if (!p) { toast('Project not found', 'error'); return nav.home(); }
+    const { mountVibe } = await lazy.vibe();
+    if (ticket !== routing) return;
     document.title = `${p.name} — Zhorts`;
     dispose = mountVibe(app, { home: nav.home, studio: () => nav.studio() });
   } else if ((m = h.match(/^\/studio\/([\w-]+)(?:\/(\w+))?/))) {
     const p = await openProject(m[1]);
     if (!p) { toast('Project not found', 'error'); return nav.home(); }
+    const { mountStudio } = await lazy.studio();
+    if (ticket !== routing) return;
     document.title = `${p.name} — Zhorts Studio`;
     dispose = mountStudio(app, { home: nav.home, vibe: nav.vibe, page: m[2] || 'edit' });
   } else {
     if (S.project) { saveProjectNow(S.project); engine.pause(); }
     const page = h.split(/[?#]/)[0];
     if ((m = page.match(/^\/claim\/([\w-]+)$/))) {
+      const { mountClaim } = await lazy.handoff();
+      if (ticket !== routing) return;
       document.title = 'Your videos — Zhorts';
       dispose = mountClaim(app, { id: m[1], home: nav.home });
     } else if (page === '/templates') {
@@ -76,22 +90,26 @@ async function route() {
       document.title = 'Projects — Zhorts';
       dispose = mountDashboard(app, { open: nav.open });
     } else if (page === '/import') {
+      const { mountImport } = await lazy.handoff();
+      if (ticket !== routing) return;
       document.title = 'Import — Zhorts';
       dispose = mountImport(app, { home: nav.home, src: new URLSearchParams(h.split('?')[1] || '').get('src') });
     } else if (page === '/youtube') {
-      document.title = 'Zhorts — Turn your YouTube videos into Shorts';
+      applyMeta('/youtube');
       dispose = mountCreators(app);
     } else if (page === '/editors') {
-      document.title = 'Zhorts for video editors — Don\'t just edit. Vibe edit.';
+      applyMeta('/editors');
       dispose = mountEditors(app);
     } else if (page === '/privacy' || page === '/terms') {
-      document.title = (page === '/terms' ? 'Terms of Service' : 'Privacy Policy') + ' — Zhorts';
+      const { mountLegal } = await lazy.legal();
+      if (ticket !== routing) return;
+      applyMeta(page);
       dispose = mountLegal(app, page.slice(1));
     } else if (page === '/pricing') {
-      document.title = 'Pricing — Zhorts';
+      applyMeta('/pricing');
       dispose = mountPricing(app);
     } else {
-      document.title = 'Zhorts — Vibe edit your next video';
+      applyMeta('/');
       dispose = mountLanding(app, { open: nav.open });
     }
   }

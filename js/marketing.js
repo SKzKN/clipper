@@ -1,5 +1,5 @@
 // Footer pages: #/youtube (YouTube creators), #/editors (video editors), #/pricing. Also the shared header/footer.
-import { LOGO_SVG, WORDMARK, esc, toast, $ } from './util.js';
+import { LOGO_SVG, WORDMARK, esc, toast, $, videoFontsReady } from './util.js';
 import { newProject, saveProjectNow, importFile, STYLES } from './store.js';
 import { I, dropdown } from './ui.js';
 import { cloudEnabled, user, signOut, creditsNow, refreshCredits, fmtCredits } from './cloud.js';
@@ -168,7 +168,7 @@ function livePreviews(root, onFrame) {
     const s = (now - t0) / 1000;
     for (const it of visible) { eng.p = it.p; const t = (s + it.off) % it.dur; eng.renderFrame(it.ctx, it.c.width, it.c.height, t); onFrame?.(it, t); }
   };
-  (document.fonts?.ready || Promise.resolve()).then(() => { raf = requestAnimationFrame(tick); });
+  videoFontsReady().then(() => { raf = requestAnimationFrame(tick); });
   return () => { cancelAnimationFrame(raf); io.disconnect(); };
 }
 const phone = (key, label, color, tag) => `<figure class="z-phone"><div class="tag z-num"><i aria-hidden="true" style="background:${color}"></i><span>${tag}</span></div><div class="frame"><canvas data-live="${key}" width="270" height="480"></canvas></div><figcaption>${label}</figcaption></figure>`;

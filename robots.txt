@@ -1,0 +1,4 @@
+User-agent: *
+Disallow: /runs.html
+Disallow: /styles.html
+Sitemap: https://zhorts.pro/sitemap.xml
