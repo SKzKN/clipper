@@ -6,7 +6,7 @@ import { EDITOR_MODELS, DEFAULT_EDITOR, routeFor } from './config.js';
 import { STYLES, LOOKS, MOODS, TRANSITIONS, CAPTION_STYLES, ASPECTS, makeClip, scenes, mainTrack, roleTrack, reflowMain, end, timelineDuration, clipsOn, mediaOf, mediaURL, listKits, kitById, saveKit, registerKit, adoptStyle } from './store.js';
 import { LIBRARY, libraryKit, fromLibrary } from './style-library.js';
 import { clamp, snapFrame, uid } from './util.js';
-import { GRAPHIC_KINDS, FONTS } from './graphics.js';
+import { GRAPHIC_KINDS, FONTS, normalizeKit } from './graphics.js';
 
 // ---------------------------------------------------------------- helpers
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
@@ -552,8 +552,21 @@ export function applyOps(p, ops, ctx = {}) {
           const tt = roleTrack(p, 'titles'); const s = o.index ? at(o.index) : null;
           const start = o.start ?? (s ? s.start : 0); const dur = o.duration ?? (s ? s.duration : Math.min(4, timelineDuration(p) || 4));
           const pos = o.position || 'top';
-          p.clips.push(makeClip('title', tt.id, start, dur, { name: o.text.slice(0, 30), text: { content: o.text, size: pos === 'lower' ? 54 : 78, y: pos === 'bottom' ? 0.86 : pos === 'center' ? 0.5 : pos === 'lower' ? 0.82 : 0.14, anim: pos === 'lower' ? 'slide' : 'pop', bg: pos === 'lower' ? 'box' : 'pill', layout: pos === 'lower' ? 'lower' : 'center', color: '#ffffff' } }));
+          // where the style sets the titles (a client look), a new title looks like the ones already there
+          const like = pos === 'top' && kitOf(p)?.title ? titlesOf(p)[0] : null;
+          const text = like ? { ...like.text, content: o.text }
+            : { content: o.text, size: pos === 'lower' ? 54 : 78, y: pos === 'bottom' ? 0.86 : pos === 'center' ? 0.5 : pos === 'lower' ? 0.82 : 0.14, anim: pos === 'lower' ? 'slide' : 'pop', bg: pos === 'lower' ? 'box' : 'pill', layout: pos === 'lower' ? 'lower' : 'center', color: '#ffffff' };
+          p.clips.push(makeClip('title', tt.id, start, dur, { name: o.text.slice(0, 30), text }));
           log.push(`Added ${pos === 'lower' ? 'a lower third' : 'a title'} “${o.text}”`); break;
+        }
+        case 'edit_title': {
+          const all = titlesOf(p), n = o.n | 0, t = all[n - 1];
+          if (!t) break;
+          const flat = x => String(x).replace(/\s*\n\s*/g, ' / ');
+          if (o.remove) { p.clips = p.clips.filter(c => c !== t); log.push(`Removed the title “${flat(t.text.content)}”`); break; }
+          const text = String(o.text ?? '').trim(); if (!text || text === t.text.content) break;
+          const was = t.text.content; t.text.content = text; t.name = flat(text).slice(0, 30);
+          log.push(`Changed the title “${flat(was)}” to “${flat(text)}”`); break;
         }
         case 'remove_titles': p.clips = p.clips.filter(c => c.type !== 'title'); log.push('Removed title overlays'); break;
         case 'rename': p.name = String(o.name).slice(0, 60); log.push(`Renamed the project to “${p.name}”`); break;
@@ -619,6 +632,24 @@ export function applyOps(p, ops, ctx = {}) {
             : `Designed a new style for ${k.client || 'this creator'}: “${k.name}”${libraryKit(k.base) ? ` (built on ${libraryKit(k.base).name})` : ''} — ${k.fonts.head} + ${k.fonts.body}, ${k.colors.bg} / ${k.colors.ink} / ${k.colors.accent}, ${k.texture} ${k.corners ? 'rounded' : 'square'} surfaces, ${k.caption.shape} captions${k.progress.on ? ', progress bar' + (k.progress.icon ? ' ' + k.progress.icon : '') : ''} (saved for their next videos)`);
           void st; break;
         }
+        case 'adjust_style': {
+          const cur = kitOf(p); if (!cur) break;
+          const ch = o.kit || o.changes || o, next = { ...cur };
+          for (const part of STYLE_PARTS) {
+            const v = ch[part]; if (!v || typeof v !== 'object' || Array.isArray(v) || !cur[part]) continue;
+            const { card, paper, ...rest } = v; void card; void paper; // the layout of a look is not up for a tweak
+            next[part] = { ...cur[part], ...rest };
+          }
+          const k = normalizeKit({ ...next, id: 'kit_' + Math.random().toString(36).slice(2, 10) });
+          const said = [];
+          for (const part of STYLE_PARTS) for (const key of Object.keys(k[part] || {}))
+            if (!(part === 'stage' && key === 'tint') && JSON.stringify(k[part][key]) !== JSON.stringify(cur[part]?.[key])) said.push(`${PART_WORDS[part + '.' + key] || part + ' ' + key} → ${k[part][key]}`);
+          if (!said.length) break;
+          k.created = cur.created; if (cur.library) k.library = cur.library;
+          p.kit = k; p.settings.style = k.id; registerKit(k);
+          if (ch.colors?.accent) delete p.settings.brandColor;
+          log.push(`Adjusted the style “${k.name}”: ${said.join(', ')}`); break;
+        }
         case 'brand': {
           if (o.color === null || o.color === '') { delete p.settings.brandColor; log.push('Back to the style\'s own accent colour'); }
           else if (/^#[0-9a-f]{6}$/i.test(o.color)) { p.settings.brandColor = o.color; log.push(`Brand accent colour ${o.color}`); }
@@ -668,6 +699,8 @@ const OPS_DOC = `Operations (each item: {"op": name, "args_json": "<JSON object 
 - design_style {base?, kit:{name, client, keywords:[…], why, colors:{bg, bg2, ink, accent, accent2, card, muted}, fonts:{head, body, label}, upper, corners (0–40 px), texture: dots|grid|lines|plain|noise|gradient, rail, frame, caption:{shape: block|pill|outline, bg, text, case: upper|sentence, font?}, progress:{on, icon?}, music: none|${Object.keys(MOODS).join('|')}, direction?}} — design a NEW house style for this client and switch the project to it (saved to their library). Fonts must come from: ${Object.keys(FONTS).join(', ')}.
 - use_style {id} — switch to a style saved earlier (saved_styles[].id), or to a style_library entry unchanged when the user asks for it by name
   · design_style with base = a style_library id starts from that library style: kit then holds ONLY name, client, keywords, why and what you change (usually colors.accent, sometimes other colours, a font, progress.icon); everything else, including its editing direction, is inherited
+- edit_title {n, text} — reword ONE existing title (n = its number in titles[]), keeping its look, place and timing. Keep the same number of lines ("\\n" between lines) and about the same length per line. {n, remove: true} removes just that one. To change wording never use remove_titles + add_title.
+- adjust_style {colors?, fonts?, caption?, title?, stage?, end?} — change parts of the CURRENT style and keep everything else. current_style.parts lists what this style has and its values; send ONLY the fields that change, in the same shape: {"title":{"line2":"#1D4ED8"}} recolours the second title line, {"colors":{"bg":"#F4EFE6"}} the background, {"caption":{"text":"#0B3D91"}} the captions. Use it for every "make X blue", "change the colour", "another font", "bigger titles" request on a video that has a current_style. design_style is only for a whole new look.
 - rename {name}`;
 
 // The editing playbook: what the user's own edits taught (Pioneerlands shorts and long-form, client samples, reviews).
@@ -691,7 +724,9 @@ H. Spelling. Fix transcript mishearings of names, brands and numbers with fix_ca
 
 J. A style per client. Every client gets their OWN house style, designed the first time they bring a video — never a generic template, never Pioneerlands' look for someone else. When current_style is null and the project has footage: if a saved_styles entry clearly belongs to this same creator/brand (name, brand or topic matches the transcript or project), use_style it; otherwise start with design_style, then cut and add graphics in the same reply. Also design a new one when the user asks for a new look. Design like a brand designer, from evidence: the creator's name/brand/site/product said in the transcript or the request; footage_colors (the main colours sampled from their video, and from any logo or screenshot they attached — reuse their real brand colours, e.g. the colour of their logo, set, shirt or lighting, as accent/ink when they are strong); and their niche and tone. Think of how their audience's world looks: finance/news → editorial paper or a sober terminal; tech/AI → clean grid, mono labels, one electric accent; fitness/sport → bold condensed caps, high contrast; beauty/lifestyle → soft paper, serif or rounded sans, muted warm palette; kids/pets/fun → rounded corners, friendly rounded fonts, a playful progress icon (e.g. 🐕 for a dog trainer); luxury/real estate → dark bg, thin serif, gold/stone accent; education → calm, clear sans, numbered pages. Rules: ONE strong accent (+ an optional second), text colours with strong contrast, a heading font with character and a plain readable body font, a label font (mono or small caps sans), corners/texture that suit the brand. Captions must contrast with their footage. "why" = one sentence on the brand cues you used. Name the style after the client ("Mara Fit — Bold Court"). In your reply, tell the user in one line what the new style is based on. style_library lists 20 proven starting points (id, who it is for, the look): when one fits the client's niche, build on it — design_style {base:id, kit:{…}} — and make it theirs: their name, their real brand colour as accent (from footage_colors or a logo), and a font or progress icon change when it suits them; two clients must never end up with the same look. Design from scratch (no base) when none fits. media_library[].on_screen holds what a vision model saw in frames of the clip (who is on screen, where the face sits, free space, visible text/logos/colours, shot changes): use it to keep graphics and captions off faces (choose the layout and side with free space), to take the brand's real colours or logo colour for the style, and to place cutaways on shot changes; never claim to have seen more than it says. Once a project has a style, current_style.direction tells you how to edit in it (pace, which graphics to prefer, caption habits) — follow it for every later edit, whichever model you are.
 
-I. Reply. Describe only what your ops actually do (never mention graphics you did not add); the length you state is the sum of your ranges. Say briefly what you cut (the hook you chose and the length), which graphics you added and where, and any caveat (an opinion you labelled, a number you could not verify). Offer 1–2 other strong moments from the transcript as alternatives.`;
+I. Reply. Describe only what your ops actually do (never mention graphics you did not add); the length you state is the sum of your ranges. Say briefly what you cut (the hook you chose and the length), which graphics you added and where, and any caveat (an opinion you labelled, a number you could not verify). Offer 1–2 other strong moments from the transcript as alternatives.
+
+K. Finished videos. When the project already has titles or graphics and a current_style, it is a finished edit the user is tweaking: make the SMALLEST change that does what was asked and leave everything else exactly as it is. Wording of a title → edit_title. A colour, font or size → adjust_style. A misheard word in the captions → fix_caption (and edit_title too only if that word is also in a title). Do not recut (clip_ranges), remove or re-add titles, regenerate graphics or design a new style unless the user asks for exactly that. When one colour is used in several places (the same red on the second title line and on the end card: title.line2 and end.last), change every place for a request about the colour in general ("make the red blue"), and only the named place when they name one. Say in the reply exactly what changed, and nothing you did not do.`;
 
 // What was said in a clip, as "[start-end] text" lines (seconds in the source clip), capped to keep requests small.
 function transcriptOf(m) {
@@ -707,7 +742,7 @@ function projectSummary(p, ctx) {
   return JSON.stringify({
     name: p.name, settings: p.settings,
     scenes: scenes(p).map((c, i) => ({ n: i + 1, type: c.type, start: +c.start.toFixed(2), duration: +c.duration.toFixed(2), ...(c.scene ? { headline: c.scene.headline, sub: c.scene.sub, kicker: c.scene.kicker, voiceover: c.scene.voiceover, emoji: c.scene.emoji, layout: c.scene.layout } : { media: c.name, media_id: c.mediaId, source_start: +(c.in || 0).toFixed(2), source_end: +((c.in || 0) + c.duration * (c.speed || 1)).toFixed(2) }) })),
-    titles: p.clips.filter(c => c.type === 'title').map(c => ({ text: c.text.content, start: c.start, duration: c.duration })),
+    titles: titlesOf(p).map((c, i) => ({ n: i + 1, text: c.text.content, start: +c.start.toFixed(2), duration: +c.duration.toFixed(2) })),
     graphics: p.clips.filter(c => c.type === 'graphic').map(c => ({ at: +c.start.toFixed(2), duration: +c.duration.toFixed(2), ...c.graphic, ...(c.mediaId ? { media_id: c.mediaId } : {}) })),
     media_library: p.media.map(m => ({ id: m.id, name: m.name, type: m.type, duration: +(m.duration || 0).toFixed(1), ...(m.palette ? { footage_colors: m.palette } : {}), ...(m.vision?.text ? { on_screen: m.vision.text } : {}), ...transcriptOf(m) })),
     current_style: currentStyle(p),
@@ -732,7 +767,19 @@ const route = step => { if (step.startsWith('qa')) return routeFor(aiSettings.ge
 const HOUSE = {
   brief: { id: 'brief', name: 'Pioneerlands — Brief', client: 'Pioneerlands (Jo, pioneerlands.org, Pioneer Bonds)', keywords: ['pioneerlands', 'pioneer bonds', 'jo', 'investing', 'stocks', 'AI', 'markets', 'Warsaw', 'TalTech'] },
 };
-const currentStyle = p => { const k = p.kit || STYLES[p.settings.style]?.kit; return k ? { id: k.id, name: k.name, client: k.client, ...(k.direction ? { direction: k.direction } : {}) } : HOUSE[p.settings.style] || null; };
+const kitOf = p => p.kit || STYLES[p.settings.style]?.kit || null;
+const titlesOf = p => p.clips.filter(c => c.type === 'title').sort((a, b) => a.start - b.start);
+// The parts of a client style a small request may change (adjust_style), and what to call them in the log.
+const STYLE_PARTS = ['colors', 'fonts', 'caption', 'title', 'stage', 'end'];
+const PART_WORDS = { 'colors.bg': 'background', 'colors.bg2': 'second background', 'colors.ink': 'text colour', 'colors.accent': 'accent colour', 'colors.accent2': 'second accent', 'colors.card': 'card colour', 'colors.muted': 'grey text',
+  'fonts.head': 'heading font', 'fonts.body': 'body font', 'fonts.label': 'label font', 'caption.shape': 'caption shape', 'caption.text': 'caption colour', 'caption.bg': 'caption background', 'caption.upper': 'caption capitals', 'caption.font': 'caption font',
+  'title.color': 'title colour', 'title.line2': 'second title line', 'title.size': 'title size', 'title.outline': 'title outline', 'stage.tint': 'paper colour', 'stage.grid': 'grid lines', 'stage.borderColor': 'photo border', 'stage.tape': 'tape', 'stage.radius': 'photo corners',
+  'end.last': 'end card highlight', 'end.chip': 'end card button' };
+const styleParts = k => ({ colors: k.colors, fonts: k.fonts, caption: { shape: k.caption.shape, text: k.caption.text, bg: k.caption.bg, upper: k.caption.upper, font: k.caption.font },
+  ...(k.title ? { title: { color: k.title.color, line2: k.title.line2, size: k.title.size } } : {}),
+  ...(k.stage ? { stage: { grid: k.stage.grid, borderColor: k.stage.borderColor, tape: k.stage.tape, radius: k.stage.radius } } : {}),
+  ...(k.end ? { end: { last: k.end.last, chip: k.end.chip } } : {}) });
+const currentStyle = p => { const k = kitOf(p); return k ? { id: k.id, name: k.name, client: k.client, ...(k.direction ? { direction: k.direction } : {}), parts: styleParts(k) } : HOUSE[p.settings.style] || null; };
 
 // The main colours of a clip or image (a few frames), so the AI can design a style from the client's real look.
 // A few frames of a clip (or the image itself) as small JPEGs, with the time of each.
@@ -1202,7 +1249,7 @@ Reply with: "reply" — one or two friendly sentences to the user describing wha
     type: 'object', additionalProperties: false, required: ['reply', 'ops'],
     properties: {
       reply: { type: 'string' },
-      ops: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['op', 'args_json'], properties: { op: { type: 'string', enum: ['generate', 'set_style', 'set_aspect', 'update_scene', 'add_scene', 'remove_scene', 'duplicate_scene', 'move_scene', 'pacing', 'set_duration', 'captions', 'music', 'look', 'transitions', 'add_title', 'remove_titles', 'color', 'use_media', 'clip_ranges', 'rename', 'graphics', 'remove_graphics', 'fix_caption', 'brand', 'design_style', 'use_style'] }, args_json: { type: 'string' } } } },
+      ops: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['op', 'args_json'], properties: { op: { type: 'string', enum: ['generate', 'set_style', 'set_aspect', 'update_scene', 'add_scene', 'remove_scene', 'duplicate_scene', 'move_scene', 'pacing', 'set_duration', 'captions', 'music', 'look', 'transitions', 'add_title', 'remove_titles', 'color', 'use_media', 'clip_ranges', 'rename', 'graphics', 'remove_graphics', 'fix_caption', 'brand', 'design_style', 'use_style', 'edit_title', 'adjust_style'] }, args_json: { type: 'string' } } } },
     },
   };
   if (mode === 'server') {

@@ -42,7 +42,7 @@ export function mountVibe(root, { home, studio }) {
         <div class="chat-scroll" id="msgs"></div>
         <div class="composer-wrap">
           <div class="tx" id="tx"></div>
-          <div class="quick" id="quick">${SUGGESTIONS.map(s => `<button class="chip" data-q="${esc(s)}">${esc(s)}</button>`).join('')}</div>
+          <div class="quick" id="quick"></div>
           <div class="composer" id="composer">
             <div class="attach-list" id="atts"></div>
             <textarea id="input" rows="2" placeholder="Ask Zhorts…"></textarea>
@@ -87,6 +87,10 @@ export function mountVibe(root, { home, studio }) {
   // ---------- chat ----------
   const md = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\n/g, '<br>');
   function renderMsgs() {
+    if (!p.chat.length && finished()) {
+      msgs.innerHTML = `<div class="msg-ai"><div class="who">${LOGO_SVG(20)} Zhorts</div><p>This video is ready to watch: press play. If you want something changed, tell me here in plain words — a title, a caption word, a colour.</p><p style="color:var(--dim);font-size:13px">Try: “In the captions, "epoxi" should be "epoxy"”. Every change is saved as a version you can restore.</p></div>`;
+      return;
+    }
     if (!p.chat.length) {
       msgs.innerHTML = `<div class="msg-ai"><div class="who">${LOGO_SVG(20)} Zhorts</div><p>Hi! Describe the video you want — topic, length, vibe — or attach your clips with <b>+</b>. I’ll cut a first version, then we refine it together.</p><p style="color:var(--dim);font-size:13px">Try: “Make a 20s short about why sleep matters, energetic style”.</p></div>`;
       return;
@@ -174,7 +178,23 @@ export function mountVibe(root, { home, studio }) {
   input.addEventListener('input', () => { autosize(); updSend(); });
   input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); doSend(input.value); } });
   send.onclick = () => doSend(input.value);
-  $('#quick', root).onclick = e => { const b = e.target.closest('[data-q]'); if (b) doSend(b.dataset.q); };
+  // A finished video (footage with titles or graphics on it) gets small, safe suggestions that only fill the box;
+  // the "make me a video" ones would restyle or recut it in one click.
+  const finished = () => p.clips.some(c => c.type === 'video') && p.clips.some(c => c.type === 'title' || c.type === 'graphic');
+  const TWEAKS = [['Reword a title', 'Change the title "…" to "…"'], ['Fix a caption word', 'In the captions, "…" should be "…"'], ['Change a colour', 'Make the … colour …'], ['Bigger titles', 'Make the titles a bit bigger']];
+  let quickFor = null;
+  function renderQuick() {
+    const f = finished(); if (f === quickFor) return; quickFor = f;
+    $('#quick', root).innerHTML = f ? TWEAKS.map(([label, fill]) => `<button class="chip" data-fill="${esc(fill)}">${esc(label)}</button>`).join('')
+      : SUGGESTIONS.map(s => `<button class="chip" data-q="${esc(s)}">${esc(s)}</button>`).join('');
+  }
+  renderQuick();
+  $('#quick', root).onclick = e => {
+    const b = e.target.closest('[data-q],[data-fill]'); if (!b) return;
+    if (b.dataset.q) return doSend(b.dataset.q);
+    input.value = b.dataset.fill; autosize(); updSend(); input.focus();
+    const i = input.value.indexOf('…'); if (i >= 0) input.setSelectionRange(i, i + 1);
+  };
   function renderAtts() {
     $('#atts', root).innerHTML = (markup ? `<div class="attach markup-chip"><img src="${markup.img}"><span>${PEN} Scene ${markup.scene + 1}${markup.targets[0] ? ' · ' + KIND_LABEL[markup.targets[0].kind] : ''}</span><button data-rmmark title="Remove drawing">${I.x}</button></div>` : '') + pendingAtts.map(id => { const m = mediaOf(p, id); return m ? `<div class="attach">${m.thumb ? `<img src="${m.thumb}">` : `<div class="ph">${m.type === 'audio' ? '♪' : '▶'}</div>`}<span>${esc(m.name)}</span><button data-rm="${id}">${I.x}</button></div>` : ''; }).join('');
     updSend();
@@ -463,7 +483,7 @@ export function mountVibe(root, { home, studio }) {
   const offTx = bus.on('transcript', renderTx);
   renderTx();
   ensureTranscripts(p);
-  const offChange = bus.on('change', () => { renderAll(); const s = $('#saved', root); s.textContent = 'Saving…'; setTimeout(() => (s.textContent = 'Auto-saved'), 600); });
+  const offChange = bus.on('change', () => { renderAll(); renderQuick(); const s = $('#saved', root); s.textContent = 'Saving…'; setTimeout(() => (s.textContent = 'Auto-saved'), 600); });
 
   const onKey = e => {
     if (e.target.closest('input,textarea,select')) return;
