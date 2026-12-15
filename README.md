@@ -10,7 +10,7 @@
 | `#/pricing` | Free, Creator, Pro, Teams. Plans differ only by AI credits; paid plans say "Coming soon" until billing exists |
 | `#/privacy`, `#/terms` | Privacy Policy and Terms (`js/legal.js`). Set `CONTACT_EMAIL` in `js/config.js` so they show a contact address |
 
-The YouTube, editors and pricing pages are linked only from the footer and share the home page's header.
+Each public page also has its own address (`/youtube/`, `/editors/`, `/pricing/`, `/privacy/`, `/terms/`) with its own title, description and share preview, for search engines and link previews. Those files, `sitemap.xml` and `robots.txt` are written by `node tools/build_pages.mjs` from `js/seo.js`: run it after changing a page's title or description, or the `<head>` of `index.html`.
 
 ## Editing
 
@@ -52,7 +52,7 @@ Login, cloud projects and the server-side AI editor run on Supabase. The connect
 | AI editor proxy (DeepSeek by default, Claude optional), billed in credits | `supabase/functions/ai` (JWT verification off; it checks the user itself) |
 
 Setup for a new Supabase project:
-1. Run `supabase/migrations/0001_zhorts.sql`, then `0002_credits.sql`, in the SQL Editor.
+1. Run `supabase/migrations/0001_zhorts.sql`, `0002_credits.sql`, `0003_handoffs.sql` and `0004_stale_holds.sql`, in that order, in the SQL Editor. `0004` refunds credits left on hold by an AI request that never finished; to also sweep them every 10 minutes, enable pg_cron and run the `cron.schedule` line at the end of that file.
 2. Authentication → URL Configuration: Site URL = where the site lives; add `<site>/**` to Redirect URLs (and `http://localhost:5178/**` for local work).
 3. Edge Functions: deploy `supabase/functions/ai`, turn off "Verify JWT with legacy secret", add the secret `DEEPSEEK_API_KEY`. Optional: `DEEPSEEK_MODEL` (default `deepseek-flash`), `CREDIT_MARGIN` (default 10), or `AI_PROVIDER=anthropic` + `ANTHROPIC_API_KEY` + `ANTHROPIC_INPUT_USD_PER_M` / `ANTHROPIC_OUTPUT_USD_PER_M` to use Claude instead (then set `SERVER_AI_NAME` in `js/config.js`).
 4. Put the project URL and publishable key in `js/config.js`.

@@ -1,5 +1,5 @@
 // The Lovable-style workspace: chat on the left, live video preview on the right.
-import { LOGO_SVG, esc, fmt, toast, $, bus, clamp, modal } from './util.js';
+import { LOGO_SVG, esc, fmt, toast, $, bus, clamp, modal, videoFontsReady } from './util.js';
 import { S, commit, undo, scenes, end, ASPECTS, STYLES, importFile, saveProject, snapshotOf, restoreSnapshot, mediaOf, canvasSize } from './store.js';
 import { engine, collectHits } from './engine.js';
 import { plan, applyOps, HELP, HELP_SHORT, SUGGESTIONS, aiSettings, finalize, claudeMode, aiName } from './ai.js';
@@ -504,7 +504,7 @@ export function mountVibe(root, { home, studio }) {
   addEventListener('keydown', onKey);
 
   renderMsgs(); renderAll(); setView('preview');
-  (document.fonts?.ready || Promise.resolve()).then(() => { engine.draw(); renderStrip(); });
+  videoFontsReady().then(() => { engine.draw(); renderStrip(); });
 
   // a prompt handed over from the landing page
   const pend = localStorage.getItem('zhorts.pending.' + p.id);

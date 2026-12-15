@@ -1,5 +1,5 @@
 // Landing page: hero prompt box, your projects, community templates
-import { esc, timeAgo, toast, $ } from './util.js';
+import { esc, timeAgo, toast, $, videoFontsReady } from './util.js';
 import { newProject, saveProjectNow, listProjects, importFile, ASPECTS, STYLES } from './store.js';
 import { I, openSettings } from './ui.js';
 import { LIBRARY, libraryKit } from './style-library.js';
@@ -67,7 +67,7 @@ function templateThumb(t) {
 }
 const PICK = 'zhorts.tpl'; // the template chosen on the Templates page, attached to the home prompt on arrival
 const tplCards = () => TEMPLATES.map((t, i) => `<div class="z-card" data-tpl="${i}" style="${cardBox(t.aspect)}" tabindex="0" role="button" aria-label="Use the ${esc(t.title)} template"><div class="z-thumb" id="tt${i}"></div><div><div class="t">${esc(t.title)}</div><div class="m"><span>${libraryKit(t.style)?.name || ''}</span><span class="z-num">${t.aspect}</span></div></div></div>`).join('');
-const drawTplThumbs = root => (document.fonts?.ready || Promise.resolve()).then(() => setTimeout(() => TEMPLATES.forEach((t, i) => { const el = $('#tt' + i, root); if (el) el.innerHTML = `<img src="${templateThumb(t)}" alt="">`; }), 30));
+const drawTplThumbs = root => videoFontsReady().then(() => setTimeout(() => TEMPLATES.forEach((t, i) => { const el = $('#tt' + i, root); if (el) el.innerHTML = `<img src="${templateThumb(t)}" alt="">`; }), 30));
 
 export function mountLanding(root, { open }) {
   const files = [];
@@ -198,7 +198,7 @@ ${signedIn ? '' : '<div class="z-glow" aria-hidden="true"></div>'}
   const attach = t => { pick(t); $('.z-home-main', root)?.scrollTo({ top: 0, behavior: 'smooth' }); ta.focus(); };
   tpl.onclick = e => { const c = e.target.closest('[data-tpl]'); if (c) attach(TEMPLATES[+c.dataset.tpl]); };
   const came = sessionStorage.getItem(PICK);
-  if (came !== null) { sessionStorage.removeItem(PICK); if (TEMPLATES[+came]) (document.fonts?.ready || Promise.resolve()).then(() => attach(TEMPLATES[+came])); }
+  if (came !== null) { sessionStorage.removeItem(PICK); if (TEMPLATES[+came]) videoFontsReady().then(() => attach(TEMPLATES[+came])); }
   return () => {};
 }
 
