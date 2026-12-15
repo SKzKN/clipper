@@ -18,10 +18,13 @@ export function headerHTML(active = '') {
   const links = isLoggedIn()
     ? `<a href="#/templates"${on('templates')}>Templates</a><a href="#/projects"${on('projects')}>Projects</a><a href="#/pricing"${on('pricing')}>Pricing</a>`
     : `<a href="#/" data-scroll="how">How it works</a><a href="#/youtube"${on('youtube')}>For YouTubers</a><a href="#/editors"${on('editors')}>For editors</a><a href="#/pricing"${on('pricing')}>Pricing</a>`;
+  // Phones hide the links and Log in from the bar, so they live in a menu instead.
+  const login = cloudEnabled && !user() ? `<a href="#/login" class="z-mnav-login">Log in</a>` : '';
   return `<nav class="z-nav">
       <a class="z-brand" href="#/" aria-label="Zhorts home">${LOGO_SVG(26)}${WORDMARK}</a>
       <div class="z-navlinks">${links}</div>
-      <div class="z-navright">${accountHTML()}</div>
+      <div class="z-navright">${accountHTML()}<button class="z-menu" type="button" aria-label="Menu" aria-expanded="false" aria-controls="z-mnav" data-menu><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button></div>
+      <div class="z-mnav" id="z-mnav" hidden>${links}${login}</div>
     </nav>`;
 }
 // Right side of the header: the account button when signed in, otherwise Log in and Get started.
@@ -52,6 +55,10 @@ export function bindHeader(root, { onStart } = {}) {
     else if ((location.hash.replace(/^#/, '') || '/') === '/') { if (!isLoggedIn()) location.hash = '#/login'; } // the section belongs to the other home view
     else { sessionStorage.setItem(SCROLL_KEY, id); location.hash = '#/'; }
   };
+  const menu = $('[data-menu]', root), mnav = $('#z-mnav', root);
+  const setMenu = open => { if (!menu || !mnav) return; mnav.hidden = !open; menu.setAttribute('aria-expanded', String(open)); };
+  if (menu) menu.onclick = () => setMenu(mnav.hidden);
+  mnav?.addEventListener('click', e => { if (e.target.closest('a')) setMenu(false); });
   root.querySelectorAll('[data-scroll]').forEach(a => (a.onclick = e => { e.preventDefault(); goSection(a.dataset.scroll); }));
   const acct = $('[data-account]', root);
   if (acct) acct.onclick = () => {
@@ -88,7 +95,7 @@ export function footerHTML() {
       <div><h4>Product</h4><a href="#/youtube">For YouTubers</a><a href="#/editors">For video editors</a><a href="#/pricing">Pricing</a><a href="#/" data-scroll="projects">Your projects</a></div>
       <div><h4>Exports</h4><a href="#/editors">DaVinci Resolve (.fcpxml)</a><a href="#/editors">Premiere Pro (.xml)</a><a href="#/editors">EDL and OpenTimelineIO</a><a href="#/youtube">MP4 for Shorts, TikTok, Reels</a></div>
     </div>
-    <div class="z-foot-bot">© 2026 Zhorts</div>
+    <div class="z-foot-bot"><span>© 2026 Zhorts</span><span class="z-foot-legal"><a href="#/privacy">Privacy</a><a href="#/terms">Terms</a></span></div>
   </footer>`;
 }
 // The aspect-ratio pill shows a small outlined rectangle in the chosen proportions.
@@ -104,17 +111,44 @@ const rowsHTML = items => `<div class="z-rows">${items.map(([h, p, extra]) => `<
 const LINK_IC = `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>`;
 
 // ------------------------------------------------------------------ live previews (real engine)
+// Each sample has a hand-written script, so the marketing pages never show the built-in engine's template lines.
+const sc = (headline, sub, voiceover, kicker = '', layout = 'center') => ({ headline, sub, voiceover, kicker, layout });
 const SAMPLES = {
-  podcast: { title: 'Podcast clip', prompt: 'Make a 15 second short about why most people quit the gym in January', style: 'lib_booth', aspect: '9:16' },
-  tutorial: { title: 'Tutorial', prompt: 'Make a 15 second short with 3 tips for better phone photos', style: 'lib_chalkboard', aspect: '9:16' },
-  vlog: { title: 'Vlog', prompt: 'Make a 15 second cinematic short about a sunrise hike in the Alps', style: 'lib_daily', aspect: '9:16' },
-  story: { title: 'Story', prompt: 'Make a 15 second documentary short about the history of the vinyl record', style: 'lib_broadsheet', aspect: '9:16' },
-  travel: { title: 'Travel', prompt: 'Cinematic travel recap about three days in Lisbon', style: 'lib_field_notes', aspect: '16:9' },
+  podcast: { title: 'Podcast clip', prompt: 'Make a 15 second short about why most people quit the gym in January', style: 'lib_booth', aspect: '9:16', scenes: [
+    sc('Why you quit the gym by *February*', '', 'Most people quit the gym by February. Here is why.', '', 'big'),
+    sc('You started too *big*', 'Five days a week from zero is a plan to burn out.', 'You started too big. Five days a week from zero is a plan to burn out.', '01'),
+    sc('Aim for *two* days', 'Two easy sessions you never skip beat five you dread.', 'Aim for two days. Two easy sessions you never skip beat five you dread.', '02'),
+    sc('Follow for *part two*', '', 'Follow for part two.', '', 'big'),
+  ] },
+  tutorial: { title: 'Tutorial', prompt: 'Make a 15 second short with 3 tips for better phone photos', style: 'lib_chalkboard', aspect: '9:16', scenes: [
+    sc('3 tips for better *phone photos*', '', 'Three tips for better phone photos.', '', 'big'),
+    sc('Wipe the *lens*', 'Pocket smudges make every shot look hazy.', 'Wipe the lens. Pocket smudges make every shot look hazy.', '01'),
+    sc('Tap to set *exposure*', 'Tap the brightest part, then slide down a little.', 'Tap to set exposure, then slide down a little.', '02'),
+    sc('Shoot at *golden hour*', 'The hour after sunrise does the editing for you.', 'Shoot at golden hour. It does the editing for you.', '03'),
+  ] },
+  vlog: { title: 'Vlog', prompt: 'Make a 15 second cinematic short about a sunrise hike in the Alps', style: 'lib_daily', aspect: '9:16', scenes: [
+    sc('4 a.m. *alarm*', '', 'Four a.m. alarm. Worth it.', '', 'big'),
+    sc('Headlamps *on*', 'Two hours up in the dark.', 'Headlamps on. Two hours up in the dark.', '01'),
+    sc('Then the *sun*', 'The whole valley turned gold.', 'Then the sun. The whole valley turned gold.', '02'),
+    sc('Would you *go*?', '', 'Would you go?', '', 'big'),
+  ] },
+  story: { title: 'Story', prompt: 'Make a 15 second documentary short about the history of the vinyl record', style: 'lib_broadsheet', aspect: '9:16', scenes: [
+    sc('The record that *refused* to die', '', 'The record that refused to die.', '', 'big'),
+    sc('1948: the *LP*', 'Columbia fits a whole album on one disc.', 'In 1948, Columbia fit a whole album on one disc.', '01'),
+    sc('1990s: *gone*', 'CDs push vinyl to the back of the shop.', 'By the nineties, CDs had pushed vinyl to the back of the shop.', '02'),
+    sc('Today: *back*', 'Vinyl outsells CDs again.', 'Today, vinyl outsells CDs again.', '03'),
+  ] },
+  travel: { title: 'Travel', prompt: 'Cinematic travel recap about three days in Lisbon', style: 'lib_field_notes', aspect: '16:9', scenes: [
+    sc('Three days in *Lisbon*', '', 'Three days in Lisbon.', '', 'big'),
+    sc('Tram *28*', 'Up through Alfama before the crowds.', 'Tram twenty-eight, up through Alfama before the crowds.', '01'),
+    sc('Pastéis at *Belém*', 'Still warm, with cinnamon.', 'Pastéis at Belém, still warm.', '02'),
+    sc('Sunset at the *miradouro*', '', 'And sunset at the miradouro.', '03', 'big'),
+  ] },
 };
 function buildSample(key) {
   const s = SAMPLES[key];
   const p = newProject(s.title); p.settings.style = s.style; p.settings.aspect = s.aspect;
-  applyOps(p, localPlan(p, s.prompt).ops.map(o => (o.op === 'generate' ? { ...o, style: s.style, aspect: s.aspect } : o)));
+  applyOps(p, localPlan(p, s.prompt).ops.map(o => (o.op === 'generate' ? { ...o, style: s.style, aspect: s.aspect, scenes: s.scenes || o.scenes } : o)));
   return p;
 }
 // One engine renders every preview canvas on the page; stops when the page unmounts.
@@ -172,7 +206,7 @@ export function mountCreators(root) {
     ${headerHTML('youtube')}
     <header class="z-hero yt">
       <h1 class="z-h1">Turn your YouTube videos into Shorts</h1>
-      <p class="z-lead">Paste a link and chat your way to vertical clips, each with a hook, captions and music.</p>
+      <p class="z-lead">Paste a link, add your copy of the video, then chat your way to a vertical Short with a hook, captions and music.</p>
       <div class="z-box-wrap">
         <div class="z-glow" aria-hidden="true"></div>
         <div class="z-ytbox z-flow" id="ytbox">
@@ -200,7 +234,7 @@ export function mountCreators(root) {
 
     <section class="z-wrap z-sec" style="padding-top:40px">
       <h2 class="z-h2">Your channel is already full of Shorts</h2>
-      <p class="z-sub">Every long video hides a dozen moments worth posting. Zhorts finds them and cuts each one as a vertical clip.</p>
+      <p class="z-sub">Every long video has moments worth posting. Turn each one into its own vertical Short, with the hook, captions and music done for you.</p>
       <div class="z-source z-num" aria-hidden="true">
         <div class="top"><span>your-video.mp4</span><span>14:32</span></div>
         <div class="bar"><i style="left:14%;width:10%;border-color:#FF4F8B;background:rgba(255,79,139,.36)"></i><i style="left:45%;width:9%;border-color:#FF8A3D;background:rgba(255,138,61,.36)"></i><i style="left:74%;width:11%;border-color:#5B8CFF;background:rgba(91,140,255,.36)"></i></div>
@@ -212,7 +246,7 @@ export function mountCreators(root) {
     <section class="z-wrap z-sec">
       <h2 class="z-h2 gap">From long video to Short in three steps</h2>
       <div class="z-steps3">
-        <div><span class="n">1</span><h3>Paste your link</h3><p>Drop in any video from your channel. Zhorts sets up a vertical 9:16 project around it.</p></div>
+        <div><span class="n">1</span><h3>Paste your link</h3><p>Paste a video from your channel and add your copy of the file. Zhorts sets up a vertical 9:16 project around it.</p></div>
         <div><span class="n">2</span><h3>Chat to make it yours</h3><p>Ask for changes like you’d text an editor.</p><div class="z-bubbles"><span>Make the hook punchier</span><span>Bold yellow captions</span><span>Cut it to 30 seconds</span></div></div>
         <div><span class="n">3</span><h3>Post everywhere</h3><p>Download a vertical MP4 ready for YouTube Shorts, TikTok and Instagram Reels.</p></div>
       </div>
@@ -262,7 +296,7 @@ export function mountCreators(root) {
 
     <section class="z-final">
       <h2>Your next Short is already filmed.</h2>
-      <p>Paste a link and see it in under a minute.</p>
+      <p>Paste a link, add your video, and get a first cut to refine.</p>
       <a class="zb primary lg" href="#" data-top>Paste a YouTube link</a>
     </section>
     ${footerHTML()}
@@ -469,57 +503,49 @@ export function mountEditors(root) {
 }
 
 // ================================================================== #/pricing
+// Only what the app really does today. Every plan has the same editor; plans differ by AI credits (credit_plans in
+// supabase/migrations/0002_credits.sql). Paid plans can't be bought yet, so they say so.
 const PLANS = [
-  { key: 'free', name: 'Free', blurb: 'Try vibe editing on your own videos.', m: 0, y: 0, cta: 'Start for free', feats: ['100 AI credits per month', '5 Shorts per month', '720p MP4 export', 'Chat editing + Studio', 'Zhorts watermark'] },
-  { key: 'creator', name: 'Creator', blurb: 'For YouTubers turning videos into Shorts every week.', m: 19, y: 15, cta: 'Get Creator', pop: true, feats: ['1,500 AI credits per month', '60 Shorts per month', '1080p export, no watermark', 'YouTube link import', 'All caption styles and looks', 'Unlimited projects', 'Version history'] },
-  { key: 'pro', name: 'Pro', blurb: 'For editors who vibe edit and finish in their NLE.', m: 39, y: 31, cta: 'Get Pro', feats: ['Everything in Creator', '3,100 AI credits per month', 'Unlimited Shorts', '4K export', 'Timeline export: Resolve, Premiere, EDL, OTIO', 'Priority AI and model choice', 'Music stem export'] },
-  { key: 'team', name: 'Teams', blurb: 'For agencies and channels with a crew.', m: null, y: null, cta: 'Talk to us', feats: ['Everything in Pro', 'Pooled AI credits for the team', 'Shared projects and templates', 'Brand kits (fonts, colors, intros)', 'Seats for editors and reviewers', 'Central billing'] },
+  { key: 'free', name: 'Free', blurb: 'Try vibe editing on your own videos.', m: 0, y: 0, cta: 'Start for free', feats: ['100 AI credits per month', 'Everything in the editor, below'] },
+  { key: 'creator', name: 'Creator', blurb: 'For YouTubers turning videos into Shorts every week.', m: 19, y: 15, soon: true, feats: ['1,500 AI credits per month', 'Everything in Free'] },
+  { key: 'pro', name: 'Pro', blurb: 'For editors who vibe edit and finish in their NLE.', m: 39, y: 31, soon: true, feats: ['3,100 AI credits per month', 'Everything in Free'] },
+  { key: 'team', name: 'Teams', blurb: 'For agencies and channels with a crew.', m: null, y: null, soon: true, feats: ['Pooled AI credits for the team', 'Everything in Pro'] },
 ];
-const COMPARE = [
-  ['AI credits per month', '100', '1,500', '3,100', 'Custom'],
-  ['Shorts per month', '5', '60', 'Unlimited', 'Unlimited'],
-  ['Export quality', '720p', '1080p', '4K', '4K'],
-  ['Watermark', 'Yes', 'No', 'No', 'No'],
-  ['YouTube link import', '—', '✓', '✓', '✓'],
-  ['Chat editing', '✓', '✓', '✓', '✓'],
-  ['Studio (timeline, inspector, keyframes)', '✓', '✓', '✓', '✓'],
-  ['Caption styles and looks', 'Basic', 'All', 'All', 'All'],
-  ['Timeline export (Resolve, Premiere, EDL, OTIO)', '—', '—', '✓', '✓'],
-  ['Music stem export', '—', '—', '✓', '✓'],
-  ['Brand kits', '—', '—', '—', '✓'],
-  ['Shared projects', '—', '—', '—', '✓'],
+const INCLUDED = [
+  'Chat editing and the Studio timeline',
+  'Upload your own clips, photos and audio',
+  'All caption styles, looks and music',
+  'Version history: restore any earlier cut',
+  '1080p MP4 export for Shorts, TikTok and Reels',
+  'Timeline export to Resolve, Premiere, EDL and OTIO',
+  'Projects saved to your account',
+  'Hand projects to a client with a link',
 ];
 
 export function mountPricing(root) {
   let yearly = true;
-  const cell = v => (v === '✓' ? `<span role="img" aria-label="Included">${check}</span>` : v === '—' ? `<span class="no" role="img" aria-label="Not included">–</span>` : v);
   root.innerHTML = `
   <div class="landing z">
     ${headerHTML('pricing')}
     <header class="z-hero pr">
       <h1 class="z-h1">Pricing</h1>
-      <p class="z-lead">Start for free. Upgrade as your Shorts grow.</p>
+      <p class="z-lead">Start for free. Paid plans with more AI credits are coming soon.</p>
       <div class="z-billrow"><div class="z-bill" role="group" aria-label="Billing period"><button type="button" data-bill="m">Monthly</button><button type="button" data-bill="y">Yearly</button></div><span>Save 20% yearly</span></div>
     </header>
     <section class="z-wrap"><div class="z-plans" id="plans"></div></section>
 
     <section class="z-wrap z-sec">
-      <h2 class="z-h2" style="margin-bottom:28px">Compare plans</h2>
-      <div class="z-table-wrap z-sweep" style="animation-delay:-13s"><table class="z-table cmp">
-        <thead><tr><th scope="col" style="width:32%"><span class="sr">Feature</span></th>${PLANS.map(p => `<th scope="col" style="width:17%"${p.pop ? ' class="hl"' : ''}>${p.name}</th>`).join('')}</tr></thead>
-        <tbody>${COMPARE.map(r => `<tr><th scope="row">${r[0]}</th>${r.slice(1).map((v, i) => `<td${PLANS[i].pop ? ' class="hl"' : ''}>${cell(v)}</td>`).join('')}</tr>`).join('')}</tbody>
-      </table></div>
+      <h2 class="z-h2" style="margin-bottom:28px">Every plan includes</h2>
+      <ul class="z-included">${INCLUDED.map(f => `<li>${check}<span>${f}</span></li>`).join('')}</ul>
     </section>
 
     <section class="z-wrap z-sec">
       ${faqHTML('Billing questions', [
         ['What are AI credits?', 'Every time the AI edits your video it uses a few credits, depending on how much it reads and writes. A typical edit costs 1–3 credits, and writing a whole new script costs a bit more. You can see the cost under each reply. The built-in editor (no AI) is always free.'],
-        ['What happens when I run out of credits?', 'Editing keeps working with the built-in engine. Your monthly credits refill on the 1st, or you can upgrade for more.'],
-        ['What counts as a Short?', 'Each finished vertical video you export counts as one Short. Chatting, editing and previewing are free, so iterate as much as you like.'],
-        ['Can I cancel anytime?', 'Yes. Cancel from your account settings and you keep your plan until the end of the billing period.'],
-        ['Is there a student or non-profit discount?', 'Yes. Get in touch and we’ll sort it out.'],
-        ['Can I use my own Claude API key?', 'Yes, on any plan. Your key is stored only in your browser and sent straight to Anthropic.'],
-        ['What happens to unused Shorts and credits?', 'Monthly Shorts and credits reset at the start of each month and don’t roll over.'],
+        ['What happens when I run out of credits?', 'Editing keeps working with the built-in engine, and you can still change anything by hand in Studio. Your monthly credits refill on the 1st.'],
+        ['When can I upgrade?', 'Paid plans aren’t open yet. Everyone is on Free for now, and the prices shown are what we plan to charge.'],
+        ['Can I use my own Claude API key?', 'Yes. Add it under Settings in the editor. Your key is stored only in your browser and sent straight to Anthropic.'],
+        ['What happens to unused credits?', 'Monthly credits reset at the start of each month and don’t roll over.'],
       ])}
     </section>
 
@@ -537,18 +563,16 @@ export function mountPricing(root) {
     $('#plans', root).innerHTML = PLANS.map((p, i) => {
       const price = p.m == null ? `<div class="amt">Custom</div>` : `<div class="amt">$${yearly ? p.y : p.m}<small>/month</small></div>`;
       const note = p.m == null ? 'Tailored to your team' : p.m === 0 ? 'Free forever' : yearly ? `$${p.y * 12} billed yearly` : 'Billed monthly';
-      return `<div class="z-plan ${p.pop ? 'z-flow' : 'z-sweep'}"${p.pop ? '' : ` style="animation-delay:${[-5, 0, -9, -2][i]}s"`}>
-        ${p.pop ? '<span class="tag">Most popular</span>' : ''}
+      return `<div class="z-plan z-sweep" style="animation-delay:${[-5, 0, -9, -2][i]}s">
         <div><h2>${p.name}</h2><p class="blurb">${p.blurb}</p></div>
         <div>${price}<span class="note">${note}</span></div>
-        <a class="zb md full ${p.pop ? 'primary' : ''}" href="${p.key === 'team' ? '#/pricing' : '#/'}" data-plan="${p.key}">${p.cta}</a>
-        <ul>${p.feats.map(f => `<li>${/watermark/i.test(f) && p.key === 'free' ? '<span class="dash" aria-hidden="true">–</span>' : check}<span>${f}</span></li>`).join('')}</ul>
+        ${p.soon ? '<span class="zb md full soon" aria-disabled="true">Coming soon</span>' : `<a class="zb md full primary" href="#/login">${p.cta}</a>`}
+        <ul>${p.feats.map(f => `<li>${check}<span>${f}</span></li>`).join('')}</ul>
       </div>`;
     }).join('');
   };
   root.addEventListener('click', e => {
     const b = e.target.closest('[data-bill]'); if (b) { yearly = b.dataset.bill === 'y'; render(); }
-    const t = e.target.closest('[data-plan="team"]'); if (t) { e.preventDefault(); toast('Teams is coming soon. We’ll add a contact form here.', 'info', 3200); }
   });
   render();
   return () => {};

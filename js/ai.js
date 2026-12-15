@@ -1281,7 +1281,7 @@ Reply with: "reply" — one or two friendly sentences to the user describing wha
   }
   let res;
   {
-  sdkPromise ||= import('https://esm.sh/@anthropic-ai/sdk');
+  sdkPromise ||= import('https://esm.sh/@anthropic-ai/sdk@1.21.0').catch(e => { sdkPromise = null; throw new Error("Couldn't load the Claude library. Check your connection, or turn off a blocker for esm.sh."); });
   const { default: Anthropic } = await sdkPromise;
   const client = new Anthropic({ apiKey: cfg.key, dangerouslyAllowBrowser: true });
   res = await client.beta.messages.create({

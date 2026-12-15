@@ -7,7 +7,8 @@
 | `#/` | Home: prompt box, your projects and community templates (original header) |
 | `#/youtube` | Footer page for YouTube creators: paste a YouTube link, add the original file, get a Short |
 | `#/editors` | Footer page for video editors: prompt box, live Studio mock-up, NLE exports |
-| `#/pricing` | Footer page: Free, Creator, Pro, Teams. Prices and limits are placeholders; no billing yet |
+| `#/pricing` | Free, Creator, Pro, Teams. Plans differ only by AI credits; paid plans say "Coming soon" until billing exists |
+| `#/privacy`, `#/terms` | Privacy Policy and Terms (`js/legal.js`). Set `CONTACT_EMAIL` in `js/config.js` so they show a contact address |
 
 The YouTube, editors and pricing pages are linked only from the footer and share the home page's header.
 

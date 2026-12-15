@@ -58,3 +58,6 @@ export function routeFor(editorId, step) {
 
 // Turn on once the Google provider is configured in Supabase → Authentication → Providers.
 export const GOOGLE_SIGN_IN = false;
+
+// Where people write about their data, account deletion or the Terms. Shown on #/privacy and #/terms; empty = not shown yet.
+export const CONTACT_EMAIL = 'info.reydan@gmail.com';
