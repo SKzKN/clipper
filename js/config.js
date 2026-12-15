@@ -60,4 +60,4 @@ export function routeFor(editorId, step) {
 export const GOOGLE_SIGN_IN = false;
 
 // Where people write about their data, account deletion or the Terms. Shown on #/privacy and #/terms; empty = not shown yet.
-export const CONTACT_EMAIL = '';
+export const CONTACT_EMAIL = 'info.reydan@gmail.com';
