@@ -16,7 +16,7 @@ export const isLoggedIn = () => (cloudEnabled ? !!user() : true);
 export function headerHTML(active = '') {
   const on = k => (k === active ? ' class="on"' : '');
   const links = isLoggedIn()
-    ? `<a href="#/" data-scroll="templates">Templates</a><a href="#/projects"${on('projects')}>Projects</a><a href="#/pricing"${on('pricing')}>Pricing</a>`
+    ? `<a href="#/templates"${on('templates')}>Templates</a><a href="#/projects"${on('projects')}>Projects</a><a href="#/pricing"${on('pricing')}>Pricing</a>`
     : `<a href="#/" data-scroll="how">How it works</a><a href="#/youtube"${on('youtube')}>For YouTubers</a><a href="#/editors"${on('editors')}>For editors</a><a href="#/pricing"${on('pricing')}>Pricing</a>`;
   return `<nav class="z-nav">
       <a class="z-brand" href="#/" aria-label="Zhorts home">${LOGO_SVG(26)}${WORDMARK}</a>

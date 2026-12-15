@@ -60,6 +60,7 @@ export const FONTS = {
   'Bebas Neue': { css: '"Bebas Neue", sans-serif', q: 'Bebas+Neue', w: 400 },
   'Oswald': { css: 'Oswald, sans-serif', q: 'Oswald:wght@500;700', w: 700 },
   'Barlow Condensed': { css: '"Barlow Condensed", sans-serif', q: 'Barlow+Condensed:wght@600;800', w: 800 },
+  'League Spartan': { css: '"League Spartan", sans-serif', q: 'League+Spartan:wght@700;900', w: 900 },
   'Permanent Marker': { css: '"Permanent Marker", cursive', q: 'Permanent+Marker', w: 400 },
   'Caveat': { css: 'Caveat, cursive', q: 'Caveat:wght@600;700', w: 700 },
   'Space Mono': { css: '"Space Mono", monospace', q: 'Space+Mono:wght@400;700', w: 700 },
@@ -110,9 +111,12 @@ export function normalizeKit(k = {}) {
     fonts: { head: font(k.fonts?.head) || 'Source Serif 4', body: font(k.fonts?.body) || 'IBM Plex Sans', label: font(k.fonts?.label) || 'IBM Plex Mono' },
     upper: !!k.upper, corners: clamp(+k.corners || 0, 0, 48), texture: ['dots', 'grid', 'lines', 'plain', 'noise', 'gradient'].includes(k.texture) ? k.texture : 'dots',
     rail: !!k.rail, frame: k.frame !== false,
-    caption: { shape: ['block', 'pill', 'outline'].includes(cap.shape) ? cap.shape : 'block', bg: capBg, text: readable(hex(cap.text) || (lum(capBg) > 0.4 ? '#111111' : '#FFFFFF'), capBg, 4.5), upper: cap.upper !== false && cap.case !== 'sentence', font: font(cap.font) || null, stroke: clamp(+cap.stroke || 0, 0, 0.4) || null, y: cap.y != null && isFinite(+cap.y) ? clamp(+cap.y, 0.05, 0.95) : null },
-    title: k.title ? { color: hex(k.title.color) || null, outline: hex(k.title.outline) || null, width: clamp(+k.title.width || 0, 0, 40), size: clamp(+k.title.size || 0, 0, 220) || null, weight: +k.title.weight || null, leading: clamp(+k.title.leading || 0, 0, 2) || null } : null,
-    stage: Array.isArray(k.stage?.card) && k.stage.card.length === 4 ? { card: k.stage.card.map(v => clamp(+v || 0, 0, 1)), radius: clamp(+k.stage.radius || 0, 0, 80), dim: clamp(k.stage.dim == null ? 0.45 : +k.stage.dim || 0, 0, 1), strength: clamp(k.stage.strength == null ? 0.5 : +k.stage.strength || 0, 0, 1), tint: bg } : null,
+    caption: { shape: ['block', 'pill', 'outline', 'plain'].includes(cap.shape) ? cap.shape : 'block', bg: capBg, text: readable(hex(cap.text) || (lum(capBg) > 0.4 ? '#111111' : '#FFFFFF'), capBg, 4.5), upper: cap.upper !== false && cap.case !== 'sentence', font: font(cap.font) || null, stroke: clamp(+cap.stroke || 0, 0, 0.4) || null, y: cap.y != null && isFinite(+cap.y) ? clamp(+cap.y, 0.05, 0.95) : null },
+    title: k.title ? { color: hex(k.title.color) || null, outline: hex(k.title.outline) || null, width: clamp(+k.title.width || 0, 0, 40), size: clamp(+k.title.size || 0, 0, 220) || null, weight: +k.title.weight || null, leading: clamp(+k.title.leading || 0, 0, 2) || null, line2: hex(k.title.line2) || null, shadow: k.title.shadow !== false } : null,
+    stage: Array.isArray(k.stage?.card) && k.stage.card.length === 4 ? { card: k.stage.card.map(v => clamp(+v || 0, 0, 1)), radius: clamp(+k.stage.radius || 0, 0, 80), dim: clamp(k.stage.dim == null ? 0.45 : +k.stage.dim || 0, 0, 1), strength: clamp(k.stage.strength == null ? 0.5 : +k.stage.strength || 0, 0, 1), tint: bg,
+      // a paper stage: flat colour with a faint grid, and the footage as a bordered print held by tape
+      paper: !!k.stage.paper, grid: hex(k.stage.grid) || null, border: clamp(+k.stage.border || 0, 0, 60), borderColor: hex(k.stage.borderColor) || '#FFFFFF', tape: hex(k.stage.tape) || null } : null,
+    end: k.end ? { label: !!k.end.label, last: hex(k.end.last) || null, chip: hex(k.end.chip) || null, logoW: clamp(+k.end.logoW || 0, 0, 900) || null, flat: !!k.end.flat } : null,
     progress: k.progress?.on ? { on: true, icon: String(k.progress.icon || '').slice(0, 4) } : { on: false },
     music: k.music && k.music !== 'none' ? k.music : null,
     mood: String(k.mood || '').slice(0, 120), why: String(k.why || '').slice(0, 400),
@@ -127,7 +131,7 @@ export function kitTheme(k, brandColor) {
     paper: c.bg, paper2: c.bg2, dots: rgba(c.ink, dark ? 0.12 : 0.15), ink: c.ink, accent, accent2: c.accent2, muted: c.muted, card: c.card,
     tint: mix(c.card, accent, 0.06), line: rgba(c.ink, 0.13), frame: k.frame ? c.ink : rgba(c.ink, 0.18), shadow: dark ? 'rgba(0,0,0,.5)' : rgba(mix(c.ink, '#000000', 0.5), 0.16),
     block: c.ink, serif: F(k.fonts.head), sans: F(k.fonts.body), mono: F(k.fonts.label), hw: FONTS[k.fonts.head]?.w || 800,
-    r: k.corners, texture: k.texture, rail: k.rail, upper: k.upper,
+    r: k.corners, texture: k.texture, rail: k.rail, upper: k.upper, end: k.end || null, grid: k.stage?.paper ? k.stage.grid : null,
     cap: { shape: k.caption.shape, bg: k.caption.bg, text: k.caption.text, upper: k.caption.upper, font: F(k.caption.font || k.fonts.body), weight: FONTS[k.caption.font || k.fonts.body]?.w || 700, y: k.caption.y ?? null, stroke: k.caption.stroke || null },
   };
 }
@@ -603,33 +607,47 @@ function drawLower(ctx, W, H, g, T, u, vertical, vis) {
 }
 
 // End card: the client's logo, a kicker, the title of the full video and a chip, centred on the style's background.
+// Faint graph-paper lines over an already filled background.
+export function paperGrid(ctx, W, H, u, color) {
+  if (!color) return;
+  ctx.save(); ctx.fillStyle = color; const step = 36 * u, lw = Math.max(1, 1.5 * u);
+  ctx.globalAlpha = 0.1; for (let x = step; x < W; x += step) ctx.fillRect(x, 0, lw, H); for (let y = step; y < H; y += step) ctx.fillRect(0, y, W, lw);
+  ctx.restore();
+}
 function drawEndcard(ctx, W, H, g, T, u, lt, media, hitFn) {
-  ctx.fillStyle = T.paper; ctx.fillRect(0, 0, W, H);
+  const E = T.end || {}; // a client style can restyle the card: small label, flat lettering, coloured last line and chip
+  ctx.fillStyle = T.paper; ctx.fillRect(0, 0, W, H); paperGrid(ctx, W, H, u, T.grid);
   const a = i => clamp((lt - 0.07 * i) / 0.28, 0, 1), maxW = W * 0.88, cx = W / 2;
-  const face = s => `${T.hw} ${s}px ${T.serif}`;
-  const fit = (txt, s) => { ctx.font = face(s); const w = ctx.measureText(txt).width; return w > maxW ? s * maxW / w : s; };
+  const face = s => `${T.hw} ${s}px ${T.serif}`, labelFace = s => `900 ${s}px ${T.mono}`;
+  const fit = (txt, s, f = face) => { ctx.font = f(s); const w = ctx.measureText(txt).width; return w > maxW ? s * maxW / w : s; };
   const mw = media ? (media.naturalWidth || media.videoWidth || 0) : 0, mh = media ? (media.naturalHeight || media.videoHeight || 0) : 0;
-  const lw = mw ? 380 * u : 0, lh = mw ? lw * mh / mw : 0;
-  const clean = v => String(v || '').replace(/\*/g, '').trim(), kicker = clean(g.kicker), chip = clean(g.button);
+  const lw = mw ? (E.logoW || 380) * u : 0, lh = mw ? lw * mh / mw : 0;
+  const clean = v => String(v || '').replace(/\*/g, '').trim(), chip = clean(g.button);
+  const kicker = E.label ? clean(g.kicker).toUpperCase() : clean(g.kicker);
   let lines = String(g.headline || '').replace(/\*/g, '').split('\n').map(s => s.trim()).filter(Boolean);
-  let ts = 74 * u;
+  let ts = (E.flat ? 92 : 74) * u;
   if (lines.length === 1) { // one long line: wrap it
     ctx.font = face(ts); const words = lines[0].split(/\s+/); lines = []; let cur = '';
     for (const w of words) { const t = cur ? cur + ' ' + w : w; if (cur && ctx.measureText(t).width > maxW) { lines.push(cur); cur = w; } else cur = t; }
     if (cur) lines.push(cur);
   }
   for (const l of lines) ts = Math.min(ts, fit(l, ts));
-  const ks = kicker ? fit(kicker, 96 * u) : 0, cs = chip ? fit(chip, 52 * u) : 0, chipH = cs * 1.7;
-  const total = (lh ? lh + 70 * u : 0) + (ks ? ks * 1.3 : 0) + lines.length * ts * 1.2 + (cs ? 44 * u + chipH : 0);
+  const chipFace = E.label ? labelFace : face;
+  const ks = kicker ? (E.label ? 40 * u : fit(kicker, 96 * u)) : 0, cs = chip ? fit(chip, (E.label ? 44 : 52) * u, chipFace) : 0, chipH = cs * 1.7;
+  const total = (lh ? lh + 70 * u : 0) + (ks ? ks * (E.label ? 2.2 : 1.3) : 0) + lines.length * ts * 1.2 + (cs ? 44 * u + chipH : 0);
   let y = H * 0.47 - total / 2; const top = y;
   const row = (i, fn) => { const v = a(i); if (v <= 0) return; ctx.save(); ctx.globalAlpha = v; ctx.translate(0, (1 - easeOut(v)) * 16 * u); fn(); ctx.restore(); };
-  const text = (txt, s, yy, fill) => { ctx.font = face(s); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.lineJoin = 'round'; ctx.lineWidth = s * 0.16; ctx.strokeStyle = '#000'; ctx.strokeText(txt, cx, yy); ctx.fillStyle = fill; ctx.fillText(txt, cx, yy); };
+  const text = (txt, s, yy, fill, f = face) => { ctx.font = f(s); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; if (!E.flat) { ctx.lineJoin = 'round'; ctx.lineWidth = s * 0.16; ctx.strokeStyle = '#000'; ctx.strokeText(txt, cx, yy); } ctx.fillStyle = fill; ctx.fillText(txt, cx, yy); };
   if (lh) { row(0, () => ctx.drawImage(media, cx - lw / 2, y, lw, lh)); y += lh + 70 * u; }
-  if (ks) { row(1, () => text(kicker, ks, y + ks * 0.6, T.accent)); y += ks * 1.3; }
-  lines.forEach((l, i) => { const yy = y + ts * 0.6; row(2, () => text(l, ts, yy, T.accent2 || T.ink)); y += ts * 1.2; });
+  if (ks) {
+    const yy = y + ks * 0.6;
+    row(1, () => { if (E.label) { try { ctx.letterSpacing = `${ks * 0.12}px`; } catch {} text(kicker, ks, yy, T.ink, labelFace); try { ctx.letterSpacing = '0px'; } catch {} } else text(kicker, ks, yy, T.accent); });
+    y += ks * (E.label ? 2.2 : 1.3);
+  }
+  lines.forEach((l, i) => { const yy = y + ts * 0.6, last = i === lines.length - 1 && lines.length > 1; row(2, () => text(l, ts, yy, E.flat ? (last && E.last ? E.last : T.ink) : T.accent2 || T.ink)); y += ts * 1.2; });
   if (cs) {
-    y += 44 * u; ctx.font = face(cs); const bw = ctx.measureText(chip).width + cs * 1.3, yy = y;
-    row(3, () => { ctx.fillStyle = T.accent; rr(ctx, cx - bw / 2, yy, bw, chipH, 10 * u); ctx.fill(); ctx.font = face(cs); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = T.paper; ctx.fillText(chip, cx, yy + chipH * 0.54); });
+    y += 44 * u; ctx.font = chipFace(cs); const bw = ctx.measureText(chip).width + cs * 1.3, yy = y;
+    row(3, () => { ctx.fillStyle = E.chip || T.accent; rr(ctx, cx - bw / 2, yy, bw, chipH, 10 * u); ctx.fill(); ctx.font = chipFace(cs); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillStyle = E.chip ? '#111111' : T.paper; ctx.fillText(chip, cx, yy + chipH * 0.54); });
     y += chipH;
   }
   hitFn?.(cx - maxW / 2, top, maxW, y - top);
@@ -650,7 +668,9 @@ export function drawBlockCaption(ctx, W, H, text, lt, T, pos = {}) {
   const cx = (pos.capX ?? 0.5) * W, cy = (pos.capY ?? C.y ?? (W > H ? 0.86 : 0.76)) * H;
   const bw = tw + fs * (C.shape === 'pill' ? 1.3 : 0.9), bh = fs * 1.45;
   ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
-  if (C.shape === 'outline') {
+  if (C.shape === 'plain') {
+    // text only
+  } else if (C.shape === 'outline') {
     ctx.lineJoin = 'round'; ctx.lineWidth = fs * (C.stroke || 0.2); ctx.strokeStyle = C.bg; ctx.strokeText(line, cx, cy + fs * 0.04);
   } else {
     ctx.fillStyle = C.bg; rr(ctx, cx - bw / 2, cy - bh / 2, bw, bh, C.shape === 'pill' ? bh / 2 : (T?.r ? Math.min(T.r, 14) * u : 0)); ctx.fill();

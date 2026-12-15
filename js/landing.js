@@ -47,21 +47,27 @@ const howHTML = () => `<section class="z-wrap z-how" id="how">
     </section>`;
 const homeHTML = () => `<section id="projects"></section>
     <section id="templates">
-      <div class="z-sec-head"><h2>Start from a template</h2><p>Opens as a new project you can change</p></div>
+      <div class="z-sec-head" style="align-items:center"><h2>Start from a template</h2><a class="zb text" href="#/templates">All templates <span aria-hidden="true">→</span></a></div>
       <div class="z-cards" id="tpl"></div>
     </section>`;
 const importBtn = cls => `<label class="zb ${cls}" tabindex="0">${IMPORT_IC}<span>Import project</span><input type="file" class="imp" accept=".json" hidden></label>`;
 
 let thumbEngine;
+const thumbCache = new Map();
 function templateThumb(t) {
+  if (thumbCache.has(t.title)) return thumbCache.get(t.title);
   thumbEngine ||= new Engine();
   const p = newProject(t.title); p.settings.style = t.style; p.settings.aspect = t.aspect;
   applyOps(p, localPlan(p, t.prompt).ops.map(o => (o.op === 'generate' ? { ...o, style: t.style, aspect: t.aspect } : o)));
   thumbEngine.p = p; thumbEngine.resize(0.5);
   const [aw, ah] = t.aspect.split(':').map(Number);
   const c = thumbEngine.still(Math.min(1.6, p.clips[0]?.duration * 0.7 || 1), Math.min(900, Math.round(CARD_H * 2 * aw / ah)));
-  return c.toDataURL('image/jpeg', 0.8);
+  const url = c.toDataURL('image/jpeg', 0.8); thumbCache.set(t.title, url);
+  return url;
 }
+const PICK = 'zhorts.tpl'; // the template chosen on the Templates page, attached to the home prompt on arrival
+const tplCards = () => TEMPLATES.map((t, i) => `<div class="z-card" data-tpl="${i}" style="${cardBox(t.aspect)}" tabindex="0" role="button" aria-label="Use the ${esc(t.title)} template"><div class="z-thumb" id="tt${i}"></div><div><div class="t">${esc(t.title)}</div><div class="m"><span>${libraryKit(t.style)?.name || ''}</span><span class="z-num">${t.aspect}</span></div></div></div>`).join('');
+const drawTplThumbs = root => (document.fonts?.ready || Promise.resolve()).then(() => setTimeout(() => TEMPLATES.forEach((t, i) => { const el = $('#tt' + i, root); if (el) el.innerHTML = `<img src="${templateThumb(t)}" alt="">`; }), 30));
 
 export function mountLanding(root, { open }) {
   const files = [];
@@ -108,19 +114,26 @@ ${signedIn ? '' : '<div class="z-glow" aria-hidden="true"></div>'}
   </div>`;
 
   const ta = $('#prompt', root), go = $('#go', root);
-  const upd = () => { go.disabled = !ta.value.trim() && !files.length; ta.style.height = 'auto'; ta.style.height = Math.min(240, ta.scrollHeight) + 'px'; };
+  let picked = null; // the attached template: the prompt builds on its style, format and structure
+  const upd = () => { go.disabled = !ta.value.trim() && !files.length && !picked; ta.style.height = 'auto'; ta.style.height = Math.min(240, ta.scrollHeight) + 'px'; };
   ta.addEventListener('input', upd);
   ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); if (!go.disabled) create(); } });
   setTimeout(() => ta.focus(), 50);
 
   const renderAtts = () => {
-    $('#atts', root).innerHTML = files.map((f, i) => `<div class="attach">${f.type.startsWith('image') ? `<img src="${URL.createObjectURL(f)}">` : `<div class="ph">${f.type.startsWith('audio') ? '♪' : '▶'}</div>`}<span>${esc(f.name)}</span><button data-rm="${i}">${I.x}</button></div>`).join('');
+    $('#atts', root).innerHTML = (picked ? `<div class="attach tpl"><img src="${templateThumb(picked)}" alt=""><span><small>Template</small>${esc(picked.title)}</span><button type="button" data-rm-tpl aria-label="Remove template">${I.x}</button></div>` : '') + files.map((f, i) => `<div class="attach">${f.type.startsWith('image') ? `<img src="${URL.createObjectURL(f)}">` : `<div class="ph">${f.type.startsWith('audio') ? '♪' : '▶'}</div>`}<span>${esc(f.name)}</span><button data-rm="${i}">${I.x}</button></div>`).join('');
     upd();
   };
   const addFiles = list => { for (const f of list) if (/^(video|image|audio)\//.test(f.type)) files.push(f); renderAtts(); };
   $('[data-attach]', root).onclick = () => $('#file', root).click();
   $('#file', root).onchange = e => { addFiles(e.target.files); e.target.value = ''; };
-  $('#atts', root).onclick = e => { const b = e.target.closest('[data-rm]'); if (b) { files.splice(+b.dataset.rm, 1); renderAtts(); } };
+  const pick = t => {
+    picked = t || null;
+    if (picked) { const a = $('#aspect', root), s = $('#style', root); a.value = picked.aspect; a.dispatchEvent(new Event('change')); if ([...s.options].some(o => o.value === picked.style)) s.value = picked.style; }
+    ta.placeholder = picked ? 'What should this one be about? Or send it as it is.' : 'Ask Zhorts to create a short about…';
+    renderAtts();
+  };
+  $('#atts', root).onclick = e => { if (e.target.closest('[data-rm-tpl]')) return pick(null); const b = e.target.closest('[data-rm]'); if (b) { files.splice(+b.dataset.rm, 1); renderAtts(); } };
   const pb = $('#pb', root);
   pb.addEventListener('dragover', e => { e.preventDefault(); pb.style.borderColor = 'var(--pink)'; });
   pb.addEventListener('dragleave', () => { pb.style.borderColor = ''; });
@@ -134,7 +147,8 @@ ${signedIn ? '' : '<div class="z-glow" aria-hidden="true"></div>'}
     go.disabled = true;
     const ids = [];
     for (const f of files) { try { ids.push((await importFile(p, f)).id); } catch (e) { toast(e.message, 'error'); } }
-    let prompt = text || 'Make a short from my clips';
+    // With a template attached: its own brief when nothing is typed, otherwise the user's idea built on the template.
+    let prompt = picked ? (text ? `${text}\n\nBuild it on the “${picked.title}” template: same look, format and structure as “${picked.prompt}”.` : picked.prompt) : text || 'Make a short from my clips';
     if (st && !new RegExp(STYLES[st].name, 'i').test(prompt)) prompt += ` (${STYLES[st].name.toLowerCase()} style)`;
     saveProjectNow(p);
     localStorage.setItem('zhorts.pending.' + p.id, JSON.stringify({ text: prompt, attachments: ids }));
@@ -177,10 +191,34 @@ ${signedIn ? '' : '<div class="z-glow" aria-hidden="true"></div>'}
 
   // templates (thumbnails rendered by the real engine), each shown whole in its true aspect ratio
   const tpl = $('#tpl', root);
-  tpl.innerHTML = TEMPLATES.map((t, i) => `<div class="z-card" data-tpl="${i}" style="${cardBox(t.aspect)}" tabindex="0" role="link" aria-label="Start from ${esc(t.title)}"><div class="z-thumb" id="tt${i}"></div><div><div class="t">${esc(t.title)}</div><div class="m"><span>${libraryKit(t.style)?.name || ''}</span><span class="z-num">${t.aspect}</span></div></div></div>`).join('')
+  tpl.innerHTML = tplCards()
     + `<div class="z-own z-sweep" style="animation-delay:-9s"><h3 class="z-h3">Or bring your own footage</h3><p>Attach clips, photos or audio to your prompt and ask for a cut. A project from Zhorts or another editor can be imported too.</p>${importBtn('md')}</div>`;
-  const draw = () => TEMPLATES.forEach((t, i) => { const url = templateThumb(t); const el = $('#tt' + i, root); if (el) el.innerHTML = `<img src="${url}" alt="">`; });
-  (document.fonts?.ready || Promise.resolve()).then(() => setTimeout(draw, 30));
-  tpl.onclick = e => { const c = e.target.closest('[data-tpl]'); if (!c) return; const t = TEMPLATES[+c.dataset.tpl]; create(t.prompt, { style: t.style, aspect: t.aspect }); };
+  drawTplThumbs(root);
+  // choosing a template attaches it to the prompt; the video is made when the prompt is sent
+  const attach = t => { pick(t); $('.z-home-main', root)?.scrollTo({ top: 0, behavior: 'smooth' }); ta.focus(); };
+  tpl.onclick = e => { const c = e.target.closest('[data-tpl]'); if (c) attach(TEMPLATES[+c.dataset.tpl]); };
+  const came = sessionStorage.getItem(PICK);
+  if (came !== null) { sessionStorage.removeItem(PICK); if (TEMPLATES[+came]) (document.fonts?.ready || Promise.resolve()).then(() => attach(TEMPLATES[+came])); }
+  return () => {};
+}
+
+// #/templates — every template; choosing one goes to the home prompt with it attached.
+export function mountTemplates(root) {
+  root.innerHTML = `<div class="landing z z-dash">
+    ${sideHTML('templates')}
+    <main class="z-dash-main">
+      <div class="z-dash-in z-tpl-in">
+        <header class="z-dash-head"><h1>Templates</h1></header>
+        <p class="z-tpl-lead">Pick one and it is attached to your prompt. Say what your video is about and Zhorts builds it on the template's look, format and structure.</p>
+        <div class="z-cards" id="tpl">${tplCards()}</div>
+      </div>
+    </main>
+  </div>`;
+  bindHeader(root); fillSide(root); sideCredits(root); sideJumps(root.firstElementChild);
+  drawTplThumbs(root);
+  const use = c => { sessionStorage.setItem(PICK, c.dataset.tpl); location.hash = '#/'; };
+  const page = root.firstElementChild;
+  page.addEventListener('click', e => { const c = e.target.closest('[data-tpl]'); if (c) use(c); });
+  page.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[data-tpl]')) { e.preventDefault(); use(e.target); } });
   return () => {};
 }

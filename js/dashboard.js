@@ -52,7 +52,7 @@ export function sideHTML(active) {
         ${it('new', '#/', IC.plus, 'New video', 'data-side-new')}
         <button type="button" class="it" data-focus-search>${IC.search}<span>Search</span></button>
         ${it('projects', '#/projects', IC.tiles, 'Projects')}
-        ${it('templates', '#/', IC.spark, 'Templates', 'data-scroll="templates"')}
+        ${it('templates', '#/templates', IC.spark, 'Templates')}
         ${it('pricing', '#/pricing', IC.tag, 'Pricing')}
       </nav>
       <div class="z-side-sec" id="side-folders"></div>

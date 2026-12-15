@@ -1,7 +1,7 @@
 // Router: #/ landing + projects · footer pages #/youtube #/editors #/pricing · #/p/:id vibe workspace · #/studio/:id[/page] pro editor
 import { S, loadProject, hydrateMedia, saveProjectNow, isDirty } from './store.js';
 import { engine } from './engine.js';
-import { mountLanding } from './landing.js';
+import { mountLanding, mountTemplates } from './landing.js';
 import { mountCreators, mountEditors, mountPricing } from './marketing.js';
 import { mountVibe } from './vibe.js';
 import { mountStudio } from './studio.js';
@@ -38,7 +38,7 @@ async function route() {
   document.querySelectorAll('.dropdown').forEach(d => d.remove());
   let m;
   // Editors need an account once accounts are switched on; come back here after signing in.
-  if (cloudEnabled && !user() && /^\/(p|studio|import|claim|projects)(\/|\?|$)/.test(h)) {
+  if (cloudEnabled && !user() && /^\/(p|studio|import|claim|projects|templates)(\/|\?|$)/.test(h)) {
     rememberAfterLogin('#' + h);
     if (S.project) { saveProjectNow(S.project); engine.pause(); S.project = null; }
     location.replace('#/login');
@@ -68,6 +68,9 @@ async function route() {
     if ((m = page.match(/^\/claim\/([\w-]+)$/))) {
       document.title = 'Your videos — Zhorts';
       dispose = mountClaim(app, { id: m[1], home: nav.home });
+    } else if (page === '/templates') {
+      document.title = 'Templates — Zhorts';
+      dispose = mountTemplates(app);
     } else if (page === '/projects') {
       document.title = 'Projects — Zhorts';
       dispose = mountDashboard(app, { open: nav.open });

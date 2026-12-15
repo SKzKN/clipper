@@ -517,3 +517,12 @@
   .auth.z.auth-split { grid-template-columns: minmax(0, 1fr); }
   .auth-art { display: none; }
 }
+
+/* ---------- #/templates, and a template attached to the prompt ---------- */
+.z-tpl-in { max-width: 1120px; }
+.z-tpl-lead { max-width: 60ch; margin: -8px 0 28px; font-size: 14px; line-height: 1.5; color: var(--z-muted); }
+.z-box .attach.tpl { padding: 4px 8px 4px 4px; border-color: rgba(91,140,255,.55); background: rgba(91,140,255,.12); color: var(--z-text); font-size: 13px; }
+.z-box .attach.tpl img { width: 26px; height: 40px; border-radius: 5px; }
+.z-box .attach.tpl span { display: flex; flex-direction: column; line-height: 1.25; }
+.z-box .attach.tpl small { font-size: 11px; color: var(--z-muted); }
+.z-box .attach.tpl button { cursor: pointer; }
