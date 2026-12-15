@@ -451,6 +451,14 @@
 
 /* ---------- signed-in home: rail, prompt on the aurora, projects sheet ---------- */
 .z-home-main { position: relative; background: #0d0d10; }
+/* On the home the wash is only a low glow rising from the bottom; the full aurora stays on the login page. */
+.z-aurora {
+  background:
+    radial-gradient(ellipse 60% 30% at 50% 104%, rgba(255,138,61,.34), rgba(255,138,61,0) 100%),
+    radial-gradient(ellipse 85% 42% at 50% 100%, rgba(255,79,139,.24), rgba(255,79,139,0) 100%),
+    radial-gradient(ellipse 110% 58% at 50% 96%, rgba(91,140,255,.2), rgba(91,140,255,0) 100%),
+    #0d0d10;
+}
 .z-aurora { position: sticky; top: 0; height: calc(100vh - 16px); margin-bottom: calc(16px - 100vh); pointer-events: none; }
 .z-home-hero { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: calc(100vh - 16px - 104px); padding: 72px 24px 96px; text-align: center; }
 .z-home-hero h1 { font-size: clamp(26px, 2.6vw, 32px); font-weight: 600; letter-spacing: -.02em; line-height: 1.2; margin-bottom: 28px; text-wrap: balance; }
@@ -458,8 +466,7 @@
 .z-home-hero .z-box { border-radius: 24px; padding: 16px 16px 12px; --fill: #131316; box-shadow: 0 24px 60px rgba(0,0,0,.35); }
 .z-home-hero .z-box textarea { min-height: 56px; font-size: 16px; }
 .z-home-hero .z-suggests { width: min(672px, 100%); margin-top: 16px; gap: 6px; }
-.z-home-hero .zchip { height: 32px; padding: 0 12px; background: rgba(13,13,16,.55); color: #fff; font-size: 14px; backdrop-filter: blur(10px); }
-.z-home-hero .zchip:hover { background: rgba(13,13,16,.8); }
+.z-home-hero .zchip { height: 32px; padding: 0 12px; font-size: 14px; }
 .z-sheet { position: relative; margin: 0 48px 48px; padding: 24px 24px 40px; border-radius: 24px; background: var(--z-surface); box-shadow: 0 0 0 1px var(--z-line), 0 30px 80px rgba(0,0,0,.35); }
 .z-sheet > section + section { margin-top: 48px; }
 .z-sheet > section { scroll-margin-top: 16px; }
