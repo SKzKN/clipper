@@ -108,7 +108,7 @@ export function drawScene(ctx, W, H, c, lt, p) {
   if (st.paper) {
     const g = { kind: sc.kind || (sc.data?.length ? 'chart' : sc.points?.length ? 'points' : sc.stat ? 'stat' : 'statement'), kicker: sc.kicker, headline: sc.headline, dek: sc.sub, points: sc.points, stat: sc.stat, label: sc.label, data: sc.data, unit: sc.unit, unitPrefix: sc.unitPrefix, meta: sc.meta, number: sc.number, url: sc.url, button: sc.button, quote: sc.quote, name: sc.name, role: sc.role };
     hit('background', c, 0, 0, W, H);
-    drawGraphic(ctx, W, H, g, lt, Math.max(0.1, c.duration), themeFor(p, st), { static: true, capsOn: p.settings.captions?.on && W <= H, ...scenePlace(p, c), hit: (x, y, w, h) => hit('headline', c, x, y, w, h, sc.headline) });
+    drawGraphic(ctx, W, H, g, lt, Math.max(0.1, c.duration), themeFor(p, st), { static: true, capsOn: p.settings.captions?.on, ...scenePlace(p, c), hit: (x, y, w, h) => hit('headline', c, x, y, w, h, sc.headline) });
     return;
   }
   const pal = sc.colors || st.palettes[(sc.pi || 0) % st.palettes.length];

@@ -207,14 +207,14 @@ export const LOOKS = [
     design: {
       layers: [
         box(0, 0, 100, 100, { from: 'bg', to: 'accent2', angle: 180 }, { on: TEXT }),
-        disc(50, 70, 92, 'accent', { on: ['hook'], move: 'grow' }), ...[[66, 0.9], [70.5, 1.5], [75.5, 2.2], [81, 3], [87, 3.8]].map(([y, h]) => box(0, y, 100, h, 'accent2', { on: ['hook'] })),
+        disc(50, 73, 90, 'accent', { on: ['hook'], move: 'grow' }), ...[[66, 0.9], [70.5, 1.5], [75.5, 2.2], [81, 3], [87, 3.8]].map(([y, h]) => box(0, y, 100, h, 'accent2', { on: ['hook'] })),
         disc(100, 12, 84, 'accent', { on: ['point'], move: 'grow' }), ...[[14, 1], [18.5, 1.6], [23.5, 2.4], [29.5, 3.2]].map(([y, h]) => box(50, y, 50, h, 'bg', { on: ['point'] })),
         disc(50, 38, 100, 'accent', { on: ['stat'], move: 'pulse' }),
         disc(50, 104, 120, 'accent', { on: ['end'], move: 'grow' }), ...[[78, 1], [83, 1.8], [89, 2.6]].map(([y, h]) => box(0, y, 100, h, 'accent2', { on: ['end'] })),
         box(0, 97, 100, 3, { from: 'bg', to: 'accent2', angle: 90 }, { on: ['footage'] }),
       ],
       pages: {
-        hook: { headline: t(6, 7, 88, 34, 20, { ...C, leading: 0.9, tracking: -0.02 }), sub: t(10, 41, 80, 4, 4.6, C) },
+        hook: { headline: t(6, 7, 88, 32, 20, { ...C, leading: 0.9, tracking: -0.02 }), sub: t(10, 40.5, 80, 4, 4.6, C) },
         point: { headline: t(7, 40, 86, 34, 16, { leading: 0.92, tracking: -0.02 }), sub: t(7, 85, 84, 8, 5) },
         list: { headline: t(7, 9, 86, 20, 13, { leading: 0.92 }), list: { ...t(7, 34, 86, 40, 7), style: 'number' } },
         stat: { stat: t(12, 26, 76, 24, 52, { ...C, ...M, color: 'ink', tracking: -0.03 }), sub: t(10, 84, 80, 9, 6, C) },
@@ -241,7 +241,7 @@ export const LOOKS = [
       ],
       pages: {
         hook: { headline: t(16, 16, 68, 42, 13.5, { ...M, leading: 1, tracking: -0.05 }), sub: t(16, 60, 50, 10, 4.4) },
-        point: { number: t(70, 9.5, 24, 8, 13, { ...C, ...M, color: 'ink' }), headline: t(16, 29, 68, 36, 11, { leading: 1.04, tracking: -0.05 }), sub: t(16, 85, 68, 9, 4.6) },
+        point: { number: t(75.5, 9.5, 13, 8, 13, { ...C, ...M, color: 'ink' }), headline: t(16, 29, 68, 36, 11, { leading: 1.04, tracking: -0.05 }), sub: t(16, 85, 68, 9, 4.6) },
         list: { headline: t(16, 7, 68, 15, 8.5, { ...M, tracking: -0.04 }), list: { ...t(16, 29, 68, 41, 6), style: 'line' } },
         stat: { kicker: t(16, 19, 68, 6, 5, C), stat: t(13, 29, 74, 26, 44, { ...C, ...M, tracking: -0.08, color: 'ink' }), sub: t(16, 58.5, 68, 9, 5.2, C) },
         quote: { headline: t(16, 28, 68, 42, 9, { ...M, tracking: -0.04 }), sub: t(16, 86, 68, 6, 4.4) },
@@ -263,7 +263,7 @@ export const LOOKS = [
         poly([[49.6, 57], [50.4, 57], [50.8, 61], [49.2, 61]], 'ink', { on: ['hook', 'end'] }), poly([[48.9, 64], [51.1, 64], [52, 72], [48, 72]], 'ink', { on: ['hook', 'end'] }), poly([[47.3, 78], [52.7, 78], [55, 97], [45, 97]], 'ink', { on: ['hook', 'end'] }),
         poly([[-5, 12], [105, 4], [105, 6.4], [-5, 16]], 'accent', { on: ['point', 'quote'], move: 'slide' }), poly([[-5, 18], [105, 8], [105, 9], [-5, 20]], 'accent2', { on: ['point', 'quote'], move: 'slide' }),
         box(0, 0, 3.4, 100, 'accent', { on: ['list'], move: 'slide' }), box(4.6, 0, 1.2, 100, 'accent2', { on: ['list'], move: 'slide' }),
-        { shape: 'ring', x: 2, y: 11, w: 96, h: 54, stroke: 'card', sw: 7, on: ['stat'], move: 'grow' }, { shape: 'ring', x: 8, y: 14.4, w: 84, h: 47, stroke: 'accent', sw: 1.2, on: ['stat'], move: 'grow' }, poly([[49, 12], [51, 12], [50.6, 19], [49.4, 19]], 'accent2', { on: ['stat'] }),
+        { shape: 'ring', x: 2, y: 11, w: 96, h: 54, stroke: 'card', sw: 7, on: ['stat'], move: 'grow' }, { shape: 'ring', x: 8, y: 14.4, w: 84, h: 47, stroke: 'accent', sw: 1.2, on: ['stat'], move: 'grow' }, { shape: 'ring', x: 10.5, y: 15.8, w: 79, h: 44.4, stroke: 'accent2', sw: 0.5, on: ['stat'], move: 'grow' },
         box(0, 98.8, 100, 1.2, 'accent', { on: ['footage'] }),
       ],
       pages: {
@@ -295,7 +295,7 @@ export const LOOKS = [
         stat: { stat: t(6, 24, 88, 28, 58, { ...C, ...M, color: 'bg', tracking: -0.02 }), sub: t(8, 60, 84, 12, 6.4, C) },
         quote: { bg: 'ink', headline: t(6, 16, 88, 48, 13, { ...M, leading: 1.1, color: 'bg' }), sub: t(6, 66, 84, 6, 5) },
         photo: { media: { x: 0, y: 0, w: 100, h: 56 }, headline: t(6, 59, 88, 15, 12, { leading: 1.06 }), sub: t(6, 86, 86, 6, 5) },
-        end: { logo: { x: 6, y: 7, w: 44, h: 10 }, headline: t(6, 21, 88, 38, 20, { ...M, leading: 1.04 }), button: t(6, 64, 72, 9, 6.2, { align: 'left', box: { fill: 'ink', r: 0 } }), sub: t(6, 77, 84, 6, 5) },
+        end: { logo: { x: 6, y: 7, w: 44, h: 10 }, headline: t(6, 18, 88, 35, 20, { ...M, leading: 1.04 }), button: t(6, 56, 72, 9, 6.2, { align: 'left', box: { fill: 'ink', r: 0 } }), sub: t(6, 68, 84, 6, 5) },
       },
       footage: { x: 0, y: 0, w: 100, h: 100 }, panel: { fill: 'bg', r: 0, side: 'none' }, logo: { x: 72, y: 4, w: 22 }, motion: { enter: 'left', text: 'wipe' }, accent: 'color' } },
 
@@ -315,7 +315,7 @@ export const LOOKS = [
         { shape: 'noise', x: 0, y: 0, w: 100, h: 100, fill: 'ink', alpha: 0.55, on: TEXT }, box(0, 97.6, 60, 2.4, 'accent', { on: ['footage'] }), box(40, 97.6, 60, 2.4, 'accent2', { alpha: 0.75, on: ['footage'] }),
       ],
       pages: {
-        hook: { headline: t(7, 8, 86, 32, 16, { leading: 0.96, tracking: -0.04 }), sub: t(7, 37, 80, 6, 4.8) },
+        hook: { headline: t(7, 7, 86, 27, 16, { leading: 0.96, tracking: -0.04 }), sub: t(7, 35, 80, 5, 4.6) },
         point: { headline: t(7, 38, 86, 34, 13, { leading: 0.98, tracking: -0.04 }), sub: t(7, 84, 82, 9, 5) },
         list: { headline: t(7, 15, 68, 18, 10.5, { leading: 0.98, tracking: -0.03 }), list: { ...t(7, 36, 86, 38, 6.8), style: 'number' } },
         stat: { stat: t(14, 24, 70, 28, 52, { ...C, ...M, rot: -6, tracking: -0.05, color: 'ink' }), sub: t(7, 84, 80, 9, 5.8) },
