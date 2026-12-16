@@ -312,19 +312,12 @@
 
 /* ================= #/pricing ================= */
 .z-hero.pr { padding: 88px 24px 56px; overflow: visible; }
-.z-hero.pr .z-lead { margin-bottom: 28px; }
-.z-billrow { display: flex; align-items: center; flex-wrap: wrap; justify-content: center; gap: 10px 14px; font-size: 13.5px; color: var(--z-text-2); }
-.z-bill { display: flex; gap: 2px; padding: 3px; border: 1px solid rgba(255,255,255,.14); border-radius: 999px; background: var(--z-surface-2); }
-.z-bill button { height: 40px; padding: 0 18px; border: 0; border-radius: 999px; background: transparent; color: var(--z-text-2); font-family: var(--z-font); font-size: 14.5px; font-weight: 600; cursor: pointer; }
-.z-bill button[aria-pressed="true"] { background: #fff; color: #111; }
+.z-hero.pr .z-lead { margin-bottom: 0; }
 .z-plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: 24px 14px; }
 .z-plan { position: relative; display: flex; flex-direction: column; gap: 20px; padding: 26px 22px; border-radius: 22px; }
 .z-plan .tag { position: absolute; top: -13px; left: 22px; padding: 4px 10px; border-radius: 999px; background: var(--z-text); font-size: 12.5px; font-weight: 700; color: #0b0b0d; }
-.z-plan h2 { font-size: 18px; font-weight: 700; letter-spacing: -.015em; margin-bottom: 8px; }
+.z-plan h2 { font-size: 26px; font-weight: 700; letter-spacing: -.015em; margin-bottom: 8px; }
 .z-plan .blurb { min-height: 42px; font-size: 14px; line-height: 1.5; color: var(--z-muted); }
-.z-plan .amt { display: flex; align-items: baseline; gap: 6px; font-size: 46px; line-height: 1.1; font-weight: 700; letter-spacing: -.02em; }
-.z-plan .amt small { font-size: 14px; font-weight: 400; letter-spacing: 0; color: var(--z-muted); }
-.z-plan .note { display: block; margin-top: 4px; font-size: 13px; color: var(--z-muted); }
 .z-plan ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; font-size: 14px; line-height: 1.5; color: #d4d4d8; }
 .z-plan li { display: flex; align-items: flex-start; gap: 10px; }
 .z-plan li svg { flex: none; width: 16px; height: 16px; margin-top: 3px; color: var(--z-muted); }
