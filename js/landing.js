@@ -1,11 +1,12 @@
 // Landing page: hero prompt box, your projects, community templates
 import { esc, timeAgo, toast, $ } from './util.js';
-import { newProject, saveProjectNow, listProjects, importFile, ASPECTS, STYLES } from './store.js';
+import { newProject, saveProjectNow, listProjects, importFile, ASPECTS, STYLES, useBrand } from './store.js';
 import { I, openSettings } from './ui.js';
 import { LIBRARY, libraryKit } from './style-library.js';
 import { Engine } from './engine.js';
 import { localPlan, applyOps } from './ai.js';
-import { headerHTML, bindHeader, footerHTML, bindAspect, isLoggedIn, IMPORT_IC } from './marketing.js';
+import { headerHTML, bindHeader, footerHTML, bindAspect, isLoggedIn, IMPORT_IC, ytBoxHTML, bindYtBox, youtubeId, YT_LINK } from './marketing.js';
+import { brandPillHTML, bindBrandPill, pickedBrand } from './brand-ui.js';
 import { sideHTML, fillSide, sideCredits, sideJumps, firstName, projectCard } from './dashboard.js';
 import { PIC_DESCRIBE, PIC_CUT, PIC_ASK, PIC_EXPORT, PIC_YOUTUBE, PIC_EDITOR } from './site-art.js';
 
@@ -81,13 +82,14 @@ ${signedIn ? '' : '<div class="z-glow" aria-hidden="true"></div>'}
           <div class="z-box-actions">
             <button class="zround" type="button" title="Attach clips, photos or audio" aria-label="Attach clips, photos or audio" data-attach>${I.plus}</button>
             <label class="zsel"><i class="ar" aria-hidden="true"></i><select id="aspect" aria-label="Aspect ratio">${Object.entries(ASPECTS).map(([k, a]) => `<option value="${k}">${k} ${a.label.split(' ')[0]}</option>`).join('')}</select></label>
-            <label class="zsel"><select id="style" aria-label="Style"><option value="">Auto style</option>${Object.entries(STYLES).some(([, s]) => s.kit && !s.kit.library) ? `<optgroup label="Client styles">${Object.entries(STYLES).filter(([, s]) => s.kit && !s.kit.library).map(([k, s]) => `<option value="${k}">${s.name}</option>`).join('')}</optgroup>` : ''}<optgroup label="Style library">${LIBRARY.map(k => `<option value="${k.id}">${k.name}</option>`).join('')}</optgroup></select></label>
+            <label class="zsel"><select id="style" aria-label="Style"><option value="">Auto style</option>${Object.entries(STYLES).some(([, s]) => s.kit && !s.kit.library && !s.kit.brand) ? `<optgroup label="Client styles">${Object.entries(STYLES).filter(([, s]) => s.kit && !s.kit.library && !s.kit.brand).map(([k, s]) => `<option value="${k}">${s.name}</option>`).join('')}</optgroup>` : ''}<optgroup label="Style library">${LIBRARY.map(k => `<option value="${k.id}">${k.name}</option>`).join('')}</optgroup></select></label>
+            ${brandPillHTML()}
             <button class="zsend" type="button" id="go" disabled title="Create" aria-label="Create">${I.up}</button>
           </div>
           <input type="file" id="file" multiple accept="video/*,image/*,audio/*" hidden>
         </div>
       </div>
-      <div class="z-suggests">${SUGGEST.map(s => `<button class="zchip" type="button" data-sug="${esc(s)}">${esc(s)}</button>`).join('')}</div>
+      <div class="z-suggests"><a class="zchip yt" href="#/youtube"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="5.5" width="18" height="13" rx="4"/><path d="M10.2 9.3l4.6 2.7-4.6 2.7z" fill="currentColor"/></svg>YouTube to Shorts</a>${SUGGEST.map(s => `<button class="zchip" type="button" data-sug="${esc(s)}">${esc(s)}</button>`).join('')}</div>
 `;
   // Signed in: the workspace (rail, prompt on the aurora, projects sheet). Signed out: the marketing page.
   root.innerHTML = signedIn ? `
@@ -140,10 +142,14 @@ ${signedIn ? '' : '<div class="z-glow" aria-hidden="true"></div>'}
   pb.addEventListener('drop', e => { e.preventDefault(); pb.style.borderColor = ''; addFiles(e.dataTransfer.files); });
 
   async function create(text = ta.value.trim(), opts = {}) {
+    // a YouTube link can't be downloaded, so it goes to the page that asks for the creator's own copy
+    const link = !files.length && !picked && text.split(/\s+/).find(w => youtubeId(w));
+    if (link) { sessionStorage.setItem(YT_LINK, JSON.stringify({ url: link, ask: text.replace(link, '').replace(/\s+/g, ' ').trim() })); location.hash = '#/youtube'; return; }
     const p = newProject();
     p.settings.aspect = opts.aspect || $('#aspect', root).value;
     const st = opts.style || $('#style', root).value;
     if (st) p.settings.style = st;
+    useBrand(p, pickedBrand(), st);
     go.disabled = true;
     const ids = [];
     for (const f of files) { try { ids.push((await importFile(p, f)).id); } catch (e) { toast(e.message, 'error'); } }
@@ -159,7 +165,8 @@ ${signedIn ? '' : '<div class="z-glow" aria-hidden="true"></div>'}
   bindHeader(root, { onStart: () => ta.focus() });
 
   bindAspect(root);
-  if (!signedIn) return () => {};
+  const offBrand = bindBrandPill(root);
+  if (!signedIn) return offBrand;
 
   // projects: a slim strip when there are none, cards like the templates otherwise
   const mine = $('#projects', root);
@@ -199,6 +206,25 @@ ${signedIn ? '' : '<div class="z-glow" aria-hidden="true"></div>'}
   tpl.onclick = e => { const c = e.target.closest('[data-tpl]'); if (c) attach(TEMPLATES[+c.dataset.tpl]); };
   const came = sessionStorage.getItem(PICK);
   if (came !== null) { sessionStorage.removeItem(PICK); if (TEMPLATES[+came]) (document.fonts?.ready || Promise.resolve()).then(() => attach(TEMPLATES[+came])); }
+  return offBrand;
+}
+
+// #/youtube for someone signed in: the same link box as the public page, inside the workspace.
+export function mountYouTube(root) {
+  root.innerHTML = `<div class="landing z z-dash z-home">
+    ${sideHTML('youtube')}
+    <main class="z-dash-main z-home-main">
+      <div class="z-aurora" aria-hidden="true"></div>
+      <header class="z-home-hero z-yt-home">
+        <h1>Turn a YouTube video into a Short</h1>
+        <div class="z-box-wrap">${ytBoxHTML()}</div>
+        <p class="z-fine alt">No link? <a href="#" id="upl">Upload a video file</a></p>
+      </header>
+    </main>
+  </div>`;
+  bindHeader(root); fillSide(root); sideCredits(root); sideJumps(root.firstElementChild);
+  const input = bindYtBox(root);
+  setTimeout(() => input.focus(), 60);
   return () => {};
 }
 

@@ -2,7 +2,8 @@
 import { STYLES, canvasSize, clipsOn, end, timelineDuration, mediaURL, mediaOf, roleTrack } from './store.js';
 import { clamp, lerp, easeInOut, easeOut, bus } from './util.js';
 import { MusicPlayer } from './music.js';
-import { drawGraphic, drawBlockCaption, themeFor, fontsReady, drawProgress, paperGrid } from './graphics.js';
+import { cover, drawGraphic, drawBlockCaption, drawGlowCaption, themeFor, fontsReady, drawProgress, paperGrid } from './graphics.js';
+import { drawDesignFootage, drawDesignLogo, pageState } from './design.js';
 
 const KF_PROPS = ['x', 'y', 'scale', 'rotation', 'opacity'];
 
@@ -96,13 +97,18 @@ let HITS = null;
 export function collectHits(fn) { HITS = []; try { fn(); return HITS; } finally { HITS = null; } }
 const hit = (kind, c, x, y, w, h, text = '') => { if (HITS) HITS.push({ kind, clipId: c.id, x, y, w, h, text }); };
 
+// where a written scene sits in the video: a designed look opens, counts and closes differently
+function scenePlace(p, c) {
+  const all = p.clips.filter(x => x.type === 'scene' && x.trackId === c.trackId).sort((a, b) => a.start - b.start), i = all.indexOf(c);
+  return { index: i + 1, count: all.length, first: i === 0, last: i > 1 && i === all.length - 1 };
+}
 export function drawScene(ctx, W, H, c, lt, p) {
   const st = STYLES[p.settings.style] || STYLES.dreamy;
   const sc = c.scene || {};
   if (st.paper) {
     const g = { kind: sc.kind || (sc.data?.length ? 'chart' : sc.points?.length ? 'points' : sc.stat ? 'stat' : 'statement'), kicker: sc.kicker, headline: sc.headline, dek: sc.sub, points: sc.points, stat: sc.stat, label: sc.label, data: sc.data, unit: sc.unit, unitPrefix: sc.unitPrefix, meta: sc.meta, number: sc.number, url: sc.url, button: sc.button, quote: sc.quote, name: sc.name, role: sc.role };
     hit('background', c, 0, 0, W, H);
-    drawGraphic(ctx, W, H, g, lt, Math.max(0.1, c.duration), themeFor(p, st), { static: true, capsOn: p.settings.captions?.on && W <= H, hit: (x, y, w, h) => hit('headline', c, x, y, w, h, sc.headline) });
+    drawGraphic(ctx, W, H, g, lt, Math.max(0.1, c.duration), themeFor(p, st), { static: true, capsOn: p.settings.captions?.on && W <= H, ...scenePlace(p, c), hit: (x, y, w, h) => hit('headline', c, x, y, w, h, sc.headline) });
     return;
   }
   const pal = sc.colors || st.palettes[(sc.pi || 0) % st.palettes.length];
@@ -271,7 +277,8 @@ export function drawTitle(ctx, W, H, c, lt, p) {
 export function drawCaption(ctx, W, H, c, lt, p, pos = {}) {
   const style = p.settings.captions?.style || 'bold';
   if (style === 'block') {
-    const b = drawBlockCaption(ctx, W, H, c.text?.content, lt, themeFor(p, STYLES[p.settings.style]), { ...pos, capY: c.text?.y ?? pos.capY });
+    const T = themeFor(p, STYLES[p.settings.style]);
+    const b = T?.cap?.shape === 'glow' ? drawGlowCaption(ctx, W, H, c.text?.content, lt, T, p.settings.keywords, { ...pos, capY: c.text?.y ?? pos.capY }) : drawBlockCaption(ctx, W, H, c.text?.content, lt, T, { ...pos, capY: c.text?.y ?? pos.capY });
     if (b) hit('caption', c, b.x, b.y, b.w, b.h, c.text?.content || '');
     return;
   }
@@ -548,10 +555,12 @@ export class Engine {
     const p = this.p;
     ctx.save(); ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over'; ctx.filter = 'none';
     ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
-    this._frame = { under: false, cap: {} };
+    this._frame = { under: false, cap: {} }; pageState.over = 'footage';
+    const light = STYLES[p.settings.style]?.kit?.cuts === 'light' && !opts.onlyTrack; let lit = false;
     for (const tr of p.tracks) {
       if (tr.kind !== 'video' || tr.hidden) continue;
       if (opts.onlyTrack && tr.id !== opts.onlyTrack) continue;
+      if (light && !lit && (tr.role === 'titles' || tr.role === 'captions')) { lit = true; this.drawCutLight(ctx, W, H, t); }
       const list = clipsOn(p, tr.id).filter(c => !c.disabled);
       const idx = list.findIndex(c => t >= c.start && t < end(c));
       if (idx < 0) continue;
@@ -563,9 +572,74 @@ export class Engine {
       } else this.drawClip(ctx, W, H, c, lt);
       if (c.type !== 'caption' && c.type !== 'graphic' && c.type !== 'title') this._frame.under = true;
     }
+    if (!opts.onlyTrack) this.drawMark(ctx, W, H);
     const st = STYLES[p.settings.style];
     if (st?.kit?.progress?.on && !opts.onlyTrack) drawProgress(ctx, W, H, t, timelineDuration(p), themeFor(p, st), st.kit.progress.icon);
     ctx.restore();
+  }
+  // Light changes around the cuts between the speaker and the cutaways: the picture dims or flares into the cut,
+  // or smears sideways through it. A cutaway can name its own (c.cut), otherwise they alternate.
+  drawCutLight(ctx, W, H, t) {
+    const bt = roleTrack(this.p, 'broll'); if (!bt || bt.hidden) return;
+    const shots = clipsOn(this.p, bt.id).filter(c => !c.disabled && c.motion !== 'slide');
+    const cuts = [];
+    shots.forEach((c, i) => {
+      const kind = c.cut || ['dark', 'bright', 'dark', 'dark'][i % 4];
+      if (c.start > 0.05) cuts.push({ at: c.start, kind });
+      const nx = shots[i + 1]; if (!nx || nx.start - end(c) > 0.05) cuts.push({ at: end(c), kind: c.cut === 'whip' ? 'dark' : kind });
+    });
+    for (const { at, kind } of cuts) {
+      const d = t - at; if (d < -0.4 || d > 0.2 || kind === 'none') continue;
+      if (kind === 'whip') {
+        const r = 1 - Math.abs(d) / 0.15; if (r <= 0) continue;
+        const L = this.layer('W', W, H); L._ctx.clearRect(0, 0, W, H); L._ctx.drawImage(ctx.canvas, 0, 0, W, H);
+        const n = 14, span = W * 0.34 * r * r, off = (d < 0 ? -1 : 1) * W * 0.1 * r;
+        ctx.save(); for (let i = 0; i < n; i++) { ctx.globalAlpha = 1 / (i + 1); const x = -off + (i / (n - 1) - 0.5) * span; ctx.drawImage(L, x, 0); ctx.drawImage(L, x + (x > 0 ? -W : W), 0); } ctx.restore();
+        continue;
+      }
+      const k = d < 0 ? (1 + d / 0.4) ** 1.8 : Math.max(0, 1 - d / 0.16) * 0.45; // builds into the cut, clears fast after it
+      if (k <= 0.01) continue;
+      ctx.save();
+      if (kind === 'bright') { ctx.globalCompositeOperation = 'overlay'; ctx.globalAlpha = 0.6 * k; ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H); ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 0.12 * k; ctx.fillRect(0, 0, W, H); }
+      else { ctx.globalAlpha = 0.5 * k; ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H); }
+      ctx.restore();
+    }
+  }
+  imgFor(id) {
+    if (!mediaURL[id]) return null;
+    let img = this.imgs[id];
+    if (!img) { img = this.imgs[id] = new Image(); img.onload = () => this.draw(); img.src = mediaURL[id]; }
+    return img.complete && img.naturalWidth ? img : null;
+  }
+  // the channel's logo, small and centred, on every frame (settings.mark)
+  drawMark(ctx, W, H) {
+    const K = STYLES[this.p.settings.style]?.kit, own = this.p.settings.mark?.brand && this.p.settings.mark.x == null;
+    if (own && K?.design) return drawDesignLogo(ctx, W, H, themeFor(this.p, STYLES[this.p.settings.style]), this.p.brand?.logo, pageState.over);
+    const m = this.p.settings.mark, img = m && (m.brand ? this.logoImg(this.p.brand?.logo) : this.imgFor(m.mediaId)); if (!img) return;
+    const S = Math.min(W, H), u = S / 1080, r = img.naturalHeight / img.naturalWidth;
+    let w = (m.w || 0.2) * S; if (m.brand) w = Math.min(w, (m.w || 0.26) * 0.42 * S / r); // square and tall logos stay as discreet as wide ones
+    const h = w * r, x = m.x === 'left' ? 0.06 * S : m.x === 'right' ? W - 0.06 * S - w : W / 2 - w / 2;
+    ctx.save(); ctx.globalAlpha = m.opacity ?? 0.9; ctx.shadowColor = 'rgba(0,0,0,.55)'; ctx.shadowBlur = 16 * u; ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, x, (m.y ?? (m.brand ? 0.085 : 0.86)) * H - h / 2, w, h); ctx.restore();
+  }
+  logoImg(src) {
+    if (!src) return null;
+    if (this._logo?.key !== src) { const img = new Image(); img.onload = () => this.draw(); img.src = src; this._logo = { key: src, img }; }
+    const { img } = this._logo;
+    return img.complete && img.naturalWidth ? img : null;
+  }
+  // a photo or clip that slides across while the speaker keeps talking: quick in, slow through the middle, quick out
+  drawSlide(ctx, W, H, c, lt) {
+    const m = mediaOf(this.p, c.mediaId); let src = null, sw = 0, sh = 0;
+    if (c.type === 'image') { src = this.imgFor(c.mediaId); if (src) { sw = src.naturalWidth; sh = src.naturalHeight; } }
+    else { const rec = this.elFor(c); if (rec && rec.el.readyState >= 2) { src = rec.el; sw = src.videoWidth; sh = src.videoHeight; } }
+    if (!src || !m) return;
+    const u = Math.min(W, H) / 1080, ar = sw / sh, w = Math.min(W * (ar > 1 ? 0.88 : 0.7), H * 0.5 * ar), h = w / ar, b = 10 * u;
+    const q = clamp(lt / c.duration, 0, 1) * 2 - 1, x = W / 2 + (0.1 * q + 0.9 * q ** 5) * (W / 2 + w / 2 + 40 * u), y = H * (ar > 1.2 ? 0.2 : 0.4); // a wide picture passes above the speaker's eyes
+    const gr = gradeFor(this.p.settings.look, c.color);
+    ctx.save(); ctx.translate(x, y); ctx.rotate(q * 0.03); hit('media', c, x - w / 2, y - h / 2, w, h, c.name);
+    ctx.shadowColor = 'rgba(0,0,0,.6)'; ctx.shadowBlur = 50 * u; ctx.shadowOffsetY = 14 * u; ctx.fillStyle = '#fff'; ctx.fillRect(-w / 2 - b, -h / 2 - b, w + 2 * b, h + 2 * b);
+    ctx.shadowColor = 'transparent'; ctx.filter = gr.filter; ctx.drawImage(src, -w / 2, -h / 2, w, h); ctx.restore();
   }
   drawGraphicClip(ctx, W, H, c, lt) {
     const p = this.p, g = c.graphic || {};
@@ -593,6 +667,7 @@ export class Engine {
     if (c.type === 'caption') return drawCaption(ctx, W, H, c, lt, this.p, this._frame?.cap);
     if (c.type === 'graphic') return this.drawGraphicClip(ctx, W, H, c, lt);
     if (!this.graded(c)) return;
+    if (c.motion === 'slide') return this.drawSlide(ctx, W, H, c, lt);
     const L = this.layer('A', W, H);
     const tf = this.renderLayer(L, W, H, c, lt);
     ctx.save(); ctx.globalAlpha = alpha * tf.opacity; ctx.drawImage(L, 0, 0); ctx.restore();
@@ -619,7 +694,8 @@ export class Engine {
       }
       const media = mediaOf(this.p, c.mediaId);
       const stage = STYLES[this.p.settings.style]?.kit?.stage;
-      const put = (el, w, h) => stage ? drawStaged(lc, el, w, h, W, H, stage, c.crop, this.layer('S', 54, 96)) : drawCover(lc, el, w, h, W, H);
+      const st = STYLES[this.p.settings.style], T = st?.kit?.design ? themeFor(this.p, st) : null;
+      const put = (el, w, h) => T ? drawDesignFootage(lc, W, H, T, (x, y, bw, bh) => cover(lc, el, x, y, bw, bh, 0.42), lt) : stage ? drawStaged(lc, el, w, h, W, H, stage, c.crop, this.layer('S', 54, 96)) : drawCover(lc, el, w, h, W, H);
       if (!mediaURL[c.mediaId]) drawOffline(lc, W, H, media?.name);
       else if (c.type === 'image') {
         let img = this.imgs[c.mediaId];
@@ -632,6 +708,7 @@ export class Engine {
           // not decoded yet: hold the last frame shown on this track rather than flashing black
           const held = this._held?.[c.trackId];
           if (held && held.readyState >= 2) put(held, held.videoWidth, held.videoHeight);
+          else if (T) drawDesignFootage(lc, W, H, T, (x, y, bw, bh) => { lc.fillStyle = '#111'; lc.fillRect(x, y, bw, bh); }, lt);
           else { lc.fillStyle = '#111'; lc.fillRect(0, 0, W, H); }
         }
       }

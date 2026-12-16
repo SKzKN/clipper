@@ -1,6 +1,7 @@
 // Footer pages: #/youtube (YouTube creators), #/editors (video editors), #/pricing. Also the shared header/footer.
 import { LOGO_SVG, WORDMARK, esc, toast, $ } from './util.js';
-import { newProject, saveProjectNow, importFile, STYLES } from './store.js';
+import { newProject, saveProjectNow, importFile, STYLES, useBrand } from './store.js';
+import { brandPillHTML, bindBrandPill, pickedBrand } from './brand-ui.js';
 import { I, dropdown } from './ui.js';
 import { cloudEnabled, user, signOut, creditsNow, refreshCredits, fmtCredits } from './cloud.js';
 import { Engine } from './engine.js';
@@ -177,6 +178,7 @@ const phone = (key, label, color, tag) => `<figure class="z-phone"><div class="t
 async function startProject({ name, prompt, files = [], aspect = '9:16', style = '', source = null }) {
   const p = newProject(name || 'Untitled short');
   p.settings.aspect = aspect; if (style) p.settings.style = style;
+  useBrand(p, pickedBrand(), style);
   if (source) p.source = source;
   const ids = [];
   for (const f of files) { try { ids.push((await importFile(p, f)).id); } catch (e) { toast(e.message, 'error'); } }
@@ -200,16 +202,8 @@ async function youtubeInfo(id) {
 }
 
 // ================================================================== #/youtube — YouTube creators
-export function mountCreators(root) {
-  root.innerHTML = `
-  <div class="landing z">
-    ${headerHTML('youtube')}
-    <header class="z-hero yt">
-      <h1 class="z-h1">Turn your YouTube videos into Shorts</h1>
-      <p class="z-lead">Paste a link, add your copy of the video, then chat your way to a vertical Short with a hook, captions and music.</p>
-      <div class="z-box-wrap">
-        <div class="z-glow" aria-hidden="true"></div>
-        <div class="z-ytbox z-flow" id="ytbox">
+// The link box, shared by the public page and the signed-in one (mountYouTube in landing.js).
+export const ytBoxHTML = () => `<div class="z-ytbox z-flow" id="ytbox">
           <div class="z-ytrow">
             ${LINK_IC}
             <input id="yt" type="url" inputmode="url" autocomplete="off" spellcheck="false" aria-label="YouTube link" placeholder="Paste your YouTube link, e.g. youtube.com/watch?v=…">
@@ -225,8 +219,75 @@ export function mountCreators(root) {
             </div>
             <div class="yt-step-alt">No file handy? <a href="#" id="ytdraft">Draft a Short from the title instead</a></div>
           </div>
+          <div class="yt-tools">${brandPillHTML()}<span>Pick your look first, and every Short starts in it.</span></div>
           <input type="file" id="ytfile" accept="video/*" hidden>
-        </div>
+        </div>`;
+export const YT_LINK = 'zhorts.yt'; // a link (and what was asked) typed into the home prompt, carried over to the box
+export function bindYtBox(root) {
+  const input = $('#yt', root), go = $('#yt-go', root), prev = $('#ytprev', root), step = $('#ytstep', root), fileIn = $('#ytfile', root), box = $('#ytbox', root);
+  let vid = null, info = null, len = 30, style = '', infoReq = 0, ask = '';
+  const shake = () => { box.classList.remove('shake'); void box.offsetWidth; box.classList.add('shake'); };
+
+  async function onLink() {
+    const id = youtubeId(input.value);
+    if (id === vid) return;
+    vid = id; info = null; step.hidden = true;
+    if (!id) { prev.hidden = true; return; }
+    const req = ++infoReq;
+    prev.hidden = false;
+    prev.innerHTML = `<img src="https://i.ytimg.com/vi/${id}/hqdefault.jpg" alt=""><div class="yt-meta"><b class="sk">Loading video…</b><small></small>
+      <div class="yt-opts"><span class="lbl">Length</span>${[15, 30, 60].map(s => `<button class="zchip ${s === len ? 'on' : ''}" type="button" data-len="${s}">${s}s</button>`).join('')}
+      <label class="zsel"><select id="ytstyle" aria-label="Style"><option value="">Auto style</option>${Object.entries(STYLES).filter(([, s]) => s.kit && !s.kit.brand).map(([k, s]) => `<option value="${k}" ${k === style ? 'selected' : ''}>${s.name}</option>`).join('')}</select></label></div></div>`;
+    const i = await youtubeInfo(id);
+    if (req !== infoReq) return;
+    info = i;
+    $('.yt-meta b', prev).textContent = i.title || 'YouTube video';
+    $('.yt-meta b', prev).classList.remove('sk');
+    $('.yt-meta small', prev).textContent = i.author ? `by ${i.author}` : `youtu.be/${id}`;
+  }
+  input.addEventListener('input', onLink);
+  input.addEventListener('paste', () => setTimeout(onLink, 0));
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') go.click(); });
+  prev.addEventListener('click', e => {
+    const b = e.target.closest('[data-len]'); if (!b) return;
+    len = +b.dataset.len; prev.querySelectorAll('[data-len]').forEach(x => x.classList.toggle('on', x === b));
+  });
+  prev.addEventListener('change', e => { if (e.target.id === 'ytstyle') style = e.target.value; });
+  go.onclick = () => {
+    if (!vid) { shake(); toast('Paste a YouTube link, like youtube.com/watch?v=… or youtu.be/…', 'error', 3200); input.focus(); return; }
+    step.hidden = false;
+  };
+  const title = () => info?.title || 'my YouTube video';
+  const source = () => ({ type: 'youtube', id: vid, url: `https://www.youtube.com/watch?v=${vid}`, title: info?.title || null });
+  async function fromFile(f) {
+    if (!f) return;
+    if (!f.type.startsWith('video/')) return toast('That isn\'t a video file', 'error');
+    await startProject({ name: info?.title || f.name.replace(/\.\w+$/, ''), prompt: `Make a ${len} second short from my clips${vid ? ` about "${title()}"` : ''}${ask ? `. ${ask}` : ''}`, files: [f], style, source: vid ? source() : null });
+  }
+  $('#ytpick', root).onclick = () => fileIn.click();
+  fileIn.onchange = e => fromFile(e.target.files[0]);
+  const drop = $('#ytdrop', root);
+  drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); fromFile(e.dataTransfer.files[0]); });
+  $('#ytdraft', root).onclick = e => { e.preventDefault(); startProject({ name: info?.title || 'YouTube short', prompt: `Make a ${len} second short about ${title()}${ask ? `. ${ask}` : ''}`, style, source: source() }); };
+  $('#upl', root).onclick = e => { e.preventDefault(); vid = null; fileIn.click(); };
+  const came = sessionStorage.getItem(YT_LINK);
+  if (came) { sessionStorage.removeItem(YT_LINK); try { const c = JSON.parse(came); ask = c.ask || ''; input.value = c.url; onLink(); go.click(); } catch {} }
+  bindBrandPill(root);
+  return input;
+}
+
+export function mountCreators(root) {
+  root.innerHTML = `
+  <div class="landing z">
+    ${headerHTML('youtube')}
+    <header class="z-hero yt">
+      <h1 class="z-h1">Turn your YouTube videos into Shorts</h1>
+      <p class="z-lead">Paste a link, add your copy of the video, then chat your way to a vertical Short with a hook, captions and music.</p>
+      <div class="z-box-wrap">
+        <div class="z-glow" aria-hidden="true"></div>
+${ytBoxHTML()}
       </div>
       <p class="z-fine">Free to start, no editing skills needed. Exports for Shorts, TikTok and Reels.</p>
       <p class="z-fine alt">No link? <a href="#" id="upl">Upload a video file</a></p>
@@ -303,54 +364,7 @@ export function mountCreators(root) {
   </div>`;
 
   bindHeader(root);
-  const input = $('#yt', root), go = $('#yt-go', root), prev = $('#ytprev', root), step = $('#ytstep', root), fileIn = $('#ytfile', root), box = $('#ytbox', root);
-  let vid = null, info = null, len = 30, style = '', infoReq = 0;
-  const shake = () => { box.classList.remove('shake'); void box.offsetWidth; box.classList.add('shake'); };
-
-  async function onLink() {
-    const id = youtubeId(input.value);
-    if (id === vid) return;
-    vid = id; info = null; step.hidden = true;
-    if (!id) { prev.hidden = true; return; }
-    const req = ++infoReq;
-    prev.hidden = false;
-    prev.innerHTML = `<img src="https://i.ytimg.com/vi/${id}/hqdefault.jpg" alt=""><div class="yt-meta"><b class="sk">Loading video…</b><small></small>
-      <div class="yt-opts"><span class="lbl">Length</span>${[15, 30, 60].map(s => `<button class="zchip ${s === len ? 'on' : ''}" type="button" data-len="${s}">${s}s</button>`).join('')}
-      <label class="zsel"><select id="ytstyle" aria-label="Style"><option value="">Auto style</option>${Object.entries(STYLES).filter(([, s]) => s.kit).map(([k, s]) => `<option value="${k}" ${k === style ? 'selected' : ''}>${s.name}</option>`).join('')}</select></label></div></div>`;
-    const i = await youtubeInfo(id);
-    if (req !== infoReq) return;
-    info = i;
-    $('.yt-meta b', prev).textContent = i.title || 'YouTube video';
-    $('.yt-meta b', prev).classList.remove('sk');
-    $('.yt-meta small', prev).textContent = i.author ? `by ${i.author}` : `youtu.be/${id}`;
-  }
-  input.addEventListener('input', onLink);
-  input.addEventListener('paste', () => setTimeout(onLink, 0));
-  input.addEventListener('keydown', e => { if (e.key === 'Enter') go.click(); });
-  prev.addEventListener('click', e => {
-    const b = e.target.closest('[data-len]'); if (!b) return;
-    len = +b.dataset.len; prev.querySelectorAll('[data-len]').forEach(x => x.classList.toggle('on', x === b));
-  });
-  prev.addEventListener('change', e => { if (e.target.id === 'ytstyle') style = e.target.value; });
-  go.onclick = () => {
-    if (!vid) { shake(); toast('Paste a YouTube link, like youtube.com/watch?v=… or youtu.be/…', 'error', 3200); input.focus(); return; }
-    step.hidden = false;
-  };
-  const title = () => info?.title || 'my YouTube video';
-  const source = () => ({ type: 'youtube', id: vid, url: `https://www.youtube.com/watch?v=${vid}`, title: info?.title || null });
-  async function fromFile(f) {
-    if (!f) return;
-    if (!f.type.startsWith('video/')) return toast('That isn\'t a video file', 'error');
-    await startProject({ name: info?.title || f.name.replace(/\.\w+$/, ''), prompt: `Make a ${len} second short from my clips${vid ? ` about "${title()}"` : ''}`, files: [f], style, source: vid ? source() : null });
-  }
-  $('#ytpick', root).onclick = () => fileIn.click();
-  fileIn.onchange = e => fromFile(e.target.files[0]);
-  const drop = $('#ytdrop', root);
-  drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
-  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
-  drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); fromFile(e.dataTransfer.files[0]); });
-  $('#ytdraft', root).onclick = e => { e.preventDefault(); startProject({ name: info?.title || 'YouTube short', prompt: `Make a ${len} second short about ${title()}`, style, source: source() }); };
-  $('#upl', root).onclick = e => { e.preventDefault(); vid = null; fileIn.click(); };
+  const input = bindYtBox(root);
   root.querySelectorAll('[data-top]').forEach(a => (a.onclick = e => { e.preventDefault(); root.querySelector('.landing').scrollTo({ top: 0, behavior: 'smooth' }); setTimeout(() => input.focus(), 400); }));
   setTimeout(() => input.focus(), 60);
   return livePreviews(root);
