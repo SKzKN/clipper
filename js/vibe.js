@@ -468,7 +468,7 @@ export function mountVibe(root, { home, studio }) {
       }
       if (t.status === 'error') return `<div class="tx-row err"><span class="tx-ic">!</span>${name}<span class="tx-what" title="${esc(t.message || '')}">Couldn’t transcribe${t.code === 'no_credits' ? ' (out of credits)' : ''}</span><button class="tx-btn" data-tx-retry="${m.id}">Retry</button></div>`;
       const langSel = `<select class="tx-lang" data-tx-lang="${m.id}" title="Spoken language: change it to transcribe again">${Object.entries(SPEECH_LANGS).map(([k, v]) => `<option value="${k}" ${k === (t.lang || 'auto') ? 'selected' : ''}>${v}</option>`).join('')}</select>`;
-      return `<div class="tx-row"><span class="tx-ic ok">${I.check}</span>${name}<span class="tx-what">${t.segments.length ? `${mmss(t.seconds || 0)} of speech` : 'No speech found'}${t.engine === 'deepseek' && t.credits ? ` · ${fmtCredits(t.credits)} credits` : ''}</span>${langSel}${t.segments.length ? `<button class="tx-btn" data-tx-view="${m.id}">Text</button>` : ''}</div>`;
+      return `<div class="tx-row"><span class="tx-ic ok">${I.check}</span>${name}<span class="tx-what">${t.segments.length ? `${mmss(t.seconds || 0)} of speech` : 'No speech found'}${t.engine === 'deepseek' && t.credits ? ` · ${fmtCredits(t.credits)} credits` : ''}${t.engine === 'youtube' ? ' · from your YouTube captions' : ''}</span>${langSel}${t.segments.length ? `<button class="tx-btn" data-tx-view="${m.id}">Text</button>` : ''}</div>`;
     }).join('');
   }
   $('#tx', root).addEventListener('change', e => {
@@ -480,7 +480,7 @@ export function mountVibe(root, { home, studio }) {
     if (r) { const m = mediaOf(p, r.dataset.txRetry); retranscribe(p, m.id, m.transcript?.lang || p.settings.speechLang || 'auto'); renderTx(); return; }
     const v = e.target.closest('[data-tx-view]'); if (!v) return;
     const m = mediaOf(p, v.dataset.txView);
-    modal(`<h3 style="margin:0 0 4px">${esc(m.name)}</h3><p style="margin:0 0 12px;color:var(--dim);font-size:13px">Transcript · ${SPEECH_LANGS[m.transcript.lang] || 'Auto-detected'} · ${m.transcript.engine === 'deepseek' ? 'DeepSeek' : 'Whisper (in your browser)'}. Ask Zhorts things like “cut it to the best 30 seconds” or “remove the ums”.</p>
+    modal(`<h3 style="margin:0 0 4px">${esc(m.name)}</h3><p style="margin:0 0 12px;color:var(--dim);font-size:13px">Transcript · ${SPEECH_LANGS[m.transcript.lang] || 'Auto-detected'} · ${m.transcript.engine === 'deepseek' ? 'DeepSeek' : m.transcript.engine === 'youtube' ? `your ${m.transcript.kind === 'asr' ? 'automatic ' : ''}YouTube captions` : 'Whisper (in your browser)'}. Ask Zhorts things like “cut it to the best 30 seconds” or “remove the ums”.</p>
       <div class="tx-full">${m.transcript.segments.map(s => `<p><span>${mmss(s.start)}</span>${esc(s.text)}</p>`).join('')}</div>
       <div style="display:flex;justify-content:flex-end;margin-top:14px"><button class="btn" data-close>Close</button></div>`, { width: 560 });
   });

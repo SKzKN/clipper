@@ -96,6 +96,18 @@ Uploaded video and audio clips are transcribed automatically (`js/transcribe.js`
 - **DeepSeek** (`POST /v1/tools/asr`, through the `ai` function with header `x-zhorts-action: transcribe`) when signed in, the language is one DeepSeek supports, and the user has enough credits. Billed per started second at `DEEPSEEK_ASR_USD_PER_HOUR` (default $0.116/h) × 10, about 2 credits per minute of speech. Ledger rows have model `deepseek-asr` and `input_tokens` = seconds of audio.
 - **Whisper in the browser** (`js/whisper-worker.js`, transformers.js + `onnx-community/whisper-small`, ~250 MB downloaded once and cached) for everything else, including Estonian, and when signed out or out of credits. Free, nothing leaves the device.
 - The language picker next to each clip re-transcribes it.
+- **YouTube captions** (`js/youtube.js`, Connect YouTube): when a creator connects their channel and picks one of their videos, its captions (their own, else YouTube's automatic ones) become the transcript of the file they add, as long as the file is the same length to within 2 s. Nothing is transcribed or billed. Without a file, the AI drafts from the captions (`youtube_video` in the brief).
+
+### Connect YouTube
+
+Hidden until `YOUTUBE_CLIENT_ID` in `js/config.js` is set. Runs entirely in the browser with Google Identity Services: a one-hour access token kept in `sessionStorage`, no refresh token, nothing on the server. Scope `youtube.force-ssl` (the narrowest one that allows `captions.download`). YouTube offers no API to download the video itself, so the creator still adds their file.
+
+Setup in Google Cloud Console:
+1. Create a project and enable **YouTube Data API v3**.
+2. **OAuth consent screen**: app name Zhorts, support email, the privacy and terms links (`https://zhorts.pro/#/privacy`, `#/terms`), authorized domain `zhorts.pro`, scope `.../auth/youtube.force-ssl`. Until Google verifies the app (a sensitive scope, so it needs a demo video and review), only the test users you list can connect, up to 100.
+3. **Credentials → OAuth client ID → Web application**, authorized JavaScript origins `https://zhorts.pro` and `http://localhost:5178`. Put the client id in `YOUTUBE_CLIENT_ID`.
+
+Quota: the default is 10,000 units a day. Each video costs about 250 (`captions.list` 50 + `captions.download` 200 + a few reads), so roughly 40 videos a day; ask Google for more with the quota extension form once it's in use.
 
 
 ## Style library

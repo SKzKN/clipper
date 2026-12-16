@@ -646,3 +646,27 @@
   .br-ask { flex-wrap: wrap; }
   .br-ask input { flex-basis: 100%; }
 }
+
+/* ---------- Connect YouTube, in the link box ---------- */
+.yt-conn { padding: 4px 4px 0; }
+.yt-conn[hidden] { display: none; }
+.yt-conn-row { display: flex; align-items: center; gap: 10px; padding: 8px 6px 4px; font-size: 13px; color: var(--z-muted); }
+.yt-conn-row > span { flex: 1; min-width: 0; }
+.yt-conn-row b { color: var(--z-text); font-weight: 600; }
+.yt-conn-row .yt-logo { flex: none; color: var(--z-text-2); }
+.yt-conn-row .av { width: 24px; height: 24px; border-radius: 50%; flex: none; object-fit: cover; background: var(--z-fill); }
+.yt-conn-row .zb.text { height: 32px; }
+.yt-vids { display: grid; grid-auto-flow: column; grid-auto-columns: 148px; gap: 10px; overflow-x: auto; padding: 8px 6px 6px; scrollbar-width: thin; }
+.yt-vid { display: flex; flex-direction: column; gap: 6px; padding: 0; border: 0; background: transparent; color: var(--z-text-2); font-family: var(--z-font); font-size: 12px; line-height: 1.3; text-align: left; cursor: pointer; }
+.yt-vid .th { position: relative; display: block; border-radius: 10px; overflow: hidden; background: var(--z-fill); aspect-ratio: 16/9; }
+.yt-vid img { width: 100%; height: 100%; object-fit: cover; display: block; transition: opacity .15s; }
+.yt-vid i { position: absolute; right: 5px; bottom: 5px; padding: 1px 5px; border-radius: 5px; background: rgba(0,0,0,.75); color: #fff; font-style: normal; font-size: 11px; }
+.yt-vid .t { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.yt-vid:hover { color: var(--z-text); } .yt-vid:hover img { opacity: .85; }
+.yt-vids-note { padding: 6px 6px 8px; font-size: 12.5px; color: var(--z-dim); }
+.yt-cap { font-size: 12.5px; }
+.yt-cap.busy { color: var(--z-dim); }
+.yt-cap.ok { color: var(--z-text-2); }
+.yt-cap.ok::before { content: '✓ '; color: var(--z-orange); }
+.yt-cap.off { color: var(--z-dim); }
+@media (max-width: 640px) { .yt-conn-row:not(.on) { flex-wrap: wrap; } .yt-conn-row:not(.on) > span { flex-basis: calc(100% - 40px); } }

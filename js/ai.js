@@ -804,6 +804,18 @@ function transcriptOf(m) {
   return { transcript: out || 'no speech', ...(t.lang && t.lang !== 'auto' ? { language: t.lang } : {}) };
 }
 
+// The creator's YouTube video (Connect YouTube) while its file isn't in the project yet: what is said in it, from its
+// captions, so a draft is built from the real content. Once the file is added its clip carries this as its transcript.
+function youtubeSource(p) {
+  const c = p.source?.type === 'youtube' && p.source.captions;
+  if (!c?.segments?.length || p.media.some(m => m.transcript?.engine === 'youtube')) return {};
+  return { youtube_video: {
+    note: 'The YouTube video this short is about. Its footage is not in the project yet, so you cannot cut it: write the script and scenes from what is said here, keep the creator\'s own words and facts, and never invent any.',
+    title: p.source.title || null, duration: Math.round(c.seconds),
+    transcript: c.segments.map(s => `[${s.start.toFixed(1)}-${s.end.toFixed(1)}] ${s.text}`).join('\n').slice(0, 9000),
+  } };
+}
+
 function projectSummary(p, ctx) {
   return JSON.stringify({
     name: p.name, settings: p.settings,
@@ -812,6 +824,7 @@ function projectSummary(p, ctx) {
     graphics: p.clips.filter(c => c.type === 'graphic').map(c => ({ at: +c.start.toFixed(2), duration: +c.duration.toFixed(2), ...c.graphic, ...(c.mediaId ? { media_id: c.mediaId } : {}) })),
     ...(roleTrack(p, 'broll') ? { cutaways: p.clips.filter(c => c.trackId === roleTrack(p, 'broll').id).sort((a, b) => a.start - b.start).map(c => ({ at: +c.start.toFixed(2), duration: +c.duration.toFixed(2), media_id: c.mediaId, media_start: +(c.in || 0).toFixed(2), ...(c.motion === 'slide' ? { layout: 'slide' } : {}) })) } : {}),
     media_library: p.media.map(m => ({ id: m.id, name: m.name, type: m.type, duration: +(m.duration || 0).toFixed(1), ...(m.palette ? { footage_colors: m.palette } : {}), ...(m.vision?.text ? { on_screen: m.vision.text } : {}), ...transcriptOf(m) })),
+    ...youtubeSource(p),
     current_style: currentStyle(p),
     ...(p.brand ? { brand_look: brandForAI(p.brand) } : {}),
     style_library: LIBRARY.map(k => ({ id: k.id, name: k.name, for: k.for, look: k.mood })),
