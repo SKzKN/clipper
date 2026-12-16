@@ -109,7 +109,8 @@ export function normalizeKit(k = {}) {
   const accent = k.design ? hex(c.accent) || '#C9281D' : readable(hex(c.accent) || '#C9281D', card, 3);
   const font = n => (FONTS[n] ? n : null);
   const cap = k.caption || {};
-  const capBg = hex(cap.bg) || ink;
+  // an outline nobody chose a colour for has to contrast with its letters, not match the light text of a dark style
+  const capBg = hex(cap.bg) || (cap.shape === 'outline' ? (lum(hex(cap.text) || '#FFFFFF') > 0.4 ? '#111111' : '#FFFFFF') : ink);
   return {
     id: k.id, name: String(k.name || 'Client style').slice(0, 40), client: String(k.client || '').slice(0, 60), keywords: (Array.isArray(k.keywords) ? k.keywords : []).slice(0, 12).map(String),
     colors: { bg, bg2: hex(c.bg2) || bg, ink, accent, accent2: hex(c.accent2) || accent, card, muted: readable(hex(c.muted) || mix(ink, bg, 0.4), card, 4.5) },
