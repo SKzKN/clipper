@@ -108,8 +108,8 @@ export function drawScene(ctx, W, H, c, lt, p) {
   if (st.paper) {
     const g = { kind: sc.kind || (sc.data?.length ? 'chart' : sc.points?.length ? 'points' : sc.stat ? 'stat' : 'statement'), kicker: sc.kicker, headline: sc.headline, dek: sc.sub, points: sc.points, stat: sc.stat, label: sc.label, data: sc.data, unit: sc.unit, unitPrefix: sc.unitPrefix, meta: sc.meta, number: sc.number, url: sc.url, button: sc.button, quote: sc.quote, name: sc.name, role: sc.role };
     hit('background', c, 0, 0, W, H);
-    drawGraphic(ctx, W, H, g, lt, Math.max(0.1, c.duration), themeFor(p, st), { static: true, capsOn: p.settings.captions?.on, ...scenePlace(p, c), hit: (x, y, w, h) => hit('headline', c, x, y, w, h, sc.headline) });
-    return;
+    const T = themeFor(p, st), r = drawGraphic(ctx, W, H, g, lt, Math.max(0.1, c.duration), T, { static: true, capsOn: p.settings.captions?.on, ...scenePlace(p, c), hit: (x, y, w, h) => hit('headline', c, x, y, w, h, sc.headline) });
+    return W >= H && !T.design ? r : null; // in square and wide the captions go below the page's text
   }
   const pal = sc.colors || st.palettes[(sc.pi || 0) % st.palettes.length];
   const d = Math.max(0.1, c.duration), prog = clamp(lt / d, 0, 1.3);
@@ -680,7 +680,7 @@ export class Engine {
     const gr = gradeFor(this.p.settings.look, c.color);
     const applyTf = () => { lc.translate(W / 2 + tf.x * W, H / 2 + tf.y * H); lc.rotate((tf.rotation * Math.PI) / 180); lc.scale(tf.scale, tf.scale); lc.translate(-W / 2, -H / 2); };
     lc.save(); lc.filter = gr.filter; applyTf();
-    if (c.type === 'scene') drawScene(lc, W, H, c, lt, this.p);
+    if (c.type === 'scene') { const r = drawScene(lc, W, H, c, lt, this.p); if (r && this._frame) Object.assign(this._frame.cap, r); }
     else if (c.type === 'solid') { hit('background', c, 0, 0, W, H); lc.fillStyle = c.solid?.color || '#000'; lc.fillRect(0, 0, W, H); }
     else {
       hit('media', c, 0, 0, W, H, c.name);
