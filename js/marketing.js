@@ -6,6 +6,7 @@ import { I, dropdown } from './ui.js';
 import { cloudEnabled, user, signOut, creditsNow, refreshCredits, fmtCredits } from './cloud.js';
 import { Engine } from './engine.js';
 import { localPlan, applyOps } from './ai.js';
+import { youtubeConnectAvailable, connection, connectYouTube, disconnectYouTube, onYouTubeChange, myVideos, videoCaptions } from './youtube.js';
 
 // ------------------------------------------------------------------ shared chrome
 const check = `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`;
@@ -209,6 +210,7 @@ export const ytBoxHTML = () => `<div class="z-ytbox z-flow" id="ytbox">
             <input id="yt" type="url" inputmode="url" autocomplete="off" spellcheck="false" aria-label="YouTube link" placeholder="Paste your YouTube link, e.g. youtube.com/watch?v=…">
             <button class="zb primary" type="button" id="yt-go">Get my Shorts</button>
           </div>
+          <div class="yt-conn" id="ytconn" hidden></div>
           <div class="yt-preview" id="ytprev" hidden></div>
           <div class="yt-step" id="ytstep" hidden>
             <div class="yt-drop" id="ytdrop">
@@ -225,13 +227,14 @@ export const ytBoxHTML = () => `<div class="z-ytbox z-flow" id="ytbox">
 export const YT_LINK = 'zhorts.yt'; // a link (and what was asked) typed into the home prompt, carried over to the box
 export function bindYtBox(root) {
   const input = $('#yt', root), go = $('#yt-go', root), prev = $('#ytprev', root), step = $('#ytstep', root), fileIn = $('#ytfile', root), box = $('#ytbox', root);
-  let vid = null, info = null, len = 30, style = '', infoReq = 0, ask = '';
+  let vid = null, info = null, len = 30, style = '', infoReq = 0, ask = '', caps = null;
   const shake = () => { box.classList.remove('shake'); void box.offsetWidth; box.classList.add('shake'); };
 
   async function onLink() {
     const id = youtubeId(input.value);
     if (id === vid) return;
-    vid = id; info = null; step.hidden = true;
+    vid = id; info = null; caps = null; step.hidden = true;
+    conn.render();
     if (!id) { prev.hidden = true; return; }
     const req = ++infoReq;
     prev.hidden = false;
@@ -244,7 +247,26 @@ export function bindYtBox(root) {
     $('.yt-meta b', prev).textContent = i.title || 'YouTube video';
     $('.yt-meta b', prev).classList.remove('sk');
     $('.yt-meta small', prev).textContent = i.author ? `by ${i.author}` : `youtu.be/${id}`;
+    loadCaptions(id);
   }
+  // With YouTube connected, the captions of the creator's own video stand in for transcription.
+  function loadCaptions(id) {
+    if (!connection()) return;
+    const meta = $('.yt-meta', prev); if (!meta) return;
+    let line = $('.yt-cap', meta);
+    if (!line) { line = document.createElement('small'); line.className = 'yt-cap'; $('small', meta).after(line); }
+    line.className = 'yt-cap busy'; line.textContent = 'Reading your captions…';
+    const req = infoReq;
+    caps = videoCaptions(id).then(r => {
+      if (req !== infoReq) return r;
+      line.className = 'yt-cap ' + (r.ok ? 'ok' : 'off');
+      line.textContent = r.ok ? `Using your ${r.kind === 'asr' ? 'automatic ' : ''}captions, so there is nothing to transcribe` : r.message;
+      $('#ytdraft', root).textContent = r.ok ? 'Draft a Short from what you said instead' : 'Draft a Short from the title instead';
+      return r;
+    });
+  }
+  // the captions, if they arrive within a few seconds (a Short is never held up for them)
+  const captionsNow = async () => { if (!caps) return null; const r = await Promise.race([caps, new Promise(res => setTimeout(() => res(null), 8000))]); return r?.ok ? r : null; };
   input.addEventListener('input', onLink);
   input.addEventListener('paste', () => setTimeout(onLink, 0));
   input.addEventListener('keydown', e => { if (e.key === 'Enter') go.click(); });
@@ -258,11 +280,12 @@ export function bindYtBox(root) {
     step.hidden = false;
   };
   const title = () => info?.title || 'my YouTube video';
-  const source = () => ({ type: 'youtube', id: vid, url: `https://www.youtube.com/watch?v=${vid}`, title: info?.title || null });
+  const source = c => ({ type: 'youtube', id: vid, url: `https://www.youtube.com/watch?v=${vid}`, title: info?.title || null, ...(c ? { captions: { lang: c.lang, kind: c.kind, seconds: c.seconds, segments: c.segments } } : {}) });
   async function fromFile(f) {
     if (!f) return;
     if (!f.type.startsWith('video/')) return toast('That isn\'t a video file', 'error');
-    await startProject({ name: info?.title || f.name.replace(/\.\w+$/, ''), prompt: `Make a ${len} second short from my clips${vid ? ` about "${title()}"` : ''}${ask ? `. ${ask}` : ''}`, files: [f], style, source: vid ? source() : null });
+    const c = vid ? await captionsNow() : null;
+    await startProject({ name: info?.title || f.name.replace(/\.\w+$/, ''), prompt: `Make a ${len} second short from my clips${vid ? ` about "${title()}"` : ''}${ask ? `. ${ask}` : ''}`, files: [f], style, source: vid ? source(c) : null });
   }
   $('#ytpick', root).onclick = () => fileIn.click();
   fileIn.onchange = e => fromFile(e.target.files[0]);
@@ -270,12 +293,58 @@ export function bindYtBox(root) {
   drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
   drop.addEventListener('dragleave', () => drop.classList.remove('over'));
   drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); fromFile(e.dataTransfer.files[0]); });
-  $('#ytdraft', root).onclick = e => { e.preventDefault(); startProject({ name: info?.title || 'YouTube short', prompt: `Make a ${len} second short about ${title()}${ask ? `. ${ask}` : ''}`, style, source: source() }); };
+  $('#ytdraft', root).onclick = async e => { e.preventDefault(); const c = await captionsNow(); startProject({ name: info?.title || 'YouTube short', prompt: `Make a ${len} second short about ${title()}${c ? ' from what I say in the video' : ''}${ask ? `. ${ask}` : ''}`, style, source: source(c) }); };
   $('#upl', root).onclick = e => { e.preventDefault(); vid = null; fileIn.click(); };
+  const conn = bindYtConnect(root, () => vid, id => { input.value = `https://www.youtube.com/watch?v=${id}`; onLink(); go.click(); });
+  // connecting or disconnecting redraws the row and re-reads the captions of the link in the box
+  const offYt = onYouTubeChange(() => { if (!box.isConnected) return offYt(); conn.render(); if (vid) { vid = null; onLink(); } });
   const came = sessionStorage.getItem(YT_LINK);
   if (came) { sessionStorage.removeItem(YT_LINK); try { const c = JSON.parse(came); ask = c.ask || ''; input.value = c.url; onLink(); go.click(); } catch {} }
   bindBrandPill(root);
   return input;
+}
+
+// The Connect YouTube row of the link box: a button, or the connected channel and its latest videos to pick from.
+const YT_IC = `<svg class="yt-logo" aria-hidden="true" width="20" height="14" viewBox="0 0 20 14"><rect width="20" height="14" rx="4" fill="currentColor"/><path d="M8 4l5 3-5 3z" fill="#0b0b0d"/></svg>`;
+const mins = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
+function bindYtConnect(root, currentVid, pick) {
+  const el = $('#ytconn', root);
+  if (!youtubeConnectAvailable()) return { render() {} };
+  let vids = null, loading = false, failed = '';
+  async function loadVids() {
+    if (loading || vids) return;
+    loading = true; failed = '';
+    try { vids = await myVideos(12); } catch (e) { failed = e.message; }
+    loading = false; render();
+  }
+  function render() {
+    const ch = connection();
+    el.hidden = false;
+    if (!ch) {
+      vids = null;
+      el.innerHTML = `<div class="yt-conn-row">${YT_IC}<span>Connect your channel to pick a video and use its captions, so nothing has to be transcribed.</span><button class="zb sm" type="button" data-ytc>Connect YouTube</button></div>`;
+      return;
+    }
+    const strip = currentVid() ? '' : loading ? '<div class="yt-vids-note">Loading your videos…</div>'
+      : failed ? `<div class="yt-vids-note">${esc(failed)}</div>`
+      : vids && !vids.length ? '<div class="yt-vids-note">No long videos on this channel yet.</div>'
+      : vids ? `<div class="yt-vids" role="list" aria-label="Your latest videos">${vids.map(v => `<button type="button" class="yt-vid" role="listitem" data-ytv="${esc(v.id)}" title="${esc(v.title)}"><span class="th"><img src="${esc(v.thumb)}" alt="" loading="lazy"><i class="z-num">${mins(v.seconds)}</i></span><span class="t">${esc(v.title)}</span></button>`).join('')}</div>` : '';
+    el.innerHTML = `<div class="yt-conn-row on">${ch.thumb ? `<img class="av" src="${esc(ch.thumb)}" alt="">` : YT_IC}<span>Connected as <b>${esc(ch.title)}</b>${currentVid() ? '' : '. Pick a video or paste a link.'}</span><button class="zb text" type="button" data-ytoff>Disconnect</button></div>${strip}`;
+    if (!currentVid()) loadVids();
+  }
+  el.addEventListener('click', async e => {
+    if (e.target.closest('[data-ytc]')) {
+      const b = e.target.closest('[data-ytc]'); b.disabled = true; b.textContent = 'Connecting…';
+      try { const ch = await connectYouTube(); toast(`Connected to ${ch.title}`); }
+      catch (err) { toast(err.message, 'error', 4200); render(); }
+      return;
+    }
+    if (e.target.closest('[data-ytoff]')) { disconnectYouTube(); toast('YouTube disconnected'); return; }
+    const v = e.target.closest('[data-ytv]');
+    if (v) pick(v.dataset.ytv);
+  });
+  render();
+  return { render };
 }
 
 export function mountCreators(root) {

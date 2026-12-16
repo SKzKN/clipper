@@ -57,6 +57,10 @@ export function routeFor(editorId, step) {
   return pl.steps[step] || [''];
 }
 
+// Google OAuth client id (type "Web application") for Connect YouTube: creators pick a video from their channel and its
+// captions replace transcription. Empty = the Connect YouTube button is hidden. Setup steps are in js/youtube.js.
+export const YOUTUBE_CLIENT_ID = '';
+
 // Turn on once the Google provider is configured in Supabase → Authentication → Providers.
 export const GOOGLE_SIGN_IN = false;
 

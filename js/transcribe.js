@@ -6,6 +6,7 @@
 import { serverAIAvailable, transcribeAudio, creditsNow } from './cloud.js';
 import { S, mediaStore, mediaOf, commit, saveProject } from './store.js';
 import { bus } from './util.js';
+import { transcriptFromCaptions } from './youtube.js';
 
 export const SPEECH_LANGS = {
   auto: 'Auto-detect', en: 'English', et: 'Estonian', fi: 'Finnish', ru: 'Russian', lv: 'Latvian', lt: 'Lithuanian',
@@ -56,8 +57,18 @@ function progressText(p, ids) {
   return 'Listening to your clip';
 }
 
-export function transcribeMedia(p, m, lang = p.settings.speechLang || 'auto') {
+// The captions of the YouTube video this project was made from (Connect YouTube), when this clip is that video:
+// same length to within 2 s. Then the creator's captions are the transcript and nothing needs to listen.
+export function captionsFor(p, m) {
+  const c = p.source?.type === 'youtube' && p.source.captions;
+  if (!c?.segments?.length || (m.type !== 'video' && m.type !== 'audio') || !(Math.abs((m.duration || 0) - c.seconds) <= 2)) return null;
+  return transcriptFromCaptions(c, SPEECH_LANGS);
+}
+
+export function transcribeMedia(p, m, lang = p.settings.speechLang || 'auto', { useCaptions = true } = {}) {
   if (live.has(m.id)) return live.get(m.id).promise;
+  const yt = useCaptions && captionsFor(p, m);
+  if (yt) { apply(p, m.id, yt); return Promise.resolve(yt); }
   const st = { phase: 'decode', engine: null, done: 0, total: 0 };
   live.set(m.id, st); emit(m.id);
   st.promise = (async () => {
@@ -117,7 +128,7 @@ export function retranscribe(p, id, lang) {
   const m = mediaOf(p, id); if (!m || live.has(id)) return;
   p.settings.speechLang = lang;
   delete m.transcript;
-  return transcribeMedia(p, m, lang);
+  return transcribeMedia(p, m, lang, { useCaptions: false });
 }
 
 async function pool(items, n, fn) {
