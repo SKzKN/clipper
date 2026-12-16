@@ -71,17 +71,19 @@ export const FONTS = {
   'VT323': { css: 'VT323, monospace', q: 'VT323', w: 400 },
   'Silkscreen': { css: 'Silkscreen, monospace', q: 'Silkscreen:wght@400;700', w: 700 },
 };
-const loadedFonts = new Set();
+const loadedFonts = new Map(); // name → when it is ready, so a second caller waits for the same download
 export function loadFonts(names) {
   if (typeof document === 'undefined') return Promise.resolve();
-  const want = [...new Set(names.filter(n => FONTS[n] && !loadedFonts.has(n)))];
-  if (!want.length) return Promise.resolve();
-  want.forEach(n => loadedFonts.add(n));
-  const link = document.createElement('link'); link.rel = 'stylesheet';
-  link.href = `https://fonts.googleapis.com/css2?${want.map(n => 'family=' + FONTS[n].q).join('&')}&display=swap`;
-  document.head.appendChild(link);
-  return new Promise(r => { link.onload = r; link.onerror = r; setTimeout(r, 4000); })
-    .then(() => Promise.all(want.map(n => document.fonts.load(`${FONTS[n].w} 40px ${FONTS[n].css.split(',')[0]}`).catch(() => {}))));
+  const all = [...new Set(names.filter(n => FONTS[n]))], want = all.filter(n => !loadedFonts.has(n));
+  if (want.length) {
+    const link = document.createElement('link'); link.rel = 'stylesheet';
+    link.href = `https://fonts.googleapis.com/css2?${want.map(n => 'family=' + FONTS[n].q).join('&')}&display=swap`;
+    document.head.appendChild(link);
+    const ready = new Promise(r => { link.onload = r; link.onerror = r; setTimeout(r, 4000); })
+      .then(() => Promise.all(want.map(n => document.fonts.load(`${FONTS[n].w} 40px ${FONTS[n].css.split(',')[0]}`).catch(() => {}))));
+    want.forEach(n => loadedFonts.set(n, ready));
+  }
+  return Promise.all(all.map(n => loadedFonts.get(n)));
 }
 export const hexOf = c => hex(c);
 const hex = c => { const m = /^#?([0-9a-f]{6})$/i.exec(String(c || '').trim()); return m ? '#' + m[1].toUpperCase() : null; };

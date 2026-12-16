@@ -1,4 +1,4 @@
-// Style library: 20 ready-made video styles, written as plain data so any model (DeepSeek, GPT, Qwen, Claude…)
+// Style library: ready-made video styles, written as plain data so any model (DeepSeek, GPT, Qwen, Claude…)
 // can read one and apply it. Each entry is a kit (see normalizeKit in graphics.js) plus:
 //   for        — which clients/niches it suits
 //   mood       — the look in one line
@@ -6,6 +6,7 @@
 // A client never gets a library style unchanged: the AI uses one as the base of design_style and adapts it
 // (the client's name, their brand colour as accent, maybe a font or progress icon).
 import { normalizeKit } from './graphics.js';
+import { LOOKS } from './look-library.js';
 
 const RAW = [
   { slug: 'broadsheet', name: 'Broadsheet', for: 'news, politics, commentary, journalism, history',
@@ -136,7 +137,8 @@ const RAW = [
     caption: { shape: 'pill', bg: '#FFFFFF', text: '#2A1B3D', case: 'sentence' }, progress: { on: true, icon: '✨' }, music: 'upbeat' },
 ];
 
-export const LIBRARY = RAW.map(r => {
+// The designed looks come as complete layouts: no texture, rail or frame on top of their own shapes.
+export const LIBRARY = [...RAW, ...LOOKS.map(l => ({ texture: 'plain', frame: false, ...l }))].map(r => {
   const id = 'lib_' + r.slug.replace(/-/g, '_');
   return { ...normalizeKit({ ...r, id, keywords: r.for.split(/,\s*/) }), id, base: id, for: r.for, library: true };
 });
