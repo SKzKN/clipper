@@ -183,6 +183,14 @@ function wrapWords(ctx, words, maxW) {
   if (cur.length) lines.push(cur);
   return lines;
 }
+// the size at which the longest word still fits the width, so it never runs off the edge; leaves the font set to it
+function fitWord(ctx, words, maxW, size, face) {
+  ctx.font = face(size); const widest = Math.max(0, ...words.map(x => ctx.measureText(x.t).width));
+  if (widest > maxW) { size *= maxW / widest * 0.995; ctx.font = face(size); }
+  return size;
+}
+// width of the 01, 02 … column: wide letters need more of it
+function numberCol(ctx, pts, ns, T, least) { ctx.font = `${T.hw} ${ns}px ${T.serif}`; return Math.max(ns * least, ...pts.map((_, i) => ctx.measureText(String(i + 1).padStart(2, '0')).width + ns * 0.3)); }
 function drawWords(ctx, line, x, y, col, acc) {
   const sp = ctx.measureText(' ').width; let cx = x;
   ctx.textAlign = 'left';
@@ -282,24 +290,25 @@ export function content(ctx, g, box, T, u, s, a, draw) {
     });
     y += ns * 1.05;
     if (g.label) {
-      const ls = 46 * u * s; ctx.font = `600 ${ls}px ${T.sans}`;
-      const lines = wrapWords(ctx, accentSpans(g.label), w);
+      const ws = accentSpans(g.label), ls = fitWord(ctx, ws, w, 46 * u * s, z => `600 ${z}px ${T.sans}`);
+      const lines = wrapWords(ctx, ws, w);
       P(2, () => { ctx.textBaseline = 'top'; lines.forEach((l, i) => drawWords(ctx, l, x, y + i * ls * 1.28, T.ink, T.accent)); });
       y += lines.length * ls * 1.28 + ls * 0.4;
     }
   }
 
   if (kind === 'quote') {
-    const qs = hs; ctx.font = `${T.hw} ${qs * 2.4}px ${T.serif}`; ctx.textBaseline = 'top';
+    const qw = accentSpans(g.quote || g.headline, true), qs = fitWord(ctx, qw, w, hs, z => `${T.hw} ${z}px ${T.serif}`); ctx.font = `${T.hw} ${qs * 2.4}px ${T.serif}`; ctx.textBaseline = 'top';
     P(1, () => { ctx.fillStyle = T.accent; ctx.fillText('“', x - qs * 0.1, y - qs * 0.45); });
     y += qs * 1.25;
     ctx.font = `${T.hw} ${qs}px ${T.serif}`;
-    const lines = wrapWords(ctx, accentSpans(g.quote || g.headline, true), w);
+    const lines = wrapWords(ctx, qw, w);
     P(2, () => { lines.forEach((l, i) => drawWords(ctx, l, x, y + i * qs * 1.18, T.ink, T.accent)); });
     y += lines.length * qs * 1.18 + qs * 0.45;
     if (g.name) {
-      const ns = 26 * u * s; ctx.font = `600 ${ns}px ${T.mono}`;
-      P(3, () => { ctx.fillStyle = T.muted; ctx.textBaseline = 'top'; spaced(ctx, ('— ' + g.name + (g.role ? ', ' + g.role : '')).toUpperCase(), x, y, ns * 0.18); });
+      const by = ('— ' + g.name + (g.role ? ', ' + g.role : '')).toUpperCase(); let ns = 26 * u * s; ctx.font = `600 ${ns}px ${T.mono}`;
+      const bw = spacedWidth(ctx, by, ns * 0.18); if (bw > w) { ns *= w / bw; ctx.font = `600 ${ns}px ${T.mono}`; }
+      P(3, () => { ctx.fillStyle = T.muted; ctx.textBaseline = 'top'; spaced(ctx, by, x, y, ns * 0.18); });
       y += ns * 1.8;
     }
     return y - box.y;
@@ -307,17 +316,17 @@ export function content(ctx, g, box, T, u, s, a, draw) {
 
   // headline: big serif, one red accent
   if (g.headline && kind !== 'lower') {
-    ctx.font = `${T.hw} ${hs}px ${T.serif}`; ctx.textBaseline = 'top';
-    const lines = wrapWords(ctx, accentSpans(g.headline, true), w);
-    P(kind === 'stat' ? 3 : 1, () => lines.forEach((l, i) => drawWords(ctx, l, x, y + i * hs * 1.08, T.ink, T.accent)));
-    y += lines.length * hs * 1.08 + hs * 0.22;
+    const ws = accentSpans(g.headline, true), fs = fitWord(ctx, ws, w, hs, z => `${T.hw} ${z}px ${T.serif}`); ctx.textBaseline = 'top';
+    const lines = wrapWords(ctx, ws, w);
+    P(kind === 'stat' ? 3 : 1, () => lines.forEach((l, i) => drawWords(ctx, l, x, y + i * fs * 1.08, T.ink, T.accent)));
+    y += lines.length * fs * 1.08 + fs * 0.22;
   }
 
   if (kind === 'points') {
     P(2, () => { ctx.fillStyle = T.frame; ctx.fillRect(x, y, w, Math.max(1, 2.4 * u)); });
     y += 44 * u * s;
-    const ns = 60 * u * s, ts = 44 * u * s, numW = ns * 1.6;
     const pts = (g.points || []).slice(0, 5);
+    const ns = 60 * u * s, numW = numberCol(ctx, pts, ns, T, 1.6), ts = fitWord(ctx, pts.flatMap(pt => accentSpans(pt)), w - numW, 44 * u * s, z => `600 ${z}px ${T.sans}`);
     pts.forEach((pt, i) => {
       ctx.font = `600 ${ts}px ${T.sans}`;
       const lines = wrapWords(ctx, accentSpans(pt), w - numW);
@@ -335,10 +344,11 @@ export function content(ctx, g, box, T, u, s, a, draw) {
     y += 10 * u * s;
     const pts = (g.points || []).slice(0, 4), n = Math.max(1, pts.length);
     const vertical = box.vertical;
-    const gap = 26 * u * s, ns = 62 * u * s, ts = 40 * u * s, pad = 32 * u * s;
+    const gap = 26 * u * s, ns = 62 * u * s, pad = 32 * u * s;
     const cw = vertical ? w : (w - gap * (n - 1)) / n;
+    const numW = numberCol(ctx, pts, ns, T, 1.5), ts = fitWord(ctx, pts.flatMap(pt => accentSpans(pt)), vertical ? cw - pad * 2 - numW : cw - pad * 2, 40 * u * s, z => `600 ${z}px ${T.sans}`);
     ctx.font = `600 ${ts}px ${T.sans}`;
-    const wrapped = pts.map(pt => wrapWords(ctx, accentSpans(pt), vertical ? cw - pad * 2 - ns * 1.5 : cw - pad * 2));
+    const wrapped = pts.map(pt => wrapWords(ctx, accentSpans(pt), vertical ? cw - pad * 2 - numW : cw - pad * 2));
     const ch = vertical ? 0 : pad * 2 + ns * 1.25 + Math.max(...wrapped.map(l => l.length)) * ts * 1.3;
     pts.forEach((pt, i) => {
       const hgt = vertical ? pad * 1.8 + Math.max(ns, wrapped[i].length * ts * 1.3) : ch;
@@ -349,7 +359,7 @@ export function content(ctx, g, box, T, u, s, a, draw) {
         ctx.strokeStyle = T.frame; ctx.lineWidth = Math.max(1, 2 * u); rr(ctx, cx, cy, cw, hgt, cr); ctx.stroke();
         ctx.save(); rr(ctx, cx, cy, cw, hgt, cr); ctx.clip(); ctx.fillStyle = T.accent; ctx.fillRect(cx, cy, cw, 7 * u); ctx.restore();
         ctx.textBaseline = 'top'; ctx.font = `${T.hw} ${ns}px ${T.serif}`; ctx.fillStyle = T.accent;
-        if (vertical) { ctx.fillText(String(i + 1).padStart(2, '0'), cx + pad, cy + pad * 0.85); ctx.font = `600 ${ts}px ${T.sans}`; wrapped[i].forEach((l, k) => drawWords(ctx, l, cx + pad + ns * 1.5, cy + pad * 0.85 + ns * 0.1 + k * ts * 1.3, T.ink, T.accent)); }
+        if (vertical) { ctx.fillText(String(i + 1).padStart(2, '0'), cx + pad, cy + pad * 0.85); ctx.font = `600 ${ts}px ${T.sans}`; wrapped[i].forEach((l, k) => drawWords(ctx, l, cx + pad + numW, cy + pad * 0.85 + ns * 0.1 + k * ts * 1.3, T.ink, T.accent)); }
         else { ctx.fillText(String(i + 1).padStart(2, '0'), cx + pad, cy + pad); ctx.font = `600 ${ts}px ${T.sans}`; wrapped[i].forEach((l, k) => drawWords(ctx, l, cx + pad, cy + pad + ns * 1.25 + k * ts * 1.3, T.ink, T.accent)); }
       });
       if (vertical) y += hgt + gap;
@@ -495,23 +505,25 @@ export function drawGraphic(ctx, W, H, g, lt, d, T, opts = {}) {
   ctx.translate(slideIn * W - slideOut * W, 0);
   ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = 50 * u; ctx.fillStyle = T.paper; ctx.fillRect(0, 0, W, H); ctx.restore();
   paper(ctx, 0, 0, W, H, T, u, kind !== 'page' && kind !== 'cta');
-  const top = vertical ? H * 0.05 : 0, bottom = vertical && opts.capsOn ? H * 0.7 : H * 0.95;
+  // the spoken words sit under the page: higher in vertical, where an app's own buttons cover the bottom. Glow captions take two lines.
+  const capY = vertical ? 0.78 : Math.max(0.87, T.cap?.y ?? 0), low = vertical ? 0.7 : T.cap?.shape === 'glow' ? 0.77 : 0.805;
+  const top = vertical ? H * 0.05 : opts.capsOn ? H * 0.08 : 0, bottom = H * (opts.capsOn ? low : 0.95);
   const area = { x: 0, y: top, w: W, h: bottom - top };
   if (kind === 'page') drawPage(ctx, W, H, g, T, u, vertical, a, opts, lt);
   else if (kind === 'article') drawArticle(ctx, area, g, T, u, vertical, a, opts.media);
-  else cardIn(ctx, g, area, T, u, a, kind, vertical, opts.hit);
-  if (vertical && opts.capsOn) res.capY = 0.78;
+  else cardIn(ctx, g, area, T, u, a, kind, vertical, opts.hit, !vertical && opts.capsOn);
+  if (opts.capsOn) res.capY = capY;
   ctx.restore(); return res;
 }
 
 // content centred in an area, on a white framed card for list-like kinds, straight on the paper for big type
-function cardIn(ctx, g, area, T, u, a, kind, narrow, hit) {
+function cardIn(ctx, g, area, T, u, a, kind, narrow, hit, tight) { // tight: a low frame that already gave up its lower part to the spoken words
   const onCard = ['points', 'cards', 'chart', 'quote'].includes(kind);
   const mx = area.w * (narrow ? 0.06 : 0.09);
   const card = { x: area.x + mx, w: area.w - mx * 2 };
   const padX = onCard ? 64 * u : 20 * u, padY = onCard ? 60 * u : 0;
   const inner = { x: card.x + padX, w: card.w - padX * 2, vertical: narrow || card.w < 1000 * u };
-  const s = scaleToFit(ctx, g, inner, T, u, area.h * (onCard ? 0.8 : 0.7) - padY * 2, 1.7);
+  const s = scaleToFit(ctx, g, inner, T, u, area.h * (tight ? (onCard ? 0.94 : 0.82) : onCard ? 0.8 : 0.7) - padY * 2, 1.7);
   const h = content(ctx, g, { ...inner, y: 0 }, T, u, s, () => 1, false);
   const ch = h + padY * 2, cy = area.y + (area.h - ch) / 2;
   if (onCard) framedCard(ctx, card.x, cy, card.w, ch, T, u);
@@ -523,7 +535,8 @@ function cardIn(ctx, g, area, T, u, a, kind, narrow, hit) {
 // ONE serif take line under it and one mono source/date label.
 function drawPage(ctx, W, H, g, T, u, vertical, a, opts, lt) {
   let win, tx, ty, tw;
-  if (vertical) { win = { x: 80 * u, y: 150 * u, w: W - 160 * u, h: 690 * u }; tx = 80 * u; ty = win.y + win.h + 140 * u; tw = W - 160 * u; }
+  if (vertical) { win = { x: 80 * u, y: 150 * u, w: W - 160 * u, h: opts.capsOn ? Math.min(690 * u, H * 0.7 - 475 * u) : 690 * u }; tx = 80 * u; ty = win.y + win.h + 140 * u; tw = W - 160 * u; }
+  else if (W < H * 1.3) { win = { x: 80 * u, y: 110 * u, w: W - 160 * u, h: (opts.capsOn ? 450 : 600) * u }; tx = 80 * u; ty = win.y + win.h + 115 * u; tw = W - 160 * u; } // square: the words go under the window
   else { win = { x: W * 0.06, y: H * 0.14, w: W * 0.5, h: W * 0.5 * 0.5625 }; tx = W * 0.61; tw = W * 0.33; ty = H * 0.4; }
   // white mat + ink frame, then what's inside the window
   const m = 16 * u;
@@ -553,10 +566,10 @@ function drawPage(ctx, W, H, g, T, u, vertical, a, opts, lt) {
   // the take
   const take = g.headline || g.take || '';
   if (take) {
-    let fs = (vertical ? 92 : 78) * u;
-    ctx.font = `${T.hw} ${fs}px ${T.serif}`;
-    let lines = wrapWords(ctx, accentSpans(take, true), tw);
-    if (lines.length > 2) { fs *= 0.8; ctx.font = `${T.hw} ${fs}px ${T.serif}`; lines = wrapWords(ctx, accentSpans(take, true), tw); }
+    const words = accentSpans(take, true), face = z => `${T.hw} ${z}px ${T.serif}`;
+    let fs = fitWord(ctx, words, tw, (vertical ? 92 : 78) * u, face);
+    let lines = wrapWords(ctx, words, tw);
+    if (lines.length > 2) { fs *= 0.8; ctx.font = face(fs); lines = wrapWords(ctx, words, tw); }
     const v = a(1);
     ctx.save(); ctx.globalAlpha *= v; ctx.translate(0, (1 - easeOut(v)) * 20 * u); ctx.textBaseline = 'alphabetic';
     lines.forEach((l, i) => drawWords(ctx, l, tx, ty + i * fs * 1.06, T.ink, T.accent));
