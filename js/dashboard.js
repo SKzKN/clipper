@@ -13,6 +13,7 @@ const IC = {
   spark: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg>`,
   tag: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h7l9 9-7 7-9-9z"/><circle cx="8.5" cy="8.5" r="1.2"/></svg>`,
   chev: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>`,
+  yt: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5.5" width="18" height="13" rx="4"/><path d="M10.2 9.3l4.6 2.7-4.6 2.7z" fill="currentColor"/></svg>`,
   dots: `<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>`,
 };
 
@@ -50,6 +51,7 @@ export function sideHTML(active) {
       ${u ? `<button type="button" class="z-ws" data-account aria-label="Account" aria-haspopup="menu">${ownerAvatar()}<span class="n">${esc(first ? first + '’s Zhorts' : 'Your Zhorts')}</span>${IC.chev}</button>` : `<div class="z-ws-out">${accountHTML()}</div>`}
       <nav class="z-side-nav">
         ${it('new', '#/', IC.plus, 'New video', 'data-side-new')}
+        ${it('youtube', '#/youtube', IC.yt, 'YouTube to Shorts', 'title="YouTube to Shorts"')}
         <button type="button" class="it" data-focus-search>${IC.search}<span>Search</span></button>
         ${it('projects', '#/projects', IC.tiles, 'Projects')}
         ${it('templates', '#/templates', IC.spark, 'Templates')}

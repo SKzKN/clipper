@@ -1,8 +1,9 @@
 // Router: #/ landing + projects · footer pages #/youtube #/editors #/pricing · #/p/:id vibe workspace · #/studio/:id[/page] pro editor
 import { S, loadProject, hydrateMedia, saveProjectNow, isDirty } from './store.js';
 import { engine } from './engine.js';
-import { mountLanding, mountTemplates } from './landing.js';
-import { mountCreators, mountEditors, mountPricing } from './marketing.js';
+import { mountLanding, mountTemplates, mountYouTube } from './landing.js';
+import { syncBrands } from './brand-ui.js';
+import { mountCreators, mountEditors, mountPricing, isLoggedIn } from './marketing.js';
 import { mountLegal } from './legal.js';
 import { mountVibe } from './vibe.js';
 import { mountStudio } from './studio.js';
@@ -79,8 +80,8 @@ async function route() {
       document.title = 'Import — Zhorts';
       dispose = mountImport(app, { home: nav.home, src: new URLSearchParams(h.split('?')[1] || '').get('src') });
     } else if (page === '/youtube') {
-      document.title = 'Zhorts — Turn your YouTube videos into Shorts';
-      dispose = mountCreators(app);
+      document.title = isLoggedIn() ? 'YouTube to Shorts — Zhorts' : 'Zhorts — Turn your YouTube videos into Shorts';
+      dispose = isLoggedIn() ? mountYouTube(app) : mountCreators(app);
     } else if (page === '/editors') {
       document.title = 'Zhorts for video editors — Don\'t just edit. Vibe edit.';
       dispose = mountEditors(app);
@@ -103,10 +104,11 @@ addEventListener('beforeunload', () => S.project && saveProjectNow(S.project));
 onAuthChange(u => {
   const h = location.hash.replace(/^#/, '') || '/';
   if (!u && S.project) S.project = null;
+  if (u) syncBrands();
   if (/^\/(p|studio)\//.test(h) && u) return; // keep editing undisturbed
   route();
 });
-initCloud().finally(route);
+initCloud().finally(() => { route(); syncBrands(); });
 
 // Another tab saved the open project: pick up its copy instead of keeping a stale one (unless this tab has unsaved edits).
 addEventListener('storage', e => {

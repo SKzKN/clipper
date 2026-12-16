@@ -2,6 +2,7 @@
 import { uid, bus, snapFrame } from './util.js';
 import { normalizeKit, kitStyle, loadFonts } from './graphics.js';
 import { LIBRARY } from './style-library.js';
+import { brandKit, brandLook } from './brand.js';
 
 export const ASPECTS = {
   '9:16': { w: 1080, h: 1920, label: 'Vertical 9:16' },
@@ -146,8 +147,23 @@ setTimeout(() => { try { listKits().forEach(registerKit); } catch {} }, 0);
 setTimeout(() => LIBRARY.forEach(k => { STYLES[k.id] ||= kitStyle(k); }), 0);
 // keep p.kit in step with p.settings.style when that style is a kit (library or client)
 export function adoptStyle(p) {
-  const k = STYLES[p.settings.style]?.kit;
+  let k = STYLES[p.settings.style]?.kit;
+  if (k && p.brand) { k = brandKit(p.brand, k); p.settings.style = k.id; }
   if (k) { p.kit = k; registerKit(k); } else delete p.kit;
+}
+// Start a project in a brand look. `style` is the style picked for this one video, if any; else the brand's own look.
+export function useBrand(p, b, style = '') {
+  if (!b) return;
+  const { looks, chosen, book, sample, ...own } = b, k = style ? null : brandLook(b);
+  p.brand = { ...JSON.parse(JSON.stringify(own)), style };
+  if (k) {
+    registerKit(k); p.brand.style = k.id; Object.assign(p.settings, { transition: 'cut' });
+    Object.assign(p.settings.captions, { on: true, style: 'block' });
+    if (k.music) Object.assign(p.settings.music, { on: true, mood: k.music, volume: Math.min(p.settings.music.volume ?? 0.3, 0.18) }); else p.settings.music.on = false;
+  }
+  if (STYLES[p.brand.style]) p.settings.style = p.brand.style; else p.brand.style = '';
+  adoptStyle(p);
+  if (b.logo) p.settings.mark = { brand: true, w: 0.26, opacity: 1 }; // a designed look knows its place; other styles show it top centre
 }
 
 // Cloud sync plugs in here (js/cloud.js). Without it everything stays on this device.
@@ -156,6 +172,7 @@ export const cloudHooks = {
   onSave: null,         // (project) after a local save
   onDelete: null,       // (id, mediaIds, owner) after a local delete
   onMedia: null,        // (project, mediaId, file) after an import
+  brandsFile: null,     // { read() -> list file | null, write(file) }: brand looks kept in the account
   fetchMedia: null,     // (project, media) -> Blob | null, for clips not on this device
 };
 

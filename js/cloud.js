@@ -179,6 +179,7 @@ function push(p) {
   }, 1200);
 }
 
+const BRANDS_FILE = 'brands.json';
 const mediaPath = (owner, id) => `${owner}/${id}`;
 async function uploadMedia(p, id, file) {
   const uid = user()?.id; if (!sb || !uid) return;
@@ -208,6 +209,26 @@ function installHooks() {
     const { error } = await sb.from('projects').delete().eq('id', id);
     if (error) return syncError('delete failed', error);
     if (mediaIds.length) await sb.storage.from('media').remove(mediaIds.map(m => mediaPath(uid, m)));
+  };
+  // Brand looks are one small private file next to this person's clips.
+  cloudHooks.brandsFile = {
+    async read() {
+      const uid = user()?.id; if (!sb || !uid) throw new Error('Not signed in');
+      const { data: have, error: le } = await sb.storage.from('media').list(uid, { search: BRANDS_FILE, limit: 10 });
+      if (le) throw le; // not the same as "no file yet": never overwrite what could not be read
+      if (!have?.some(o => o.name === BRANDS_FILE)) return null;
+      // a plain download can be an older copy from the storage cache; a link made just now never is
+      const { data, error } = await sb.storage.from('media').createSignedUrl(mediaPath(uid, BRANDS_FILE), 60);
+      if (error) throw error;
+      const r = await fetch(`${data.signedUrl}&t=${Date.now()}`, { cache: 'no-store' });
+      if (!r.ok) throw new Error(`Brand looks could not be read (${r.status})`);
+      return r.json();
+    },
+    async write(file) {
+      const uid = user()?.id; if (!sb || !uid) throw new Error('Not signed in');
+      const { error } = await sb.storage.from('media').upload(mediaPath(uid, BRANDS_FILE), new Blob([JSON.stringify(file)], { type: 'application/json' }), { upsert: true, contentType: 'application/json', cacheControl: '0' });
+      if (error) throw error;
+    },
   };
   cloudHooks.fetchMedia = async (p, m) => {
     const uid = user()?.id; if (!sb || !uid) return null;

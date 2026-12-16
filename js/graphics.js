@@ -8,6 +8,7 @@
 //              quote, name, role, data:[{label,value,hi?}], unit, unitPrefix, meta, number, url, button }
 // "*word*" (or "*two words*") in headline/quote/points marks the accent.
 import { clamp, easeOut, easeInOut, lerp } from './util.js';
+import { normalizeDesign, drawDesignGraphic } from './design.js';
 
 export const GRAPHIC_KINDS = ['page', 'statement', 'points', 'cards', 'stat', 'quote', 'article', 'chart', 'chapter', 'lower', 'cta', 'endcard'];
 
@@ -20,7 +21,7 @@ export const THEMES = {
   dark: { paper: '#101114', dots: 'rgba(255,255,255,.09)', ink: '#F4F1EA', accent: '#E0483C', muted: '#A7A39B', card: '#17191E', tint: '#1C1F25', line: 'rgba(255,255,255,.12)', frame: 'rgba(255,255,255,.85)', shadow: 'rgba(0,0,0,.5)', block: '#000000' },
 };
 export function themeFor(p, st) {
-  if (st?.kit) return kitTheme(st.kit, p.settings.brandColor);
+  if (st?.kit) { const T = kitTheme(st.kit, p.settings.brandColor); if (T.design) Object.assign(T, { brand: p.brand?.name || st.kit.client || '', logo: p.brand?.logo || '', mark: !!p.settings.mark }); return T; }
   const base = st?.light || st?.paper || !st ? THEMES.paper : THEMES.dark;
   const accent = p.settings.brandColor || (st?.paper || !st ? base.accent : st.accent);
   return { ...base, accent, serif: SERIF, sans: SANS, mono: MONO, hw: 800, r: 0, texture: 'dots', upper: false, cap: { shape: 'block', bg: base.block, text: '#FFFFFF', upper: true, font: SANS, weight: 700 } };
@@ -82,14 +83,15 @@ export function loadFonts(names) {
   return new Promise(r => { link.onload = r; link.onerror = r; setTimeout(r, 4000); })
     .then(() => Promise.all(want.map(n => document.fonts.load(`${FONTS[n].w} 40px ${FONTS[n].css.split(',')[0]}`).catch(() => {}))));
 }
+export const hexOf = c => hex(c);
 const hex = c => { const m = /^#?([0-9a-f]{6})$/i.exec(String(c || '').trim()); return m ? '#' + m[1].toUpperCase() : null; };
 const rgbOf = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
 const lum = h => { const [r, g, b] = rgbOf(h).map(v => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
 export const contrast = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
-const mix = (a, b, t) => '#' + rgbOf(a).map((v, i) => Math.round(v + (rgbOf(b)[i] - v) * t).toString(16).padStart(2, '0')).join('').toUpperCase();
+export const mix = (a, b, t) => '#' + rgbOf(a).map((v, i) => Math.round(v + (rgbOf(b)[i] - v) * t).toString(16).padStart(2, '0')).join('').toUpperCase();
 const rgba = (h, a) => `rgba(${rgbOf(h).join(',')},${a})`;
 // keep text readable whatever the AI picked
-function readable(fg, bg, min) {
+export function readable(fg, bg, min) {
   if (contrast(fg, bg) >= min) return fg;
   const dark = lum(bg) > 0.4;
   for (let t = 0.15; t <= 1.001; t += 0.15) { const c = mix(fg, dark ? '#000000' : '#FFFFFF', t); if (contrast(c, bg) >= min) return c; }
@@ -100,8 +102,9 @@ export function normalizeKit(k = {}) {
   const bg = hex(c.bg) || '#FBFAF6';
   const dark = lum(bg) < 0.25;
   const card = hex(c.card) || (dark ? mix(bg, '#FFFFFF', 0.06) : '#FFFFFF');
-  const ink = readable(hex(c.ink) || (dark ? '#F4F1EA' : '#161614'), card, 7);
-  const accent = readable(hex(c.accent) || '#C9281D', card, 3);
+  // a designed look checks every text against the pixels behind it, so its colours are kept exactly as given
+  const ink = k.design ? readable(hex(c.ink) || (dark ? '#F4F1EA' : '#161614'), bg, 4.5) : readable(hex(c.ink) || (dark ? '#F4F1EA' : '#161614'), card, 7);
+  const accent = k.design ? hex(c.accent) || '#C9281D' : readable(hex(c.accent) || '#C9281D', card, 3);
   const font = n => (FONTS[n] ? n : null);
   const cap = k.caption || {};
   const capBg = hex(cap.bg) || ink;
@@ -111,7 +114,7 @@ export function normalizeKit(k = {}) {
     fonts: { head: font(k.fonts?.head) || 'Source Serif 4', body: font(k.fonts?.body) || 'IBM Plex Sans', label: font(k.fonts?.label) || 'IBM Plex Mono' },
     upper: !!k.upper, corners: clamp(+k.corners || 0, 0, 48), texture: ['dots', 'grid', 'lines', 'plain', 'noise', 'gradient'].includes(k.texture) ? k.texture : 'dots',
     rail: !!k.rail, frame: k.frame !== false,
-    caption: { shape: ['block', 'pill', 'outline', 'plain'].includes(cap.shape) ? cap.shape : 'block', bg: capBg, text: readable(hex(cap.text) || (lum(capBg) > 0.4 ? '#111111' : '#FFFFFF'), capBg, 4.5), upper: cap.upper !== false && cap.case !== 'sentence', font: font(cap.font) || null, stroke: clamp(+cap.stroke || 0, 0, 0.4) || null, y: cap.y != null && isFinite(+cap.y) ? clamp(+cap.y, 0.05, 0.95) : null },
+    caption: { shape: ['block', 'pill', 'outline', 'plain', 'glow', 'underline'].includes(cap.shape) ? cap.shape : 'block', bg: capBg, text: readable(hex(cap.text) || (lum(capBg) > 0.4 ? '#111111' : '#FFFFFF'), capBg, 4.5), upper: cap.upper !== false && cap.case !== 'sentence', font: font(cap.font) || null, stroke: clamp(+cap.stroke || 0, 0, 0.4) || null, y: cap.y != null && isFinite(+cap.y) ? clamp(+cap.y, 0.05, 0.95) : null, ...(+cap.size ? { size: clamp(+cap.size, 3.5, 11) } : {}), ...(['left', 'right'].includes(cap.align) ? { align: cap.align } : {}) },
     title: k.title ? { color: hex(k.title.color) || null, outline: hex(k.title.outline) || null, width: clamp(+k.title.width || 0, 0, 40), size: clamp(+k.title.size || 0, 0, 220) || null, weight: +k.title.weight || null, leading: clamp(+k.title.leading || 0, 0, 2) || null, line2: hex(k.title.line2) || null, shadow: k.title.shadow !== false } : null,
     stage: Array.isArray(k.stage?.card) && k.stage.card.length === 4 ? { card: k.stage.card.map(v => clamp(+v || 0, 0, 1)), radius: clamp(+k.stage.radius || 0, 0, 80), dim: clamp(k.stage.dim == null ? 0.45 : +k.stage.dim || 0, 0, 1), strength: clamp(k.stage.strength == null ? 0.5 : +k.stage.strength || 0, 0, 1), tint: bg,
       // a paper stage: flat colour with a faint grid, and the footage as a bordered print held by tape
@@ -119,8 +122,12 @@ export function normalizeKit(k = {}) {
     end: k.end ? { label: !!k.end.label, last: hex(k.end.last) || null, chip: hex(k.end.chip) || null, logoW: clamp(+k.end.logoW || 0, 0, 900) || null, flat: !!k.end.flat } : null,
     progress: k.progress?.on ? { on: true, icon: String(k.progress.icon || '').slice(0, 4) } : { on: false },
     music: k.music && k.music !== 'none' ? k.music : null,
+    // a cutaway style: full-screen footage over the voice, light changes into the cuts, its own colour grade
+    cutaways: !!k.cutaways, cuts: k.cuts === 'light' ? 'light' : null, look: /^[a-z_]{2,20}$/.test(k.look || '') ? k.look : null,
     mood: String(k.mood || '').slice(0, 120), why: String(k.why || '').slice(0, 400),
     direction: String(k.direction || '').slice(0, 400), base: /^lib_[a-z_]+$/.test(k.base || '') ? k.base : null,
+    ...(k.design ? { design: normalizeDesign(k.design) } : {}), // a look composed for one brand (js/design.js)
+    ...(k.brand ? { brand: String(k.brand) } : {}), // laid over with a brand look (js/brand.js)
   };
 }
 export function kitTheme(k, brandColor) {
@@ -131,8 +138,8 @@ export function kitTheme(k, brandColor) {
     paper: c.bg, paper2: c.bg2, dots: rgba(c.ink, dark ? 0.12 : 0.15), ink: c.ink, accent, accent2: c.accent2, muted: c.muted, card: c.card,
     tint: mix(c.card, accent, 0.06), line: rgba(c.ink, 0.13), frame: k.frame ? c.ink : rgba(c.ink, 0.18), shadow: dark ? 'rgba(0,0,0,.5)' : rgba(mix(c.ink, '#000000', 0.5), 0.16),
     block: c.ink, serif: F(k.fonts.head), sans: F(k.fonts.body), mono: F(k.fonts.label), hw: FONTS[k.fonts.head]?.w || 800,
-    r: k.corners, texture: k.texture, rail: k.rail, upper: k.upper, end: k.end || null, grid: k.stage?.paper ? k.stage.grid : null,
-    cap: { shape: k.caption.shape, bg: k.caption.bg, text: k.caption.text, upper: k.caption.upper, font: F(k.caption.font || k.fonts.body), weight: FONTS[k.caption.font || k.fonts.body]?.w || 700, y: k.caption.y ?? null, stroke: k.caption.stroke || null },
+    r: k.corners, texture: k.texture, rail: k.rail, upper: k.upper, end: k.end || null, design: k.design || null, lw: FONTS[k.fonts.label]?.w, grid: k.stage?.paper ? k.stage.grid : null,
+    cap: { shape: k.caption.shape, bg: k.caption.bg, text: k.caption.text, upper: k.caption.upper, font: F(k.caption.font || k.fonts.body), weight: FONTS[k.caption.font || k.fonts.body]?.w || 700, y: k.caption.y ?? null, stroke: k.caption.stroke || null, size: k.caption.size || null, align: k.caption.align || null, mark: accent },
   };
 }
 // a STYLES entry for a kit, so every part of the app can use it like a built-in style
@@ -212,7 +219,7 @@ export function paper(ctx, x, y, w, h, T, u, rail = false) {
 }
 const rgbaSafe = (c, a) => (/^#[0-9a-f]{6}$/i.test(c) ? rgba(c, a) : c);
 // rectangle or rounded rectangle path
-function rr(ctx, x, y, w, h, r) { ctx.beginPath(); if (r > 0) ctx.roundRect(x, y, w, h, Math.min(r, w / 2, h / 2)); else ctx.rect(x, y, w, h); }
+export function rr(ctx, x, y, w, h, r) { ctx.beginPath(); if (r > 0) ctx.roundRect(x, y, w, h, Math.min(r, w / 2, h / 2)); else ctx.rect(x, y, w, h); }
 function framedCard(ctx, x, y, w, h, T, u, inset = true) {
   const r = (T.r || 0) * u;
   ctx.save();
@@ -223,7 +230,7 @@ function framedCard(ctx, x, y, w, h, T, u, inset = true) {
   ctx.strokeStyle = T.frame; ctx.lineWidth = Math.max(1, (r ? 2 : 2.4) * u); rr(ctx, x + i, y + i, w - 2 * i, h - 2 * i, r); ctx.stroke();
 }
 // a picture (img/video/canvas) covering a box; fy = vertical focus (0 top .. 1 bottom)
-function cover(ctx, src, x, y, w, h, fy = 0.5, filter) {
+export function cover(ctx, src, x, y, w, h, fy = 0.5, filter) {
   if (!src) return false;
   const sw = src.videoWidth || src.naturalWidth || src.width, sh = src.videoHeight || src.naturalHeight || src.height;
   if (!sw || !sh) return false;
@@ -236,7 +243,7 @@ function cover(ctx, src, x, y, w, h, fy = 0.5, filter) {
 
 // ---------------------------------------------------------------- content block (laid out in a column; returns height)
 // draw=false measures only. s = font scale. a(i) = reveal 0..1 for element i.
-function content(ctx, g, box, T, u, s, a, draw) {
+export function content(ctx, g, box, T, u, s, a, draw) {
   const { x, w } = box; let y = box.y;
   // an item with its own reveal time (g.reveal[i], seconds into the graphic) appears when it is said
   const rv = (i, k) => Array.isArray(g.reveal) && g.reveal[i] != null ? () => clamp((LT - g.reveal[i]) / 0.35, 0, 1) : k;
@@ -416,7 +423,7 @@ function content(ctx, g, box, T, u, s, a, draw) {
 }
 
 // biggest font scale (up to maxUp) whose block still fits maxH
-function scaleToFit(ctx, g, box, T, u, maxH, maxUp = 1) {
+export function scaleToFit(ctx, g, box, T, u, maxH, maxUp = 1) {
   const fits = s => content(ctx, g, { ...box, y: 0 }, T, u, s, () => 1, false) <= maxH;
   if (fits(maxUp)) return maxUp;
   let lo = 0.45, hi = maxUp;
@@ -428,6 +435,7 @@ function scaleToFit(ctx, g, box, T, u, maxH, maxUp = 1) {
 // opts: { under: canvas with the frame beneath (the speaker) or null, media: img/video for the page window,
 //         capsOn, hit(x, y, w, h) }. Returns { capY, capX, capW } so captions can move out of the way.
 export function drawGraphic(ctx, W, H, g, lt, d, T, opts = {}) {
+  if (T.design && g.kind !== 'lower') { UP = false; LT = lt; return drawDesignGraphic(ctx, W, H, g, lt, d, T, opts); }
   const u = Math.min(W, H) / 1080, vertical = H > W;
   UP = !!T.upper; LT = lt;
   const under = opts.under || null;
@@ -653,6 +661,50 @@ function drawEndcard(ctx, W, H, g, T, u, lt, media, hitFn) {
   hitFn?.(cx - maxW / 2, top, maxW, y - top);
 }
 
+// Keywords in the captions (settings.keywords = [{text, color}]): a colour name or null for each word of a line.
+export const GLOW = { red: '#FF3B3B', blue: '#22B8FF', green: '#3DFF4E', orange: '#FF9A2E', purple: '#D77BFF', yellow: '#FFE93B' };
+const bare = w => String(w).toLowerCase().replace(/[^\p{L}\p{N}%$€]/gu, '');
+export function markWords(words, keywords) {
+  const ws = words.map(bare), out = words.map(() => null), ids = words.map(() => -1);
+  [...(keywords || [])].map(k => ({ c: k.color, t: String(k.text || '').split(/\s+/).map(bare).filter(Boolean) })).filter(k => k.t.length)
+    .sort((a, b) => b.t.length - a.t.length) // the longer phrase wins
+    .forEach((k, n) => {
+      for (let i = 0; i + k.t.length <= ws.length; i++) if (k.t.every((t, j) => ws[i + j] === t && !out[i + j])) k.t.forEach((_, j) => { out[i + j] = k.c; ids[i + j] = n * 1000 + i; });
+    });
+  return { colors: out, ids };
+}
+// "Glow" captions: heavy white caps on a soft shadow, the key words in a glowing colour; long lines break in two.
+export function drawGlowCaption(ctx, W, H, text, lt, T, keywords, pos = {}) {
+  const C = T.cap, words = String(text || '').split(/\s+/).filter(Boolean); if (!words.length) return null;
+  const { colors, ids } = markWords(words, keywords), u = Math.min(W, H) / 1080;
+  const ws = words.map((w, i) => ({ t: C.upper ? w.toUpperCase() : w, c: GLOW[colors[i]] || null, id: ids[i] }));
+  let fs = (W > H ? 60 : 76) * u; const maxW = W * 0.86, weight = Math.max(C.weight, 800);
+  ctx.save(); ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
+  const face = () => { ctx.font = `${weight} ${fs}px ${C.font}`; }; face();
+  const wide = l => l.reduce((n, w) => n + ctx.measureText(w.t).width, 0) + ctx.measureText(' ').width * (l.length - 1);
+  let lines = [ws];
+  if (wide(ws) > W * 0.8 && ws.length > 1) { // break where the two lines come out most even, never inside a key phrase
+    const split = whole => { let b = null; for (let i = 1; i < ws.length; i++) { if (whole && ws[i].c && ws[i].id === ws[i - 1].id) continue; const m = Math.max(wide(ws.slice(0, i)), wide(ws.slice(i))); if (!b || m < b.m) b = { i, m }; } return b; };
+    let best = split(true); if (!best || best.m > maxW * 1.15) best = split(false); // (unless the phrase alone is too long for a line)
+    if (best) lines = [ws.slice(0, best.i), ws.slice(best.i)];
+  }
+  const over = Math.max(...lines.map(wide)) / maxW; if (over > 1) { fs /= over; face(); }
+  const sp = ctx.measureText(' ').width, lh = fs * 1.12, cx = (pos.capX ?? 0.5) * W, cy = (pos.capY ?? C.y ?? 0.68) * H, k = clamp(lt / 0.1, 0, 1), pop = 0.9 + 0.1 * (1 - (1 - k) ** 3);
+  ctx.translate(cx, cy); ctx.scale(pop, pop); let maxL = 0;
+  const each = fn => lines.forEach((l, n) => { const lw = wide(l); maxL = Math.max(maxL, lw); let x = -lw / 2; const y = (n - (lines.length - 1) / 2) * lh; for (const w of l) { fn(w, x, y); x += ctx.measureText(w.t).width + sp; } });
+  ctx.shadowColor = 'rgba(0,0,0,.75)'; ctx.shadowBlur = 30 * u; ctx.fillStyle = '#FFFFFF'; each((w, x, y) => ctx.fillText(w.t, x, y));
+  ctx.shadowBlur = 7 * u; ctx.shadowOffsetY = 3 * u; each((w, x, y) => ctx.fillText(w.t, x, y)); ctx.shadowOffsetY = 0;
+  each((w, x, y) => {
+    if (!w.c) return;
+    ctx.fillStyle = w.c; ctx.shadowColor = w.c; ctx.shadowBlur = 40 * u; ctx.fillText(w.t, x, y); ctx.shadowBlur = 18 * u; ctx.fillText(w.t, x, y);
+    ctx.shadowColor = 'rgba(0,0,0,.85)'; ctx.shadowBlur = 9 * u; ctx.fillText(w.t, x, y); ctx.fillText(w.t, x, y); // a dark edge keeps the word crisp inside its own glow
+    const g = ctx.createLinearGradient(0, y - fs * 0.4, 0, y + fs * 0.4); g.addColorStop(0, mix(w.c, '#FFFFFF', 0.45)); g.addColorStop(1, w.c);
+    ctx.shadowColor = 'transparent'; ctx.shadowBlur = 0; ctx.fillStyle = g; ctx.fillText(w.t, x, y);
+  });
+  ctx.restore();
+  return { x: cx - maxL / 2, y: cy - lh * lines.length / 2, w: maxL, h: lh * lines.length };
+}
+
 // "Ink block" captions: white caps on a black block (the house caption look). Returns the block's box.
 export function drawBlockCaption(ctx, W, H, text, lt, T, pos = {}) {
   const u = Math.min(W, H) / 1080;
@@ -660,16 +712,19 @@ export function drawBlockCaption(ctx, W, H, text, lt, T, pos = {}) {
   let line = String(text || '').split(/\s+/).filter(Boolean).join(' '); if (!line) return null;
   if (C.upper) line = line.toUpperCase();
   const maxW = (pos.capW || 0.86) * W;
-  let fs = (W > H ? 58 : 66) * u;
+  let fs = C.size ? C.size / 100 * Math.min(W, H) : (W > H ? 58 : 66) * u;
   ctx.save();
   ctx.font = `${C.weight} ${fs}px ${C.font}`;
   let tw = ctx.measureText(line).width;
   if (tw > maxW - fs) { fs *= (maxW - fs) / tw; ctx.font = `${C.weight} ${fs}px ${C.font}`; tw = ctx.measureText(line).width; }
-  const cx = (pos.capX ?? 0.5) * W, cy = (pos.capY ?? C.y ?? (W > H ? 0.86 : 0.76)) * H;
+  const cy = (pos.capY ?? (W > H && C.y != null ? Math.max(C.y, 0.82) : C.y) ?? (W > H ? 0.86 : 0.76)) * H;
   const bw = tw + fs * (C.shape === 'pill' ? 1.3 : 0.9), bh = fs * 1.45;
+  const cx = pos.capX != null ? pos.capX * W : C.align === 'left' ? W * 0.07 + bw / 2 : C.align === 'right' ? W * 0.93 - bw / 2 : W / 2;
   ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
   if (C.shape === 'plain') {
-    // text only
+    if (T?.design && lum(C.text) > 0.4) { ctx.shadowColor = 'rgba(0,0,0,.75)'; ctx.shadowBlur = 18 * u; } // bare light words stay readable on footage
+  } else if (C.shape === 'underline') { // bare words on a soft shadow, with a bar in the accent colour under them
+    ctx.fillStyle = C.mark; ctx.fillRect(cx - tw / 2, cy + fs * 0.5, tw * easeOut(clamp(lt / 0.18, 0, 1)), fs * 0.13); ctx.shadowColor = 'rgba(0,0,0,.8)'; ctx.shadowBlur = 16 * u;
   } else if (C.shape === 'outline') {
     ctx.lineJoin = 'round'; ctx.lineWidth = fs * (C.stroke || 0.2); ctx.strokeStyle = C.bg; ctx.strokeText(line, cx, cy + fs * 0.04);
   } else {

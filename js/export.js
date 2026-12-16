@@ -240,6 +240,15 @@ export function pickMime() {
   const c = ['video/mp4;codecs=avc3.640028,mp4a.40.2', 'video/mp4;codecs=avc3.42E01E,mp4a.40.2', 'video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
   return c.find(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || 'video/webm';
 }
+// Chrome labels its H.264 "avc3", which QuickTime, iPhones and Final Cut refuse to open. The header already carries
+// everything the common "avc1" label needs, so relabel it (only in the header, the first few kB).
+async function appleLabel(blob) {
+  const n = Math.min(blob.size, 4096), b = new Uint8Array(await blob.slice(0, n).arrayBuffer()); let hit = false;
+  const has = s => { for (let i = 0; i + 4 <= n; i++) if (b[i] === s.charCodeAt(0) && b[i + 1] === s.charCodeAt(1) && b[i + 2] === s.charCodeAt(2) && b[i + 3] === s.charCodeAt(3)) return true; return false; };
+  if (!has('avcC')) return blob;
+  for (let i = 0; i + 4 <= n; i++) if (b[i] === 97 && b[i + 1] === 118 && b[i + 2] === 99 && b[i + 3] === 51) { b[i + 3] = 49; hit = true; }
+  return hit ? new Blob([b, blob.slice(n)], { type: blob.type }) : blob;
+}
 export function renderVideo(engine, { scale = 1, bitrate = 12e6, onProgress } = {}) {
   let cancel;
   const done = new Promise((resolve, reject) => {
@@ -253,7 +262,7 @@ export function renderVideo(engine, { scale = 1, bitrate = 12e6, onProgress } = 
     rec.ondataavailable = e => e.data.size && chunks.push(e.data);
     const off = engine.onTime(t => onProgress?.(t / Math.max(0.01, engine.duration())));
     const finish = ok => { off(); engine.onEnded = null; engine.resize(prevScale); engine.draw(); if (!ok) reject(new Error('cancelled')); };
-    rec.onstop = () => { finish(true); resolve({ blob: new Blob(chunks, { type: mimeType.split(';')[0] }), ext: mimeType.includes('mp4') ? 'mp4' : 'webm' }); };
+    rec.onstop = async () => { finish(true); resolve({ blob: await appleLabel(new Blob(chunks, { type: mimeType.split(';')[0] })), ext: mimeType.includes('mp4') ? 'mp4' : 'webm' }); };
     cancel = () => { cancelled = true; engine.pause(); rec.onstop = null; try { rec.stop(); } catch {} finish(false); };
     engine.seek(0);
     // start only once the opening shot is decoded and parked on its frame, so the file never opens on black

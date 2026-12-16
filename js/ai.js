@@ -6,7 +6,8 @@ import { EDITOR_MODELS, DEFAULT_EDITOR, routeFor } from './config.js';
 import { STYLES, LOOKS, MOODS, TRANSITIONS, CAPTION_STYLES, ASPECTS, makeClip, scenes, mainTrack, roleTrack, reflowMain, end, timelineDuration, clipsOn, mediaOf, mediaURL, listKits, kitById, saveKit, registerKit, adoptStyle } from './store.js';
 import { LIBRARY, libraryKit, fromLibrary } from './style-library.js';
 import { clamp, snapFrame, uid } from './util.js';
-import { GRAPHIC_KINDS, FONTS, normalizeKit } from './graphics.js';
+import { brandKit, brandForAI, keepBrand } from './brand.js';
+import { GRAPHIC_KINDS, FONTS, normalizeKit, markWords, GLOW } from './graphics.js';
 
 // ---------------------------------------------------------------- helpers
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
@@ -15,8 +16,8 @@ const hash = s => [...String(s)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) | 0
 
 // Caption lines: break at punctuation, 2–4 words each, evenly sized, never ending on a word that belongs to the next line.
 const WEAK_END = /^(a|an|the|and|or|but|of|to|in|on|at|for|with|by|from|as|that|which|who|is|are|was|were|be|it|its|it's|we|i|you|he|she|they|our|your|my|his|her|their|this|these|those|how|what|when|where|why|so|if|than|then|not|very|more|most|will|can|have|has|had|i'm|we're|that's)$/i;
-function captionGroups(words) {
-  const groups = [];
+function captionGroups(words, ids = []) { // ids: words with the same id ≥ 0 are one key phrase and stay on one line
+  const groups = [], inside = e => e > 0 && e < words.length && ids[e] >= 0 && ids[e] === ids[e - 1];
   let a = 0;
   for (let i = 0; i <= words.length; i++) {
     if (i < words.length && !(i > a && /[.,!?;:]$/.test(words[i - 1]))) continue;
@@ -27,6 +28,7 @@ function captionGroups(words) {
     while (s < i) {
       let e = Math.min(i, s + size);
       while (e < i && e - s > 2 && WEAK_END.test(words[e - 1].replace(/[^\w']/g, ''))) e--;      // "the", "and"… start the next line
+      if (inside(e)) { let b = e, f = e; while (inside(b)) b--; while (inside(f)) f++; e = b > s ? b : Math.min(i, f); }
       if (i - e === 1 && e - s < 4) e = i;                                                       // no single word left alone
       groups.push([s, e]); s = e;
     }
@@ -71,8 +73,8 @@ export function syncCaptions(p) {
       // time each word by its length within the segment, then group 3 words per caption (breaking after punctuation)
       const total = words.reduce((n, w) => n + w.length + 1, 0), span = seg.end - seg.start;
       let acc = 0;
-      const at = words.map(w => { const t = seg.start + (acc / total) * span; acc += w.length + 1; return t; });
-      const groups = captionGroups(words);
+      const at = seg.at?.length === words.length ? seg.at : words.map(w => { const t = seg.start + (acc / total) * span; acc += w.length + 1; return t; }); // seg.at = measured word times, when the recogniser gave them
+      const groups = captionGroups(words, markWords(words, p.settings.keywords).ids);
       for (const [i, j] of groups) {
         const s0 = Math.max(a, at[i]), s1 = Math.min(b, j < words.length ? at[j] : seg.end);
         if (s1 - s0 < 0.08) continue;
@@ -97,7 +99,7 @@ export function syncTransitions(p) {
   const type = p.settings.transition || 'cut';
   scenes(p).forEach((c, i) => { c.transition = { type: i === 0 ? 'cut' : type, duration: type === 'whip' ? 0.3 : 0.45 }; });
 }
-export function finalize(p) { reflowMain(p); placeGraphics(p); syncTransitions(p); syncCaptions(p); syncMusic(p); clampTitles(p); }
+export function finalize(p) { reflowMain(p); placeGraphics(p); placeCutaways(p); syncTransitions(p); syncCaptions(p); syncMusic(p); clampTitles(p); }
 const mainEnd = p => scenes(p).reduce((m, c) => Math.max(m, end(c)), 0);
 // end cards follow the end of the edit; other graphics stay inside it and never overlap each other
 function placeGraphics(p) {
@@ -111,6 +113,25 @@ function placeGraphics(p) {
     if (c.start < 2 && me > 6) { const e = end(c); c.start = 2; c.duration = snapFrame(Math.max(1.5, e - 2)); }
     if (end(c) > me) c.duration = snapFrame(Math.max(0.5, me - c.start));
     const nx = keep[i + 1]; if (nx && end(c) > nx.start) c.duration = snapFrame(Math.max(0.5, nx.start - c.start));
+  });
+}
+// full-screen footage over the speaker lives on its own track, between the main video and the titles
+function brollTrack(p) {
+  let t = roleTrack(p, 'broll');
+  if (!t) { t = { id: 'VB', kind: 'video', name: 'Cutaways', role: 'broll' }; p.tracks.splice(p.tracks.indexOf(mainTrack(p)) + 1, 0, t); }
+  return t;
+}
+// cutaways end with the video, never overlap, and a sliver of the speaker between two of them is closed up
+function placeCutaways(p) {
+  const bt = roleTrack(p, 'broll'); if (!bt) return;
+  const me = mainEnd(p);
+  p.clips = p.clips.filter(c => c.trackId !== bt.id || c.start < me - 0.3);
+  const cs = p.clips.filter(c => c.trackId === bt.id).sort((a, b) => a.start - b.start);
+  cs.forEach((c, i) => {
+    const nx = cs[i + 1], m = mediaOf(p, c.mediaId), room = m?.type === 'video' ? m.duration - (c.in || 0) : Infinity;
+    if (nx && nx.start - end(c) < 0.5 && c.motion !== 'slide' && nx.motion !== 'slide') c.duration = snapFrame(Math.min(room, nx.start - c.start));
+    if (nx && end(c) > nx.start) c.duration = snapFrame(Math.max(0.3, nx.start - c.start));
+    if (end(c) > me) c.duration = snapFrame(Math.max(0.3, me - c.start));
   });
 }
 // a moment in a source clip -> where it plays on the timeline (null if that moment was cut)
@@ -395,6 +416,7 @@ function shiftScene(p, c, dt) {
 }
 
 // ---------------------------------------------------------------- apply operations
+const wordRe = w => new RegExp(`(^|[^\\p{L}\\p{N}])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[^\\p{L}\\p{N}])`, 'giu');
 export function applyOps(p, ops, ctx = {}) {
   const log = [];
   const list = () => scenes(p);
@@ -474,7 +496,7 @@ export function applyOps(p, ops, ctx = {}) {
             }
             return parts.filter(x => x.end - x.start >= 0.25);
           });
-          const ids = new Set(ranges.map(r => r.m.id));
+          const ids = new Set(ranges.map(r => r.m.id)), zoom = !!kitOf(p)?.cutaways; // a cutaway style keeps the speaker gently moving
           const old = p.clips.filter(c => c.mediaId && ids.has(c.mediaId) && (c.trackId === main.id || (c.linkId && p.clips.some(v => v.linkId === c.linkId && v.trackId === main.id))));
           const onMain = old.filter(c => c.trackId === main.id);
           // the user's footage replaces any generated slides; the cut starts the timeline
@@ -487,7 +509,7 @@ export function applyOps(p, ops, ctx = {}) {
           ranges.forEach((r, i) => {
             const s0 = clamp(r.start, 0, r.m.duration), s1 = clamp(r.end, s0 + 0.2, r.m.duration), d = s1 - s0;
             const link = r.m.hasAudio && r.m.type === 'video' ? uid('lk') : undefined;
-            const c = makeClip(r.m.type, main.id, 0, d, { name: r.m.name, mediaId: r.m.id, in: s0, linkId: link, motion: r.m.type === 'image' ? 'push' : 'none' });
+            const c = makeClip(r.m.type, main.id, 0, d, { name: r.m.name, mediaId: r.m.id, in: s0, linkId: link, motion: r.m.type === 'image' ? 'push' : zoom ? (i % 2 ? 'pull' : 'push') : 'none' });
             c.start = at + i * 1e-4; // keeps the order; reflow packs them
             p.clips.push(c);
             if (link && a1) { const ac = makeClip('audio', a1.id, 0, d, { name: r.m.name, mediaId: r.m.id, in: s0, linkId: link }); ac.start = c.start; p.clips.push(ac); }
@@ -497,7 +519,7 @@ export function applyOps(p, ops, ctx = {}) {
           if (o.topic && (!p.name || /^untitled/i.test(p.name))) p.name = cap(o.topic).slice(0, 48);
           break;
         }
-        case 'set_style': if (STYLES[o.style]) { p.settings.style = o.style; adoptStyle(p); const st = STYLES[o.style]; p.settings.transition = st.transition; p.settings.captions.style = st.caption; p.settings.music.mood = st.mood; if (st.noMusic) p.settings.music.on = false; log.push(`Restyled everything as ${st.name} (fonts, palette, transitions, captions${st.noMusic ? ', no music bed' : ', music'})`); } break;
+        case 'set_style': if (STYLES[o.style]) { p.settings.style = o.style; adoptStyle(p); const st = STYLES[o.style]; p.settings.transition = st.transition; p.settings.captions.style = st.caption; p.settings.music.mood = st.mood; if (st.noMusic) p.settings.music.on = false; log.push(p.brand && p.kit?.brand ? `Switched to the ${st.name} style, kept in your ${p.brand.name} look` : `Restyled everything as ${st.name} (fonts, palette, transitions, captions${st.noMusic ? ', no music bed' : ', music'})`); } break;
         case 'set_aspect': if (ASPECTS[o.aspect]) { p.settings.aspect = o.aspect; log.push(`Reframed to ${ASPECTS[o.aspect].label}`); } break;
         case 'pacing': list().forEach(c => { if (c.type === 'scene' || c.type === 'image') c.duration = snapFrame(clamp(c.duration * o.factor, 1, 12)); }); log.push(o.factor < 1 ? 'Tightened the pacing — every scene is shorter' : 'Slowed the pacing so each scene can breathe'); break;
         case 'set_duration': {
@@ -598,6 +620,34 @@ export function applyOps(p, ops, ctx = {}) {
           log.push(`Added ${n} motion graphic${n === 1 ? '' : 's'} over your footage (${kinds.join(', ')})${cta ? ' with an end card' : ''}`);
           break;
         }
+        case 'cutaways': {
+          const bt = brollTrack(p); reflowMain(p);
+          if (!o.keep) p.clips = p.clips.filter(c => c.trackId !== bt.id);
+          let n = 0;
+          for (const it of o.items || []) {
+            const m = mediaOf(p, it.media_id); if (!m || m.type === 'audio') continue;
+            const t = it.id != null && it.src != null ? srcToTimeline(p, it.id, +it.src) : +it.at;
+            if (t == null || !isFinite(t)) continue;
+            const from = m.type === 'video' ? clamp(+it.media_start || 0, 0, Math.max(0, m.duration - 0.5)) : 0, slide = it.layout === 'slide';
+            const till = it.id != null && it.until != null ? srcToTimeline(p, it.id, +it.until) : null; // the cutaway ends where this is said
+            const d = clamp(till > t ? till - t : +it.duration || (slide ? 2.6 : 1.8), 0.6, m.type === 'video' ? Math.min(6, m.duration - from) : 6);
+            p.clips.push(makeClip(m.type, bt.id, Math.max(0, t), d, { name: m.name, mediaId: m.id, in: from, volume: 0, motion: slide ? 'slide' : n % 2 ? 'pull' : 'push', ...(['dark', 'bright', 'whip', 'none'].includes(it.cut) ? { cut: it.cut } : {}) })); n++;
+          }
+          if (n) log.push(`Added ${n} cutaway${n === 1 ? '' : 's'} over the voice`); break;
+        }
+        case 'remove_cutaways': { const bt = roleTrack(p, 'broll'), b = p.clips.length; if (bt) p.clips = p.clips.filter(c => c.trackId !== bt.id); if (b > p.clips.length) log.push(`Removed ${b - p.clips.length} cutaways`); break; }
+        case 'keywords': {
+          const items = (o.items || []).map(x => ({ text: String(x.text || '').trim().slice(0, 60), color: GLOW[x.color] ? x.color : 'yellow' })).filter(x => x.text);
+          const same = (a, b) => a.text.toLowerCase() === b.text.toLowerCase();
+          p.settings.keywords = [...(o.keep ? (p.settings.keywords || []).filter(k => !items.some(x => same(x, k))) : []), ...items].slice(0, 60);
+          log.push(items.length ? `Coloured ${items.length} key phrase${items.length === 1 ? '' : 's'} in the captions` : 'Removed the keyword colours'); break;
+        }
+        case 'watermark': {
+          if (o.remove) { if (p.settings.mark) { delete p.settings.mark; log.push('Removed the logo'); } break; }
+          const m = mediaOf(p, o.media_id) || mediaOf(p, p.settings.mark?.mediaId), own = !m && !!p.brand?.logo; if (!own && m?.type !== 'image') break;
+          p.settings.mark = { ...(p.settings.mark || {}), ...(own ? { brand: true, mediaId: undefined } : { brand: undefined, mediaId: m.id }), ...(['left', 'center', 'right'].includes(o.x) ? { x: o.x } : {}), y: clamp(+(o.y ?? p.settings.mark?.y ?? 0.86), 0.04, 0.96), w: clamp(+(o.width ?? p.settings.mark?.w ?? 0.2), 0.05, 0.6), opacity: clamp(+(o.opacity ?? p.settings.mark?.opacity ?? 0.9), 0.1, 1) };
+          log.push('Put your logo on every frame'); break;
+        }
         case 'remove_graphics': {
           const before = p.clips.length;
           p.clips = p.clips.filter(c => c.type !== 'graphic' || (o.kind && c.graphic?.kind !== o.kind));
@@ -605,7 +655,7 @@ export function applyOps(p, ops, ctx = {}) {
         }
         case 'fix_caption': {
           const from = String(o.from || '').trim(), to = String(o.to ?? '').trim(); if (!from) break;
-          const re = new RegExp(`(^|[^\\p{L}\\p{N}])${from.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[^\\p{L}\\p{N}])`, 'giu');
+          const re = wordRe(from);
           let hits = 0;
           for (const m of p.media) {
             const tr = m.transcript; if (!tr?.segments) continue;
@@ -622,11 +672,14 @@ export function applyOps(p, ops, ctx = {}) {
           const baseId = o.base || o.kit?.base;
           const src = o.op === 'use_style' ? kitById(o.id) || libraryKit(o.id) : libraryKit(baseId) ? fromLibrary(baseId, o.kit || {}) : o.kit || o;
           if (!src) break;
-          const k = o.op === 'use_style' ? (registerKit(src), src) : saveKit({ ...src, id: undefined });
+          // in a brand look the style is only the base, so it is dressed in the brand and not saved as a client style of its own
+          const k = p.brand ? brandKit(p.brand, o.op === 'use_style' ? src : normalizeKit(src)) : o.op === 'use_style' ? src : saveKit({ ...src, id: undefined });
+          registerKit(k);
           p.kit = k; p.settings.style = k.id; delete p.settings.brandColor;
           const st = STYLES[k.id];
           p.settings.transition = 'cut'; p.settings.captions.on = true; p.settings.captions.style = 'block';
           if (k.music) { p.settings.music.on = true; p.settings.music.mood = k.music; p.settings.music.volume = Math.min(p.settings.music.volume ?? 0.3, 0.18); } else p.settings.music.on = false;
+          if (k.look && LOOKS[k.look]) p.settings.look = k.look;
           log.push(o.op === 'use_style'
             ? `Used ${k.library ? 'the library' : k.client ? k.client + '\'s' : 'the saved'} style “${k.name}”`
             : `Designed a new style for ${k.client || 'this creator'}: “${k.name}”${libraryKit(k.base) ? ` (built on ${libraryKit(k.base).name})` : ''} — ${k.fonts.head} + ${k.fonts.body}, ${k.colors.bg} / ${k.colors.ink} / ${k.colors.accent}, ${k.texture} ${k.corners ? 'rounded' : 'square'} surfaces, ${k.caption.shape} captions${k.progress.on ? ', progress bar' + (k.progress.icon ? ' ' + k.progress.icon : '') : ''} (saved for their next videos)`);
@@ -663,6 +716,11 @@ export function applyOps(p, ops, ctx = {}) {
     } catch (e) { console.warn('op failed', o, e); }
   }
   finalize(p);
+  // a name corrected in the captions is corrected in the graphics and titles too
+  for (const o of ops) if (o.op === 'fix_caption' && String(o.from || '').trim() && o.to) {
+    const re = wordRe(String(o.from).trim()), to = String(o.to).trim(), fix = v => (typeof v === 'string' ? (v.toLowerCase().includes(to.toLowerCase()) ? v : v.replace(re, (all, pre) => pre + to)) : Array.isArray(v) ? v.map(fix) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fix(x)])) : v);
+    for (const c of p.clips) { if (c.type === 'graphic' && c.graphic) c.graphic = fix(c.graphic); else if (c.type === 'title' && c.text?.content) c.text.content = fix(c.text.content); }
+  }
   return log;
 }
 
@@ -694,6 +752,10 @@ const OPS_DOC = `Operations (each item: {"op": name, "args_json": "<JSON object 
   · layout (not for page/cta/lower): full = page slides over the speaker · split = the speaker keeps the top 42% (left third in 16:9), the slide fills the rest · overlay = framed card over the lower half.
   · text: kicker = short mono label in caps ("THE BRIEF", "HIS READ", "NVIDIA · Q3"), headline with ONE *accent* word, dek = one short grey line, source/meta = where a number comes from and its date.
 - remove_graphics {kind?}
+- cutaways {items:[{media_id, media_start?, id, src, until?, duration?, layout?: full|slide, cut?: dark|bright|whip|none}], keep?: bool} — the user's b-roll clips and photos FULL SCREEN over the speaker while the voice carries on (replaces earlier cutaways unless keep:true). id = the speaking clip, src = the second in it where the thing shown is said, until = the second where the next thing starts (else duration, 1–3 s). media_start = where in the b-roll clip to begin. layout slide = a photo or screen recording that slides across while the speaker stays visible (once or twice per video). cut = how the light changes into the cut (leave out: it alternates); whip at most once, near the end.
+- remove_cutaways {}
+- keywords {items:[{text, color: ${Object.keys(GLOW).join('|')}}], keep?: bool} — the words that glow in colour in the captions (styles with caption shape glow). text = 1–3 consecutive words exactly as they are said. 
+- watermark {media_id (leave out for the brand look's own logo), x?: left|center|right, y?: 0–1, width?: 0–1, opacity?} or {remove:true} — an uploaded logo, small, on every frame
 - fix_caption {from, to} — fix a word the transcript misheard (names, brands, numbers) everywhere in the captions
 - brand {color: "#hex" | null} — the creator's brand accent colour for graphics
 - design_style {base?, kit:{name, client, keywords:[…], why, colors:{bg, bg2, ink, accent, accent2, card, muted}, fonts:{head, body, label}, upper, corners (0–40 px), texture: dots|grid|lines|plain|noise|gradient, rail, frame, caption:{shape: block|pill|outline, bg, text, case: upper|sentence, font?}, progress:{on, icon?}, music: none|${Object.keys(MOODS).join('|')}, direction?}} — design a NEW house style for this client and switch the project to it (saved to their library). Fonts must come from: ${Object.keys(FONTS).join(', ')}.
@@ -724,7 +786,11 @@ H. Spelling. Fix transcript mishearings of names, brands and numbers with fix_ca
 
 J. A style per client. Every client gets their OWN house style, designed the first time they bring a video — never a generic template, never Pioneerlands' look for someone else. When current_style is null and the project has footage: if a saved_styles entry clearly belongs to this same creator/brand (name, brand or topic matches the transcript or project), use_style it; otherwise start with design_style, then cut and add graphics in the same reply. Also design a new one when the user asks for a new look. Design like a brand designer, from evidence: the creator's name/brand/site/product said in the transcript or the request; footage_colors (the main colours sampled from their video, and from any logo or screenshot they attached — reuse their real brand colours, e.g. the colour of their logo, set, shirt or lighting, as accent/ink when they are strong); and their niche and tone. Think of how their audience's world looks: finance/news → editorial paper or a sober terminal; tech/AI → clean grid, mono labels, one electric accent; fitness/sport → bold condensed caps, high contrast; beauty/lifestyle → soft paper, serif or rounded sans, muted warm palette; kids/pets/fun → rounded corners, friendly rounded fonts, a playful progress icon (e.g. 🐕 for a dog trainer); luxury/real estate → dark bg, thin serif, gold/stone accent; education → calm, clear sans, numbered pages. Rules: ONE strong accent (+ an optional second), text colours with strong contrast, a heading font with character and a plain readable body font, a label font (mono or small caps sans), corners/texture that suit the brand. Captions must contrast with their footage. "why" = one sentence on the brand cues you used. Name the style after the client ("Mara Fit — Bold Court"). In your reply, tell the user in one line what the new style is based on. style_library lists 20 proven starting points (id, who it is for, the look): when one fits the client's niche, build on it — design_style {base:id, kit:{…}} — and make it theirs: their name, their real brand colour as accent (from footage_colors or a logo), and a font or progress icon change when it suits them; two clients must never end up with the same look. Design from scratch (no base) when none fits. media_library[].on_screen holds what a vision model saw in frames of the clip (who is on screen, where the face sits, free space, visible text/logos/colours, shot changes): use it to keep graphics and captions off faces (choose the layout and side with free space), to take the brand's real colours or logo colour for the style, and to place cutaways on shot changes; never claim to have seen more than it says. Once a project has a style, current_style.direction tells you how to edit in it (pace, which graphics to prefer, caption habits) — follow it for every later edit, whichever model you are.
 
+M. Brand look. When the project has brand_look, the creator set up their own brand before starting: their colours, font and logo are used automatically. Usually they also chose a look designed for them, with its own page layouts: write for it (short headlines that fit big type, a kicker only when it says something) and let it decide where things go. So never use design_style, brand or adjust_style to change them unless the user asks for exactly that; this replaces J. brand_look.style "chosen" = keep current_style. "open" = use_style the style_library entry whose layout suits the content, and the brand is applied to it. The logo is already on screen when has_logo is true: do not add a watermark. Spell the brand's name exactly as given, and follow brand_look.rules in every word you write and every choice you make.
+
 I. Reply. Describe only what your ops actually do (never mention graphics you did not add); the length you state is the sum of your ranges. Say briefly what you cut (the hook you chose and the length), which graphics you added and where, and any caveat (an opinion you labelled, a number you could not verify). Offer 1–2 other strong moments from the transcript as alternatives.
+
+L. Cutaway styles. When the style has cutaways (the library style Momentum, or any style built on it), the energy comes from footage, not from graphics cards: use cutaways, keywords and watermark, and NO graphics op unless the user asks. Open on the speaker for the first 1.5–2.5 s, then change the picture every 1.5–3.5 s, going back to the speaker between every one to three cutaways and for every personal line ("I", "my", the invitation at the end). Each cutaway shows exactly the thing named in those words (media_library[].on_screen and the file name say what a clip contains): no matching clip, no cutaway. Never use the same moment of a clip twice. Keywords: about one phrase in every second or third caption, the word the sentence turns on; colour by meaning (red = danger, loss, conflict, a hard number · green = money, growth, success · blue = technology, water, cold, trust · orange = warning, energy, places and names · purple = people, ideas, the unusual · yellow = dates, figures, calls to action). If an image in the media library is clearly a logo, use it as the watermark.
 
 K. Finished videos. When the project already has titles or graphics and a current_style, it is a finished edit the user is tweaking: make the SMALLEST change that does what was asked and leave everything else exactly as it is. Wording of a title → edit_title. A colour, font or size → adjust_style. A misheard word in the captions → fix_caption (and edit_title too only if that word is also in a title). Do not recut (clip_ranges), remove or re-add titles, regenerate graphics or design a new style unless the user asks for exactly that. When one colour is used in several places (the same red on the second title line and on the end card: title.line2 and end.last), change every place for a request about the colour in general ("make the red blue"), and only the named place when they name one. Say in the reply exactly what changed, and nothing you did not do.`;
 
@@ -744,8 +810,10 @@ function projectSummary(p, ctx) {
     scenes: scenes(p).map((c, i) => ({ n: i + 1, type: c.type, start: +c.start.toFixed(2), duration: +c.duration.toFixed(2), ...(c.scene ? { headline: c.scene.headline, sub: c.scene.sub, kicker: c.scene.kicker, voiceover: c.scene.voiceover, emoji: c.scene.emoji, layout: c.scene.layout } : { media: c.name, media_id: c.mediaId, source_start: +(c.in || 0).toFixed(2), source_end: +((c.in || 0) + c.duration * (c.speed || 1)).toFixed(2) }) })),
     titles: titlesOf(p).map((c, i) => ({ n: i + 1, text: c.text.content, start: +c.start.toFixed(2), duration: +c.duration.toFixed(2) })),
     graphics: p.clips.filter(c => c.type === 'graphic').map(c => ({ at: +c.start.toFixed(2), duration: +c.duration.toFixed(2), ...c.graphic, ...(c.mediaId ? { media_id: c.mediaId } : {}) })),
+    ...(roleTrack(p, 'broll') ? { cutaways: p.clips.filter(c => c.trackId === roleTrack(p, 'broll').id).sort((a, b) => a.start - b.start).map(c => ({ at: +c.start.toFixed(2), duration: +c.duration.toFixed(2), media_id: c.mediaId, media_start: +(c.in || 0).toFixed(2), ...(c.motion === 'slide' ? { layout: 'slide' } : {}) })) } : {}),
     media_library: p.media.map(m => ({ id: m.id, name: m.name, type: m.type, duration: +(m.duration || 0).toFixed(1), ...(m.palette ? { footage_colors: m.palette } : {}), ...(m.vision?.text ? { on_screen: m.vision.text } : {}), ...transcriptOf(m) })),
     current_style: currentStyle(p),
+    ...(p.brand ? { brand_look: brandForAI(p.brand) } : {}),
     style_library: LIBRARY.map(k => ({ id: k.id, name: k.name, for: k.for, look: k.mood })),
     saved_styles: [...Object.values(HOUSE), ...listKits().slice(0, 20).map(k => ({ id: k.id, name: k.name, client: k.client, keywords: k.keywords }))],
     just_attached: ctx.attachments || [],
@@ -842,6 +910,32 @@ async function routed(step, body, note, good) {
   }
   if (!last && err) throw err;
   return last;
+}
+// The user's own Claude key, straight from the browser.
+async function askClaude(cfg, { system, messages, schema }) {
+  sdkPromise ||= import('https://esm.sh/@anthropic-ai/sdk@1.21.0').catch(e => { sdkPromise = null; throw new Error("Couldn't load the Claude library. Check your connection, or turn off a blocker for esm.sh."); });
+  const { default: Anthropic } = await sdkPromise;
+  const client = new Anthropic({ apiKey: cfg.key, dangerouslyAllowBrowser: true });
+  const res = await client.beta.messages.create({
+    model: cfg.model || 'claude-opus-5-5',
+    max_tokens: 16000,
+    betas: ['server-side-fallback-2026-07-01'],
+    fallbacks: 'default',
+    output_config: { effort: cfg.effort || 'medium', format: { type: 'json_schema', schema } },
+    system, messages,
+  });
+  if (res.stop_reason === 'refusal') throw new Error('Claude declined this request.');
+  return res;
+}
+// One request to the look designer (js/look-ai.js) → { reply, ops, charged }. content: text and picture blocks.
+export async function askDesigner(system, content, good) {
+  const mode = claudeMode(), messages = [{ role: 'user', content }];
+  if (mode === 'server') { const r = await routed('looks', { system, messages, effort: 'medium' }, x => (x.ops || []).map(o => o.op), good); return { reply: r?.reply || '', ops: r?.ops || [], charged: r?.credits?.charged || 0 }; }
+  if (!mode) throw new Error('Log in to have Zhorts design looks for you.');
+  const cfg = aiSettings.get(), schema = { type: 'object', additionalProperties: false, required: ['reply', 'ops'], properties: { reply: { type: 'string' }, ops: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['op', 'args_json'], properties: { op: { type: 'string' }, args_json: { type: 'string' } } } } } };
+  const res = await askClaude(cfg, { system: system + '\n\nEach op carries its fields as JSON text in args_json.', messages, schema });
+  const parsed = JSON.parse(res.content.filter(b => b.type === 'text').map(b => b.text).join(''));
+  return { reply: parsed.reply, ops: parsed.ops.map(o => { let a = {}; try { a = JSON.parse(o.args_json || '{}'); } catch {} return { ...a, op: o.op }; }), charged: 0 };
 }
 const spentOn = step => (RUN?.steps || []).filter(x => x.step === step).reduce((a, x) => a + (x.credits || 0), 0);
 const stepNote = (step, out) => { const s = RUN?.steps.filter(x => x.step === step).pop(); if (s) s.out = out; };
@@ -1249,21 +1343,24 @@ Reply with: "reply" — one or two friendly sentences to the user describing wha
     type: 'object', additionalProperties: false, required: ['reply', 'ops'],
     properties: {
       reply: { type: 'string' },
-      ops: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['op', 'args_json'], properties: { op: { type: 'string', enum: ['generate', 'set_style', 'set_aspect', 'update_scene', 'add_scene', 'remove_scene', 'duplicate_scene', 'move_scene', 'pacing', 'set_duration', 'captions', 'music', 'look', 'transitions', 'add_title', 'remove_titles', 'color', 'use_media', 'clip_ranges', 'rename', 'graphics', 'remove_graphics', 'fix_caption', 'brand', 'design_style', 'use_style', 'edit_title', 'adjust_style'] }, args_json: { type: 'string' } } } },
+      ops: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['op', 'args_json'], properties: { op: { type: 'string', enum: ['generate', 'set_style', 'set_aspect', 'update_scene', 'add_scene', 'remove_scene', 'duplicate_scene', 'move_scene', 'pacing', 'set_duration', 'captions', 'music', 'look', 'transitions', 'add_title', 'remove_titles', 'color', 'use_media', 'clip_ranges', 'rename', 'graphics', 'remove_graphics', 'fix_caption', 'brand', 'design_style', 'use_style', 'edit_title', 'adjust_style', 'cutaways', 'remove_cutaways', 'keywords', 'watermark'] }, args_json: { type: 'string' } } } },
     },
   };
   if (mode === 'server') {
     // the server picks the provider and model, enforces limits and returns {reply, ops}
     const r = await routed('edit', { system, messages: merged, effort: cfg.effort || 'medium' }, r => `ops: ${(r.ops || []).map(o => o.op).join(', ') || 'none'}`);
-    let ops = r.ops || [], reply = r.reply;
-    // a template chosen in AI settings wins over the editor's own style choice
-    const tpl = cfg.template && (STYLES[cfg.template] || libraryKit(cfg.template)) ? cfg.template : null;
+    let ops = keepBrand(p, r.ops || []), reply = r.reply;
+    // a template chosen in AI settings wins over the editor's own style choice (a style picked with a brand look wins over both)
+    const tpl = !p.brand?.style && cfg.template && (STYLES[cfg.template] || libraryKit(cfg.template)) ? cfg.template : null;
     if (tpl && ops.some(o => o.op === 'clip_ranges' || o.op === 'generate' || o.op === 'use_style' || o.op === 'design_style' || o.op === 'set_style'))
       ops = [{ op: 'use_style', id: tpl }, ...ops.filter(o => !['use_style', 'design_style', 'set_style'].includes(o.op))];
     // quality control on the cut, before anything is built on it
     if (qaOn() && ops.some(o => o.op === 'clip_ranges')) { try { ops = await qaCut(p, ops, text); } catch (e) { console.warn('cut QA failed', e.message); } }
     // second pass: a director plans the graphics for the cut the editor chose
-    if (cfg.director !== 'off' && ops.some(o => o.op === 'clip_ranges' || o.op === 'graphics')) {
+    // (not for a cutaway style: there the footage does that job)
+    const styled = ops.filter(o => o.op === 'use_style' || o.op === 'design_style').pop(), sid = styled && (styled.id || styled.base || styled.kit?.base);
+    const footage = sid ? !!(libraryKit(sid) || STYLES[sid]?.kit)?.cutaways : !styled && !!kitOf(p)?.cutaways;
+    if (!footage && cfg.director !== 'off' && ops.some(o => o.op === 'clip_ranges' || o.op === 'graphics')) {
       try {
         const d = await directGraphics(p, ops, cfg);
         if (d) extra += d.charged;
@@ -1279,26 +1376,11 @@ Reply with: "reply" — one or two friendly sentences to the user describing wha
     }
     return { reply, ops, charged: (r.credits?.charged || 0) + extra + spentQA() };
   }
-  let res;
-  {
-  sdkPromise ||= import('https://esm.sh/@anthropic-ai/sdk@1.21.0').catch(e => { sdkPromise = null; throw new Error("Couldn't load the Claude library. Check your connection, or turn off a blocker for esm.sh."); });
-  const { default: Anthropic } = await sdkPromise;
-  const client = new Anthropic({ apiKey: cfg.key, dangerouslyAllowBrowser: true });
-  res = await client.beta.messages.create({
-    model: cfg.model || 'claude-opus-5-5',
-    max_tokens: 16000,
-    betas: ['server-side-fallback-2026-07-01'],
-    fallbacks: 'default',
-    output_config: { effort: cfg.effort || 'medium', format: { type: 'json_schema', schema } },
-    system,
-    messages: merged,
-  });
-  }
-  if (res.stop_reason === 'refusal') throw new Error('Claude declined this request.');
+  const res = await askClaude(cfg, { system, messages: merged, schema });
   const txt = res.content.filter(b => b.type === 'text').map(b => b.text).join('');
   const parsed = JSON.parse(txt);
   const ops = parsed.ops.map(o => { let a = {}; try { a = JSON.parse(o.args_json || '{}'); } catch {} return { ...a, op: o.op }; });
-  return { reply: parsed.reply, ops };
+  return { reply: parsed.reply, ops: keepBrand(p, ops) };
 }
 
 export async function plan(p, text, ctx) {
@@ -1321,12 +1403,12 @@ export async function plan(p, text, ctx) {
     catch (e) {
       done(null, e.message);
       console.warn(e);
-      const r = localPlan(p, text, ctx); r.engine = 'local';
+      const r = localPlan(p, text, ctx); r.ops = keepBrand(p, r.ops); r.engine = 'local';
       r.warning = e.code === 'no_credits' ? `${e.message} Used the built-in engine instead.` : `${aiName()} request failed (${e.message}) — used the built-in engine instead.`;
       return r;
     }
   }
-  const r = localPlan(p, text, ctx); r.engine = 'local'; return r;
+  const r = localPlan(p, text, ctx); r.ops = keepBrand(p, r.ops); r.engine = 'local'; return r;
 }
 
 export const SUGGESTIONS = [
