@@ -518,12 +518,13 @@ export function mountEditors(root) {
 
 // ================================================================== #/pricing
 // Only what the app really does today. Every plan has the same editor; plans differ by AI credits (credit_plans in
-// supabase/migrations/0002_credits.sql). Paid plans can't be bought yet, so they say so.
+// supabase/migrations/0002_credits.sql). Paid plans can't be bought yet, so they say so
+// and show no price.
 const PLANS = [
-  { key: 'free', name: 'Free', blurb: 'Try vibe editing on your own videos.', m: 0, y: 0, cta: 'Start for free', feats: ['100 AI credits per month', 'Everything in the editor, below'] },
-  { key: 'creator', name: 'Creator', blurb: 'For YouTubers turning videos into Shorts every week.', m: 19, y: 15, soon: true, feats: ['1,500 AI credits per month', 'Everything in Free'] },
-  { key: 'pro', name: 'Pro', blurb: 'For editors who vibe edit and finish in their NLE.', m: 39, y: 31, soon: true, feats: ['3,100 AI credits per month', 'Everything in Free'] },
-  { key: 'team', name: 'Teams', blurb: 'For agencies and channels with a crew.', m: null, y: null, soon: true, feats: ['Pooled AI credits for the team', 'Everything in Pro'] },
+  { key: 'free', name: 'Free', blurb: 'Try vibe editing on your own videos.', cta: 'Start for free', feats: ['100 AI credits per month', 'Everything in the editor, below'] },
+  { key: 'creator', name: 'Creator', blurb: 'For YouTubers turning videos into Shorts every week.', soon: true, feats: ['1,500 AI credits per month', 'Everything in Free'] },
+  { key: 'pro', name: 'Pro', blurb: 'For editors who vibe edit and finish in their NLE.', soon: true, feats: ['3,100 AI credits per month', 'Everything in Free'] },
+  { key: 'team', name: 'Teams', blurb: 'For agencies and channels with a crew.', soon: true, feats: ['Pooled AI credits for the team', 'Everything in Pro'] },
 ];
 const INCLUDED = [
   'Chat editing and the Studio timeline',
@@ -537,14 +538,12 @@ const INCLUDED = [
 ];
 
 export function mountPricing(root) {
-  let yearly = true;
   root.innerHTML = `
   <div class="landing z">
     ${headerHTML('pricing')}
     <header class="z-hero pr">
       <h1 class="z-h1">Pricing</h1>
       <p class="z-lead">Start for free. Paid plans with more AI credits are coming soon.</p>
-      <div class="z-billrow"><div class="z-bill" role="group" aria-label="Billing period"><button type="button" data-bill="m">Monthly</button><button type="button" data-bill="y">Yearly</button></div><span>Save 20% yearly</span></div>
     </header>
     <section class="z-wrap"><div class="z-plans" id="plans"></div></section>
 
@@ -557,7 +556,7 @@ export function mountPricing(root) {
       ${faqHTML('Billing questions', [
         ['What are AI credits?', 'Every time the AI edits your video it uses a few credits, depending on how much it reads and writes. A typical edit costs 1–3 credits, and writing a whole new script costs a bit more. You can see the cost under each reply. The built-in editor (no AI) is always free.'],
         ['What happens when I run out of credits?', 'Editing keeps working with the built-in engine, and you can still change anything by hand in Studio. Your monthly credits refill on the 1st.'],
-        ['When can I upgrade?', 'Paid plans aren’t open yet. Everyone is on Free for now, and the prices shown are what we plan to charge.'],
+        ['When can I upgrade?', 'Paid plans aren’t open yet. Everyone is on Free for now. We’ll show the prices here when they open.'],
         ['Can I use my own Claude API key?', 'Yes. Add it under Settings in the editor. Your key is stored only in your browser and sent straight to Anthropic.'],
         ['What happens to unused credits?', 'Monthly credits reset at the start of each month and don’t roll over.'],
       ])}
@@ -572,22 +571,10 @@ export function mountPricing(root) {
   </div>`;
 
   bindHeader(root);
-  const render = () => {
-    root.querySelectorAll('[data-bill]').forEach(b => b.setAttribute('aria-pressed', String((b.dataset.bill === 'y') === yearly)));
-    $('#plans', root).innerHTML = PLANS.map((p, i) => {
-      const price = p.m == null ? `<div class="amt">Custom</div>` : `<div class="amt">$${yearly ? p.y : p.m}<small>/month</small></div>`;
-      const note = p.m == null ? 'Tailored to your team' : p.m === 0 ? 'Free forever' : yearly ? `$${p.y * 12} billed yearly` : 'Billed monthly';
-      return `<div class="z-plan z-sweep" style="animation-delay:${[-5, 0, -9, -2][i]}s">
+  $('#plans', root).innerHTML = PLANS.map((p, i) => `<div class="z-plan z-sweep" style="animation-delay:${[-5, 0, -9, -2][i]}s">
         <div><h2>${p.name}</h2><p class="blurb">${p.blurb}</p></div>
-        <div>${price}<span class="note">${note}</span></div>
         ${p.soon ? '<span class="zb md full soon" aria-disabled="true">Coming soon</span>' : `<a class="zb md full primary" href="#/login">${p.cta}</a>`}
         <ul>${p.feats.map(f => `<li>${check}<span>${f}</span></li>`).join('')}</ul>
-      </div>`;
-    }).join('');
-  };
-  root.addEventListener('click', e => {
-    const b = e.target.closest('[data-bill]'); if (b) { yearly = b.dataset.bill === 'y'; render(); }
-  });
-  render();
+      </div>`).join('');
   return () => {};
 }
