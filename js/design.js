@@ -158,11 +158,16 @@ function grainOf(ctx) {
 }
 const fillTokens = (s, v) => String(s).replace(/\{(\w+)\}/g, (_, k) => v[k] ?? '');
 
-function drawLayer(ctx, l, R, T, lt, vars) {
-  const S = Math.min(R.w, R.h), px = v => v / 100 * S, t = Math.max(0, lt), e = easeOut(clamp(t / 0.6, 0, 1));
+// A circle is as wide as the page says, so in a frame wider than 9:16 it would grow down into the words. It keeps its share
+// of the height there, unless the words stand on it: then it stays large enough to carry them.
+const carries = (l, page, D) => [page === 'stat' ? 'stat' : 'headline', 'number'].some(k => { const b = D.pages[page]?.[k]; if (!b) return false; const r = l.w / 2, cx = l.x + r, cy = l.y + l.w * 9 / 32; let n = 0; for (let i = 0; i < 5; i++) for (let j = 0; j < 5; j++) if (Math.hypot(b.x + b.w * (i + 0.5) / 5 - cx, (b.y + b.h * (j + 0.5) / 5 - cy) * 16 / 9) < r) n++; return n >= 15; });
+const capAt = (T, ar) => 100 * (ar > 1 ? Math.max(T.cap.y ?? 0.86, 0.82) : T.cap.y ?? 0.76); // where drawBlockCaption puts the spoken words, in percent
+const capHalf = ar => (ar > 0.7 ? 5 : 4); // half the height the spoken words need, in percent: more of it in a lower frame
+function drawLayer(ctx, l, R, T, lt, vars, page) {
+  const S = Math.min(R.w, R.h), px = v => v / 100 * S, low = v => v / 100 * Math.min(S, R.h * 9 / 16), t = Math.max(0, lt), e = easeOut(clamp(t / 0.6, 0, 1));
   const round = ['circle', 'ring', 'arc'].includes(l.shape);
   let x = R.x + l.x / 100 * R.w, y = R.y + l.y / 100 * R.h, w = l.w / 100 * R.w, h = l.h / 100 * R.h;
-  if (round) { const d = px(l.w), cx = R.x + (l.x + l.w / 2) / 100 * R.w, cy = R.y + (l.y + l.w * 9 / 32) / 100 * R.h; x = cx - d / 2; y = cy - d / 2; w = h = d; }
+  if (round) { const d = carries(l, page, T.design) ? px(l.w) : low(l.w), cx = R.x + (l.x + l.w / 2) / 100 * R.w, cy = R.y + (l.y + l.w * 9 / 32) / 100 * R.h; x = cx - d / 2; y = cy - d / 2; w = h = d; }
   const cx = x + w / 2, cy = y + h / 2;
   ctx.save(); ctx.globalAlpha *= l.alpha; ctx.translate(cx, cy);
   if (l.move === 'drift') ctx.translate(Math.sin(t * 0.7 + l.x) * px(1.6), Math.cos(t * 0.55 + l.y) * px(1.6));
@@ -189,7 +194,7 @@ function drawLayer(ctx, l, R, T, lt, vars) {
       break;
     }
     case 'wave': { // a filled area with a wavy top edge
-      const g = px(l.gap), a = g * 0.35; ctx.beginPath(); ctx.moveTo(x, y + h); for (let b = 0; b <= w + 1; b += Math.max(2, w / 80)) ctx.lineTo(x + b, y + a + Math.sin(b / g * Math.PI + (l.move === 'drift' ? t : 0)) * a); ctx.lineTo(x + w, y + h); ctx.closePath(); paint(); break;
+      const g = low(l.gap), a = g * 0.35; ctx.beginPath(); ctx.moveTo(x, y + h); for (let b = 0; b <= w + 1; b += Math.max(2, w / 80)) ctx.lineTo(x + b, y + a + Math.sin(b / g * Math.PI + (l.move === 'drift' ? t : 0)) * a); ctx.lineTo(x + w, y + h); ctx.closePath(); paint(); break;
     }
     case 'text': {
       let s = fillTokens(l.text, vars).trim(); if (!s) break; if (T.upper) s = s.toUpperCase();
@@ -204,7 +209,7 @@ function drawLayer(ctx, l, R, T, lt, vars) {
 function drawGround(ctx, R, page, T, lt, vars) {
   const D = T.design; ctx.save(); ctx.beginPath(); ctx.rect(R.x, R.y, R.w, R.h); ctx.clip();
   if (page !== 'footage' || inset(D)) { ctx.fillStyle = paintOf(ctx, D.pages[page]?.bg || 'bg', T, R.x, R.y, R.w, R.h); ctx.fillRect(R.x, R.y, R.w, R.h); }
-  for (const l of D.layers) if (l.on.includes(page)) drawLayer(ctx, l, R, T, lt, vars);
+  for (const l of D.layers) if (l.on.includes(page)) drawLayer(ctx, l, R, T, lt, vars, page);
   ctx.restore();
 }
 // The footage window in this format: drawn up for 9:16, it gets taller in wider frames so a face still fits.
@@ -244,7 +249,7 @@ function settle(page, T, o) {
 function settleNow(page, T, o) {
   const D = T.design;
   const slots = JSON.parse(JSON.stringify(D.pages[page])); delete slots.bg;
-  const blocked = []; if (o.caps) blocked.push({ x: 0, w: 100, y: (T.cap.y ?? 0.76) * 100 - 4, h: 8 }); if (o.logo && page !== 'end') blocked.push(logoBox(D));
+  const blocked = []; if (o.caps) blocked.push({ x: 0, w: 100, y: capAt(T, o.ar) - capHalf(o.ar), h: 2 * capHalf(o.ar) }); if (o.logo && page !== 'end') blocked.push(logoBox(D));
   const names = Object.keys(slots);
   for (const n of names) for (const z of blocked) dodge(slots[n], z);
   // boxes that share space: the lower one gives way
@@ -254,7 +259,8 @@ function settleNow(page, T, o) {
   const behind = smallGround(page, T, o.ar);
   for (const n of names) {
     const s = slots[n]; if (n === 'media') continue;
-    const back = s.box ? [col(s.box.fill, T)] : behind(s);
+    const part = page === 'stat' && s.align === 'center' ? Math.min(1, 1 / o.ar) : 1; // a figure never fills the width of a wide frame
+    const back = s.box ? [col(s.box.fill, T)] : behind(part < 1 ? { ...s, x: s.x + s.w * (1 - part) / 2, w: s.w * part } : s);
     const worst = h => { const v = back.map(b => contrast(h, b)).sort((a, b) => a - b); return v[Math.floor(v.length * 0.03)]; }; // the hardest 3 % of the area decides
     if (n === 'logo') { s.back = back; continue; }
     const need = ['headline', 'stat', 'number'].includes(n) ? 3 : 4.5, opts = [T.ink, T.paper, T.card, '#FFFFFF', '#111111'];
@@ -414,9 +420,9 @@ export function drawDesignPage(ctx, R, g, lt, d, T, o = {}) {
   if (slots.number && (g.number || vars.n)) put('number', g.number ? String(g.number).padStart(2, '0') : vars.n, 0);
   const hb = put(main, head, 1, D.accent);
   // lines that belong to the headline stay next to it when it turns out shorter than its box
-  const reads = (q, n) => { if (Object.entries(slots).some(([k, v]) => k !== n && k !== main && hits(q, v))) return false; if (q.box) return true; const v = groundUnder(page, T, R.w / R.h, { x: q.x, y: r1(q.y), w: q.w, h: Math.min(q.h, 8) }).map(b => contrast(q.ink, b)).sort((a, b) => a - b); return v[Math.floor(v.length * 0.06)] >= 3; };
-  const line = whole && o.capsOn ? (T.cap.y ?? 0.76) * 100 - 4 : 1000, clear = q => { if (q.y >= line + 8 || q.y + q.h <= line) return q; const h = line - q.y - 0.5; return h >= 4 ? { ...q, h } : null; }; // a line pulled up to its headline must not land on the spoken words
-  const near = (n, dir) => { const s = slots[n], m = slots[main]; if (!s || !hb || s.rot || m.rot || s.x + s.w < m.x || s.x > m.x + m.w) return; const gap = Math.max(1.4, Math.min(4, dir > 0 ? s.y - (m.y + m.h) : m.y - (s.y + s.h))); if (dir > 0 && s.y >= m.y + m.h - 0.5 && s.valign === 'top') { const q = clear({ ...s, y: Math.min(s.y, (hb.y + hb.h - R.y) / R.h * 100 + gap) }); if (q && reads(q, n)) slots[n] = q; } if (dir < 0 && s.y + s.h <= m.y + 0.5) { const q = { ...s, y: Math.max(s.y, (hb.y - R.y) / R.h * 100 - gap - s.h), valign: 'bottom' }; if (reads(q, n)) slots[n] = q; } };
+  const reads = (q, n) => { if (Object.entries(slots).some(([k, v]) => k !== n && k !== main && hits(q, v))) return false; if (q.box) return true; const f = page === 'stat' && q.align === 'center' ? Math.min(1, R.h / R.w) : 1, v = groundUnder(page, T, R.w / R.h, { x: q.x + q.w * (1 - f) / 2, y: r1(q.y), w: q.w * f, h: Math.min(q.h, 8) }).map(b => contrast(q.ink, b)).sort((a, b) => a - b); return v[Math.floor(v.length * 0.06)] >= 3 && v[Math.floor(v.length * 0.94)] < v[Math.floor(v.length * 0.06)] * 2.2; }; // readable, and not across the edge of a shape
+  const line = whole && o.capsOn ? capAt(T, R.w / R.h) - capHalf(R.w / R.h) : 1000, clear = q => { if (q.y >= line + 2 * capHalf(R.w / R.h) || q.y + q.h <= line) return q; const h = line - q.y - 0.5; return h >= (R.w / R.h > 0.7 ? 6 : 4) ? { ...q, h } : null; }; // a line pulled up to its headline must not land on the spoken words
+  const near = (n, dir) => { const s = slots[n], m = slots[main]; if (!s || !hb || s.rot || m.rot || s.x + s.w < m.x || s.x > m.x + m.w) return; const gap = Math.max(1.4, Math.min(4, dir > 0 ? s.y - (m.y + m.h) : m.y - (s.y + s.h))); if (dir > 0 && s.y >= m.y + m.h - 0.5 && s.valign === 'top') { const q = clear({ ...s, y: Math.min(s.y, (hb.y + hb.h + (D.accent === 'highlight' ? hb.fs * 0.1 : 0) - R.y) / R.h * 100 + gap) }); if (q && reads(q, n)) slots[n] = q; } if (dir < 0 && s.y + s.h <= m.y + 0.5) { const q = { ...s, y: Math.max(s.y, (hb.y - R.y) / R.h * 100 - gap - s.h), valign: 'bottom' }; if (reads(q, n)) slots[n] = q; } };
   const keep = { sub: slots.sub, kicker: slots.kicker }; near('sub', 1); near('kicker', -1);
   put('kicker', g.kicker, 0); put('sub', page === 'stat' ? g.label || g.headline || g.dek : page === 'quote' ? [g.name, g.role].filter(Boolean).join(', ') : page === 'end' ? [g.url, g.dek, g.meta].find(q => q && !same(q, g.button) && !same(q, head)) : g.dek || g.label || g.meta || g.source, 2);
   Object.assign(slots, keep); if (!keep.kicker) delete slots.kicker; if (!keep.sub) delete slots.sub;
