@@ -4,13 +4,27 @@ import { newProject, saveProjectNow, listProjects, importFile, ASPECTS, STYLES, 
 import { I, openSettings } from './ui.js';
 import { LIBRARY, libraryKit } from './style-library.js';
 import { Engine } from './engine.js';
+import { loadFonts } from './graphics.js';
 import { localPlan, applyOps } from './ai.js';
 import { headerHTML, bindHeader, footerHTML, bindAspect, isLoggedIn, IMPORT_IC, ytBoxHTML, bindYtBox, youtubeId, YT_LINK } from './marketing.js';
 import { brandPillHTML, bindBrandPill, pickedBrand } from './brand-ui.js';
 import { sideHTML, fillSide, sideCredits, sideJumps, firstName, projectCard } from './dashboard.js';
 import { PIC_DESCRIBE, PIC_CUT, PIC_ASK, PIC_EXPORT, PIC_YOUTUBE, PIC_EDITOR } from './site-art.js';
 
+// hook: the headline on the card, where the prompt alone would not give a good one
 export const TEMPLATES = [
+  { title: 'Four steps to better sleep', prompt: 'How to sleep better in 4 steps, 25 seconds', style: 'lib_tidewater', aspect: '9:16', by: 'wellness', hook: 'Sleep *better* tonight' },
+  { title: 'Surprising animal facts', prompt: 'Fun quick short about the most surprising facts about sharks', style: 'lib_comic_pop', aspect: '9:16', by: 'entertainment', hook: 'Sharks are *older* than trees' },
+  { title: 'Weekend city trip', prompt: 'Travel short about a weekend in Copenhagen', style: 'lib_boarding_pass', aspect: '9:16', by: 'travel', hook: '48 hours in *Copenhagen*' },
+  { title: 'The story of a record', prompt: 'Documentary short about the history of vinyl records', style: 'lib_seventies', aspect: '9:16', by: 'music', hook: 'Why vinyl came *back*' },
+  { title: 'Car buying checklist', prompt: 'Make a short with 3 things to check before buying a used car', style: 'lib_night_drive', aspect: '9:16', by: 'cars', hook: 'Check this *before* you buy' },
+  { title: 'Typography tips', prompt: 'Minimal short with 4 typography tips for beginners', style: 'lib_swiss_red', aspect: '9:16', by: 'design', hook: 'Four rules for *better* type' },
+  { title: 'Fix it yourself', prompt: 'How to fix a leaking tap in 3 steps', style: 'lib_hard_hat', aspect: '9:16', by: 'trades', hook: 'Fix a *leaking* tap' },
+  { title: 'Festival teaser', prompt: 'Create a launch teaser for Solstice, a summer beach festival', style: 'lib_heatwave', aspect: '9:16', by: 'events', hook: 'The beach is *calling*' },
+  { title: 'What it really costs', prompt: 'Make a 20 second explainer short about the real cost of daily coffee', style: 'lib_receipt', aspect: '9:16', by: 'money', hook: 'What your coffee *really* costs' },
+  { title: 'City guide, stop by stop', prompt: 'Short city guide with 4 stops in Lisbon', style: 'lib_metro_line', aspect: '9:16', by: 'city', hook: 'Lisbon in *four* stops' },
+  { title: 'Design history in a minute', prompt: 'Explainer short about the Bauhaus school', style: 'lib_bauhaus', aspect: '9:16', by: 'education', hook: 'The school that *changed* design' },
+  { title: 'Made by hand', prompt: 'Make a short about how a small book is printed by hand', style: 'lib_riso_print', aspect: '9:16', by: 'makers', hook: 'How a book gets *made*' },
   { title: 'Compound interest in 20s', prompt: 'Make a 20 second explainer short about compound interest', style: 'lib_terminal', aspect: '9:16', by: 'finance' },
   { title: 'Product launch teaser', prompt: 'Create a product launch teaser for Nimbus, a note-taking app', style: 'lib_clean_slate', aspect: '9:16', by: 'startups' },
   { title: 'Morning routine', prompt: 'Make a calm short about a 5 minute morning routine', style: 'lib_daily', aspect: '9:16', by: 'wellness' },
@@ -60,6 +74,7 @@ function templateThumb(t) {
   thumbEngine ||= new Engine();
   const p = newProject(t.title); p.settings.style = t.style; p.settings.aspect = t.aspect;
   applyOps(p, localPlan(p, t.prompt).ops.map(o => (o.op === 'generate' ? { ...o, style: t.style, aspect: t.aspect } : o)));
+  if (t.hook && p.clips[0]?.scene) { p.clips[0].scene.headline = t.hook; p.clips = p.clips.filter(c => c.type !== 'caption'); p.settings.captions.on = false; }
   thumbEngine.p = p; thumbEngine.resize(0.5);
   const [aw, ah] = t.aspect.split(':').map(Number);
   const c = thumbEngine.still(Math.min(1.6, p.clips[0]?.duration * 0.7 || 1), Math.min(900, Math.round(CARD_H * 2 * aw / ah)));
@@ -67,8 +82,11 @@ function templateThumb(t) {
   return url;
 }
 const PICK = 'zhorts.tpl'; // the template chosen on the Templates page, attached to the home prompt on arrival
-const tplCards = () => TEMPLATES.map((t, i) => `<div class="z-card" data-tpl="${i}" style="${cardBox(t.aspect)}" tabindex="0" role="button" aria-label="Use the ${esc(t.title)} template"><div class="z-thumb" id="tt${i}"></div><div><div class="t">${esc(t.title)}</div><div class="m"><span>${libraryKit(t.style)?.name || ''}</span><span class="z-num">${t.aspect}</span></div></div></div>`).join('');
-const drawTplThumbs = root => (document.fonts?.ready || Promise.resolve()).then(() => setTimeout(() => TEMPLATES.forEach((t, i) => { const el = $('#tt' + i, root); if (el) el.innerHTML = `<img src="${templateThumb(t)}" alt="">`; }), 30));
+const HOME_TEMPLATES = 8; // the home page shows the first ones and links to the rest
+const tplCards = (n = TEMPLATES.length) => TEMPLATES.slice(0, n).map((t, i) => `<div class="z-card" data-tpl="${i}" style="${cardBox(t.aspect)}" tabindex="0" role="button" aria-label="Use the ${esc(t.title)} template"><div class="z-thumb" id="tt${i}"></div><div><div class="t">${esc(t.title)}</div><div class="m"><span>${libraryKit(t.style)?.name || ''}</span><span class="z-num">${t.aspect}</span></div></div></div>`).join('');
+// the cards are drawn once their fonts are there
+const tplFonts = () => loadFonts(TEMPLATES.flatMap(t => Object.values(libraryKit(t.style)?.fonts || {})));
+const drawTplThumbs = root => tplFonts().then(() => document.fonts?.ready).then(() => setTimeout(() => TEMPLATES.forEach((t, i) => { const el = $('#tt' + i, root); if (el) el.innerHTML = `<img src="${templateThumb(t)}" alt="">`; }), 30));
 
 export function mountLanding(root, { open }) {
   const files = [];
@@ -198,7 +216,7 @@ ${signedIn ? '' : '<div class="z-glow" aria-hidden="true"></div>'}
 
   // templates (thumbnails rendered by the real engine), each shown whole in its true aspect ratio
   const tpl = $('#tpl', root);
-  tpl.innerHTML = tplCards()
+  tpl.innerHTML = tplCards(HOME_TEMPLATES)
     + `<div class="z-own z-sweep" style="animation-delay:-9s"><h3 class="z-h3">Or bring your own footage</h3><p>Attach clips, photos or audio to your prompt and ask for a cut. A project from Zhorts or another editor can be imported too.</p>${importBtn('md')}</div>`;
   drawTplThumbs(root);
   // choosing a template attaches it to the prompt; the video is made when the prompt is sent

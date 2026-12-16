@@ -1,0 +1,327 @@
+// Ready-made designed looks: library styles with a composition of their own (see js/design.js for what a design can be),
+// next to the colour-and-font styles in js/style-library.js, which adds these to its list. Plain data in the same form the
+// look designer writes. Colours go by role, so a brand's own colours can take over.
+const TEXT = ['hook', 'point', 'list', 'stat', 'quote', 'end'];
+// circle drawn around a centre (percent of the frame), because shapes are placed by their corner
+const disc = (cx, cy, w, fill, more = {}) => ({ shape: 'circle', x: cx - w / 2, y: cy - w * 9 / 32, w, h: w, fill, ...more });
+const rings = (cx, cy, list, on, move = 'grow') => list.map(([w, fill]) => disc(cx, cy, w, fill, { on, move }));
+const poly = (points, fill, more = {}) => ({ shape: 'polygon', points, fill, ...more });
+const box = (x, y, w, h, fill, more = {}) => ({ shape: 'rect', x, y, w, h, fill, ...more });
+// a band of slanted hazard stripes
+const tape = (y, h, on) => [box(0, y, 100, h, 'ink', { on }), ...[0, 1, 2, 3, 4, 5].map(i => poly([[i * 20 - 8, y + h + 0.2], [i * 20 + 2, y + h + 0.2], [i * 20 + 10, y - 0.2], [i * 20, y - 0.2]], 'bg', { on }))];
+// a comic burst: six spikes around a centre
+const burst = (cx, cy, out, inn, fill, more) => poly(Array.from({ length: 12 }, (_, i) => { const a = (i * 30 - 78) * Math.PI / 180, q = i % 2 ? inn : out; return [cx + Math.cos(a) * q, cy + Math.sin(a) * q * 9 / 16]; }), fill, more);
+const t = (x, y, w, h, size, more = {}) => ({ x, y, w, h, size, ...more });
+const C = { align: 'center' }, B = { valign: 'bottom' }, M = { valign: 'middle' };
+
+export const LOOKS = [
+  { slug: 'swiss-red', name: 'Swiss Red', for: 'design studios, museums, architecture, agencies, events',
+    mood: 'Swiss poster: red edge to edge, a huge black disc, tight white type set on the bottom edge',
+    direction: 'One thought per page, three to six words. Open on the red poster, then cut hard between speaker and pages. Use statement and stat graphics; leave out decoration and emoji.',
+    colors: { bg: '#E10600', ink: '#FFFFFF', accent: '#111111', accent2: '#FFFFFF', card: '#FFFFFF' },
+    fonts: { head: 'Inter', body: 'Inter', label: 'Inter' }, caption: { shape: 'block', bg: '#111111', text: '#FFFFFF', case: 'sentence', y: 0.8 }, music: 'upbeat',
+    design: {
+      layers: [
+        disc(78, 20, 96, 'accent', { on: ['hook'], move: 'grow' }),
+        poly([[0, 0], [100, 0], [0, 46]], 'accent', { on: ['point'], move: 'slide' }),
+        box(0, 0, 100, 30, 'bg', { on: ['list'] }), disc(88, 4, 46, 'accent', { on: ['list'], move: 'grow' }),
+        disc(50, 40, 124, 'accent', { on: ['stat'], move: 'grow' }),
+        box(0, 0, 14, 100, 'bg', { on: ['quote'], move: 'slide' }),
+        disc(92, 90, 90, 'accent', { on: ['end'], move: 'grow' }),
+        box(0, 0, 100, 1.6, 'bg', { on: ['footage'] }), box(0, 98.4, 100, 1.6, 'bg', { on: ['footage'] }),
+      ],
+      pages: {
+        hook: { headline: t(7, 50, 86, 34, 18, { ...B, tracking: -0.045, leading: 0.94 }), sub: t(7, 87, 80, 6, 4.6) },
+        point: { headline: t(7, 50, 86, 32, 14, { ...B, tracking: -0.04, leading: 0.96 }), sub: t(7, 85, 80, 8, 4.8) },
+        list: { bg: 'card', headline: t(7, 9, 66, 18, 10, { ...B, tracking: -0.04, leading: 0.96 }), list: { ...t(7, 36, 86, 38, 6.8), style: 'number' } },
+        stat: { stat: t(6, 26, 88, 28, 56, { ...C, ...M, tracking: -0.06, color: 'ink' }), sub: t(12, 84, 76, 9, 5.6, C) },
+        quote: { bg: 'accent', headline: t(21, 18, 72, 48, 11, { ...M, tracking: -0.03 }), sub: t(21, 68, 70, 6, 4.6) },
+        photo: { media: { x: 0, y: 0, w: 100, h: 58 }, headline: t(7, 61, 86, 13, 10, { tracking: -0.04, leading: 0.96 }), sub: t(7, 86, 80, 6, 4.6) },
+        end: { logo: { x: 7, y: 8, w: 40, h: 10 }, headline: t(7, 24, 86, 30, 15, { tracking: -0.045, leading: 0.94 }), button: t(7, 58, 66, 7, 5, { align: 'left', box: { fill: 'card', r: 0 } }), sub: t(7, 68, 60, 5, 4.6) },
+      },
+      footage: { x: 0, y: 0, w: 100, h: 100 }, panel: { fill: 'bg', r: 0 }, logo: { x: 7, y: 4, w: 22 }, motion: { enter: 'up', text: 'wipe' }, accent: 'color' } },
+
+  { slug: 'bauhaus', name: 'Bauhaus', for: 'education, craft, furniture, toys, workshops, design history',
+    mood: 'Building blocks: red disc, blue square, yellow triangle in a strict grid, plain geometric letters',
+    direction: 'Build the story block by block: a short statement, then a list, then one figure. Medium pace. Sentence case, plain words.',
+    colors: { bg: '#F1EEE6', ink: '#1A1A1A', accent: '#D62718', accent2: '#1D4E9E', card: '#F5B800' },
+    fonts: { head: 'Jost', body: 'Jost', label: 'Jost' }, caption: { shape: 'block', bg: '#F5B800', text: '#1A1A1A', case: 'sentence', y: 0.8 }, music: 'upbeat',
+    design: {
+      layers: [
+        box(0, 0, 50, 28.1, 'accent2', { on: ['hook'], move: 'slide' }), disc(75, 14.05, 50, 'accent', { on: ['hook'], move: 'grow' }),
+        poly([[0, 56.2], [50, 56.2], [50, 28.1]], 'card', { on: ['hook'], move: 'grow' }), poly([[50, 28.1], [100, 28.1], [100, 56.2], [50, 56.2]], 'ink', { on: ['hook'], move: 'slide' }), disc(50, 42.15, 50, 'bg', { on: ['hook'], move: 'grow' }), disc(50, 42.15, 22, 'accent', { on: ['hook'], move: 'pulse' }),
+        box(50, 0, 50, 28.1, 'accent', { on: ['point'], move: 'slide' }), disc(50, 14.05, 50, 'card', { on: ['point'], move: 'grow' }), poly([[0, 0], [25, 0], [0, 28.1]], 'accent2', { on: ['point'], move: 'slide' }),
+        box(0, 0, 25, 14.05, 'accent', { on: ['list', 'photo'] }), disc(37.5, 7, 25, 'accent2', { on: ['list', 'photo'], move: 'grow' }), poly([[50, 14.05], [75, 14.05], [75, 0]], 'card', { on: ['list', 'photo'] }), box(75, 0, 25, 14.05, 'ink', { on: ['list', 'photo'] }),
+        disc(50, 38, 108, 'accent', { on: ['stat'], move: 'grow' }), box(0, 93, 100, 7, 'accent2', { on: ['stat'], move: 'slide' }),
+        disc(0, 100, 96, 'card', { on: ['quote'], move: 'grow' }), disc(100, 0, 56, 'accent2', { on: ['quote'], move: 'grow' }),
+        box(0, 72, 50, 28.1, 'accent', { on: ['end'], move: 'slide' }), disc(75, 86.05, 50, 'accent2', { on: ['end'], move: 'grow' }),
+        box(0, 0, 33.4, 1.8, 'accent', { on: ['footage'] }), box(33.3, 0, 33.4, 1.8, 'card', { on: ['footage'] }),
+      ],
+      pages: {
+        hook: { headline: t(7, 60, 86, 26, 15, { leading: 0.96, tracking: -0.02 }), sub: t(7, 88, 86, 6, 4.6) },
+        point: { headline: t(7, 33, 86, 31, 14, { leading: 0.98, tracking: -0.02 }), sub: t(7, 65, 84, 10, 5) },
+        list: { headline: t(7, 18, 86, 14, 10, { leading: 1 }), list: { ...t(7, 35, 86, 38, 6.8), style: 'number' } },
+        stat: { stat: t(8, 25, 84, 26, 50, { ...C, ...M, color: 'bg' }), sub: t(16, 51, 68, 8, 5.4, { ...C, color: 'bg' }) },
+        quote: { headline: t(7, 22, 86, 40, 11, M), sub: t(7, 64, 60, 6, 4.8) },
+        photo: { media: { x: 0, y: 14.05, w: 100, h: 44 }, headline: t(7, 61, 86, 12, 10, { leading: 1 }), sub: t(7, 86, 84, 6, 4.8) },
+        end: { logo: { x: 7, y: 8, w: 40, h: 10 }, headline: t(7, 22, 86, 28, 15, { leading: 0.96 }), button: t(7, 53, 66, 7, 5.2, { align: 'left', box: { fill: 'ink', r: 0 } }), sub: t(7, 63, 80, 6, 4.8) },
+      },
+      footage: { x: 0, y: 0, w: 100, h: 100 }, panel: { fill: 'card', r: 0 }, logo: { x: 7, y: 5, w: 20 }, motion: { enter: 'left', text: 'rise' }, accent: 'color' } },
+
+  { slug: 'metro-line', name: 'Metro Line', for: 'city guides, step-by-step guides, logistics, commuting, public services',
+    mood: 'Transit map: white, thick coloured route lines with station dots, clear signage type',
+    direction: 'Every video is a route: name the destination, then stop by stop. Use chapter and points graphics for the stops and a stat for time or distance. Clear, even pace.',
+    colors: { bg: '#FFFFFF', ink: '#14213D', accent: '#E63946', accent2: '#0077B6', card: '#EAF1F7' },
+    fonts: { head: 'Work Sans', body: 'Work Sans', label: 'Work Sans' }, caption: { shape: 'block', bg: '#14213D', text: '#FFFFFF', case: 'sentence', y: 0.8 }, music: 'chill',
+    design: {
+      layers: [
+        poly([[60, 0], [66, 0], [66, 11.4], [106, 33.9], [106, 40.7], [60, 14.8]], 'accent2', { on: ['hook'], move: 'slide' }),
+        box(10, 0, 6, 100, 'accent', { on: ['hook', 'point', 'list'] }), box(10, 0, 6, 80, 'accent', { on: ['end'] }),
+        poly([[16, 18], [10, 18], [10, 21.4], [40, 38.3], [106, 38.3], [106, 34.9], [42.5, 34.9]], 'accent2', { on: ['point'], move: 'slide' }),
+        disc(13, 46, 13, 'bg', { stroke: 'ink', sw: 2.2, on: ['hook'], move: 'grow' }), disc(63, 7, 11, 'bg', { stroke: 'ink', sw: 2, on: ['hook'], move: 'grow' }),
+        disc(13, 46, 13, 'bg', { stroke: 'ink', sw: 2.2, on: ['point'], move: 'grow' }), disc(72, 36.6, 11, 'bg', { stroke: 'ink', sw: 2, on: ['point'], move: 'grow' }),
+        disc(13, 14, 13, 'bg', { stroke: 'ink', sw: 2.2, on: ['list'], move: 'grow' }), disc(13, 37, 8, 'bg', { stroke: 'ink', sw: 1.6, on: ['list'], move: 'grow' }), disc(13, 92, 8, 'bg', { stroke: 'ink', sw: 1.6, on: ['list'], move: 'grow' }),
+        box(0, 20, 100, 4, 'card', { on: ['stat'], move: 'slide' }), box(0, 60, 100, 4, 'accent', { on: ['stat'], move: 'slide' }), disc(50, 62, 14, 'accent', { stroke: 'ink', sw: 2.2, on: ['stat'], move: 'grow' }),
+        box(0, 0, 100, 6, 'accent2', { on: ['quote', 'photo'] }), box(0, 94, 100, 6, 'accent', { on: ['quote', 'photo'] }),
+        box(6, 79, 14, 2.4, 'ink', { on: ['end'], move: 'grow' }),
+        box(0, 0, 1.8, 100, 'accent', { on: ['footage'] }),
+      ],
+      pages: {
+        hook: { headline: t(25, 42, 70, 34, 14.5, { leading: 0.98, tracking: -0.02 }), sub: t(25, 80, 68, 8, 4.8) },
+        point: { headline: t(25, 43, 70, 28, 12, { leading: 1, tracking: -0.02 }), sub: t(25, 83, 68, 9, 4.8) },
+        list: { headline: t(25, 11, 70, 17, 9.5, { leading: 1 }), list: { ...t(25, 34, 69, 40, 6.6), style: 'line' } },
+        stat: { stat: t(7, 28, 86, 28, 54, { ...C, ...M, tracking: -0.04, color: 'ink' }), sub: t(12, 68, 76, 7, 5.8, C) },
+        quote: { headline: t(8, 18, 84, 44, 11, M), sub: t(8, 64, 80, 6, 4.8, { color: 'accent2' }) },
+        photo: { media: { x: 0, y: 6, w: 100, h: 50 }, headline: t(8, 60, 84, 13, 9.5, { leading: 1 }), sub: t(8, 85, 84, 6, 4.8) },
+        end: { logo: { x: 25, y: 10, w: 44, h: 10 }, headline: t(25, 26, 70, 28, 13, { leading: 0.98 }), button: t(25, 58, 66, 7.4, 5.2, { align: 'left', box: { fill: 'accent2', r: 12 } }), sub: t(25, 69, 68, 6, 4.8) },
+      },
+      footage: { x: 0, y: 0, w: 100, h: 100 }, panel: { fill: 'bg', r: 2, side: 'left' }, logo: { x: 72, y: 4, w: 20 }, motion: { enter: 'up', text: 'rise' }, accent: 'color' } },
+
+  { slug: 'boarding-pass', name: 'Boarding Pass', for: 'airlines, hotels, travel agencies, trip planning, relocation',
+    mood: 'A ticket on deep blue: white card with punched edges, orange header, barcode, spaced capitals',
+    direction: 'Treat the video as a trip: destination first, then what to pack or do, then the price or the hours. Points and stats fill the ticket. Keep every page to a few words.',
+    colors: { bg: '#123C8C', ink: '#FFFFFF', accent: '#FF7A1A', accent2: '#8EC5FF', card: '#FFFFFF' },
+    fonts: { head: 'Barlow Condensed', body: 'IBM Plex Sans', label: 'IBM Plex Mono' }, upper: true, caption: { shape: 'pill', bg: '#FFFFFF', text: '#123C8C', case: 'sentence', y: 0.84 }, music: 'chill',
+    design: {
+      layers: [
+        box(6, 7, 88, 71, 'card', { r: 7, on: ['hook', 'point', 'stat', 'quote', 'end'], move: 'slide' }), box(6, 6, 88, 68, 'card', { r: 7, on: ['list'], move: 'slide' }),
+        box(6, 10.5, 88, 8, 'accent', { on: ['hook', 'point', 'stat', 'quote', 'end'] }),
+        { shape: 'dots', x: 12, y: 60, w: 76, h: 2.2, fill: 'bg', gap: 4, sw: 0.7, on: ['hook', 'point', 'end'] },
+        disc(6, 61, 9, 'bg', { on: ['hook', 'point', 'end'] }), disc(94, 61, 9, 'bg', { on: ['hook', 'point', 'end'] }),
+        { shape: 'stripes', x: 13, y: 66, w: 74, h: 7, fill: 'bg', gap: 3.6, sw: 1.6, on: ['hook', 'point'] }, { shape: 'stripes', x: 14.8, y: 66, w: 70, h: 7, fill: 'bg', gap: 5.4, sw: 0.7, on: ['hook', 'point'] },
+        { shape: 'text', text: 'BOARDING PASS', x: 13, y: 13.4, w: 44, h: 2.2, fill: 'bg', font: 'label', on: ['hook', 'point', 'stat', 'quote', 'end'] }, poly([[78, 16.1], [88, 14.5], [78, 12.9], [80.5, 14.5]], 'bg', { on: ['hook', 'point', 'stat', 'quote', 'end'], move: 'slide' }),
+        box(6, 10, 88, 1.2, 'accent', { on: ['list'] }),
+        box(0, 0, 100, 100, { from: 'bg', to: '#0B2559', angle: 180 }, { on: ['photo', 'footage'] }),
+      ],
+      pages: {
+        hook: { headline: t(13, 22, 74, 29, 17, { leading: 0.92 }), sub: t(13, 52, 74, 6.5, 4.6) },
+        point: { headline: t(13, 22, 74, 27, 15, { leading: 0.94 }), sub: t(13, 50, 74, 8.5, 4.8) },
+        list: { headline: t(13, 14, 74, 12, 11, { leading: 0.94 }), list: { ...t(13, 29, 74, 42, 6.6), style: 'number' } },
+        stat: { stat: t(11, 23, 78, 30, 56, { ...C, ...M, color: 'accent' }), sub: t(14, 57, 72, 11, 5.8, C) },
+        quote: { headline: t(13, 22, 74, 42, 12, { leading: 0.98, ...M }), sub: t(13, 66, 74, 6, 4.6) },
+        photo: { media: { x: 6, y: 8, w: 88, h: 48, r: 5 }, headline: t(8, 59, 84, 14, 12, { leading: 0.94 }), sub: t(8, 90, 84, 5, 4.6) },
+        end: { headline: t(13, 31, 74, 20, 15, { leading: 0.92 }), logo: { x: 13, y: 20.5, w: 40, h: 8 }, sub: t(13, 52, 74, 6, 4.6), button: t(13, 65.5, 74, 8, 5.6, { align: 'center', box: { fill: 'accent', r: 10 } }) },
+      },
+      footage: { x: 6, y: 8, w: 88, h: 84, r: 5, border: 0 }, panel: { fill: 'card', r: 4, side: 'top' }, logo: { x: 38, y: 2.4, w: 24 }, motion: { enter: 'right', text: 'fade' }, accent: 'color' } },
+
+  { slug: 'seventies', name: 'Seventies', for: 'music, record shops, barbers, vintage, bars, nostalgia',
+    mood: 'Seventies record sleeve: brown, with fat orange, mustard and cream arcs sweeping out of a corner',
+    direction: 'Warm and unhurried, with groove: let shots run, land the cut on the beat. Short warm headlines, one list, one figure. Sentence case.',
+    colors: { bg: '#3A1E14', ink: '#FFE9C7', accent: '#F28C28', accent2: '#D9481C', card: '#F2C14E' },
+    fonts: { head: 'Baloo 2', body: 'Nunito', label: 'Nunito' }, caption: { shape: 'pill', bg: '#FFE9C7', text: '#3A1E14', case: 'sentence', y: 0.8 }, music: 'lofi',
+    design: {
+      layers: [
+        ...rings(100, 102, [[176, 'accent2'], [144, 'accent'], [112, 'card'], [80, 'ink'], [48, 'bg']], ['hook']),
+        ...rings(0, 0, [[150, 'accent2'], [118, 'accent'], [86, 'card'], [54, 'ink'], [24, 'bg']], ['point']),
+        ...rings(100, 0, [[84, 'accent2'], [64, 'accent'], [44, 'card'], [24, 'ink']], ['list', 'quote']),
+        ...rings(50, 40, [[128, 'accent2'], [110, 'accent'], [92, 'bg']], ['stat']),
+        ...rings(50, 102, [[150, 'accent2'], [118, 'accent'], [86, 'card'], [54, 'ink']], ['end']),
+      ],
+      pages: {
+        hook: { headline: t(7, 8, 86, 36, 18, { leading: 0.9 }), sub: t(7, 45, 62, 7, 4.8) },
+        point: { headline: t(7, 48, 86, 26, 14, { leading: 0.94 }), sub: t(7, 84, 82, 9, 5) },
+        list: { headline: t(7, 14, 62, 18, 11, { leading: 0.94 }), list: { ...t(7, 36, 86, 38, 6.8), style: 'check' } },
+        stat: { stat: t(15, 28, 70, 24, 50, { ...C, ...M, color: 'card' }), sub: t(21, 51, 58, 9, 5.2, C) },
+        quote: { headline: t(7, 28, 86, 38, 11, { leading: 1, ...M }), sub: t(7, 67, 80, 6, 5, { color: 'card' }) },
+        photo: { media: { x: 7, y: 8, w: 86, h: 48, r: 12 }, headline: t(7, 59, 86, 14, 10.5, { leading: 0.96 }), sub: t(7, 86, 84, 6, 4.8) },
+        end: { logo: { x: 25, y: 6, w: 50, h: 10 }, headline: t(8, 18, 84, 24, 15, { ...C, leading: 0.92 }), button: t(16, 45, 68, 7.4, 5.4, { ...C, box: { fill: 'card', r: 50 } }), sub: t(10, 54, 80, 5, 4.4, C) },
+      },
+      footage: { x: 0, y: 0, w: 100, h: 100 }, panel: { fill: 'bg', r: 5 }, logo: { x: 7, y: 4, w: 20 }, motion: { enter: 'zoom', text: 'rise' }, accent: 'color' } },
+
+  { slug: 'comic-pop', name: 'Comic Pop', for: 'entertainment, kids brands, snacks, reactions, quizzes, funny stories',
+    mood: 'Comic page: yellow, halftone dots, tilted white panels with thick black outlines and hard shadows',
+    direction: 'Loud and quick: a joke, a reveal or a question every two or three seconds. Two to five words per panel. Statement and stat graphics work best. Punch in on reactions.',
+    colors: { bg: '#FFD400', ink: '#111111', accent: '#E8174B', accent2: '#00A6D6', card: '#FFFFFF' },
+    fonts: { head: 'Rubik', body: 'Rubik', label: 'Rubik' }, upper: true, caption: { shape: 'outline', bg: '#111111', text: '#FFFFFF', y: 0.8, size: 7.6 }, music: 'upbeat',
+    design: {
+      layers: [
+        { shape: 'dots', x: 0, y: 0, w: 100, h: 22, fill: 'accent', gap: 5, sw: 1.5, on: ['hook', 'end'] }, { shape: 'dots', x: 0, y: 80, w: 100, h: 20, fill: 'accent', gap: 5, sw: 1.5, on: ['hook'] },
+        box(9, 28, 88, 46, 'ink', { rot: -4, on: ['hook'], move: 'grow' }), box(6, 26, 88, 46, 'card', { rot: -4, stroke: 'ink', sw: 1.4, on: ['hook'], move: 'grow' }),
+        box(0, 0, 100, 34, 'accent2', { on: ['point'], move: 'slide' }), { shape: 'dots', x: 0, y: 0, w: 100, h: 34, fill: 'card', gap: 5, sw: 1.2, on: ['point'], move: 'slide' }, box(0, 33.4, 100, 1, 'ink', { on: ['point'] }),
+        poly([[62, 3], [57, 17], [71, 17], [60, 33], [88, 12], [75, 12], [84, 3]], 'bg', { stroke: 'ink', sw: 1.2, on: ['point'], move: 'pulse' }),
+        box(8, 32.5, 88, 43, 'ink', { on: ['list'], move: 'grow' }), box(6, 31, 88, 43, 'card', { stroke: 'ink', sw: 1.2, on: ['list'], move: 'grow' }),
+        burst(50, 39, 62, 40, 'ink', { on: ['stat'], move: 'grow' }), burst(50, 39, 57, 36.5, 'accent', { on: ['stat'], move: 'grow' }),
+        box(6, 14, 88, 56, 'card', { r: 12, stroke: 'ink', sw: 1.4, on: ['quote'], move: 'grow' }), poly([[22, 69.4], [40, 69.4], [20, 80]], 'card', { stroke: 'ink', sw: 1.4, on: ['quote'] }), box(23.4, 68, 15.4, 1.8, 'card', { on: ['quote'] }),
+        { shape: 'frame', x: 1.2, y: 0.7, w: 97.6, h: 98.6, stroke: 'ink', sw: 1.6, on: ['footage'] },
+      ],
+      pages: {
+        hook: { headline: t(12, 31, 76, 36, 17, { ...C, ...M, rot: -4, leading: 0.94 }), sub: t(12, 75.5, 76, 4.5, 4.6, { ...C, box: { fill: 'bg' } }) },
+        point: { headline: t(7, 39, 86, 34, 14, { leading: 0.96 }), sub: t(7, 85, 84, 8, 5) },
+        list: { headline: t(7, 8, 86, 20, 12, { ...M, leading: 0.96 }), list: { ...t(13, 34, 74, 37, 6.8), style: 'number' } },
+        stat: { stat: t(20, 27, 60, 24, 46, { ...C, ...M, color: 'card', rot: -4 }), sub: t(10, 85, 80, 9, 6, C) },
+        quote: { headline: t(13, 18, 74, 40, 10, { leading: 1, ...M, upper: false }), sub: t(13, 60, 74, 6, 4.8, { color: 'accent' }) },
+        photo: { media: { x: 6, y: 8, w: 88, h: 48 }, headline: t(7, 59, 86, 15, 11, { leading: 0.96 }), sub: t(7, 86, 84, 6, 4.8) },
+        end: { logo: { x: 25, y: 24, w: 50, h: 9 }, headline: t(8, 35, 84, 28, 16, { ...C, ...M, leading: 0.94 }), button: t(12, 67, 76, 9, 6, { ...C, rot: -3, box: { fill: 'accent', r: 0 } }), sub: t(10, 80, 80, 6, 4.8, C) },
+      },
+      footage: { x: 0, y: 0, w: 100, h: 100 }, panel: { fill: 'card', r: 0, border: 1, color: 'ink' }, logo: { x: 7, y: 4, w: 20 }, motion: { enter: 'zoom', text: 'pop' }, accent: 'color' } },
+
+  { slug: 'tidewater', name: 'Tidewater', for: 'boats, coast, sailing, yoga, meditation, spas, slow living',
+    mood: 'Calm sea: pale sky, a low sun and three layers of water that keep moving, airy classic serif',
+    direction: 'Slow and quiet: long shots, soft changes, silence between lines. Few graphics, sentence case, never more than one per fifteen seconds. Natural sound first, music low.',
+    colors: { bg: '#DDEFF2', ink: '#0B3C49', accent: '#F08A4B', accent2: '#13748B', card: '#F7FBFB' },
+    fonts: { head: 'Playfair Display', body: 'Jost', label: 'Jost' }, caption: { shape: 'plain', bg: '#0B3C49', text: '#FFFFFF', case: 'sentence', y: 0.78, size: 6.4 }, music: 'chill',
+    design: {
+      layers: [
+        disc(70, 72, 40, 'accent', { on: ['hook', 'end'], move: 'drift' }), disc(50, 38, 92, 'card', { on: ['stat'], move: 'grow' }), disc(24, 22, 34, 'accent', { on: ['point'], move: 'drift' }),
+        { shape: 'wave', x: -4, y: 66, w: 108, h: 40, gap: 15, fill: '#8CC7D1', on: ['hook', 'end'], move: 'drift' }, { shape: 'wave', x: -4, y: 74, w: 108, h: 32, gap: 19, fill: 'accent2', on: ['hook', 'end'], move: 'drift' }, { shape: 'wave', x: -4, y: 84, w: 108, h: 22, gap: 14, fill: 'ink', on: ['hook', 'end'], move: 'drift' },
+        { shape: 'wave', x: -4, y: 33, w: 108, h: 14, gap: 17, fill: '#8CC7D1', on: ['point'], move: 'drift' }, { shape: 'wave', x: -4, y: 39, w: 108, h: 8, gap: 14, fill: 'ink', on: ['point'], move: 'drift' }, box(0, 45.5, 100, 54.5, 'ink', { on: ['point'] }),
+        { shape: 'wave', x: -4, y: 82, w: 108, h: 24, gap: 17, fill: '#8CC7D1', on: ['list', 'stat', 'quote'], move: 'drift' }, { shape: 'wave', x: -4, y: 89, w: 108, h: 17, gap: 14, fill: 'accent2', on: ['list', 'stat', 'quote'], move: 'drift' },
+        { shape: 'wave', x: -4, y: 92, w: 108, h: 14, gap: 14, fill: 'accent2', on: ['footage'], alpha: 0.75, move: 'drift' }, { shape: 'wave', x: -4, y: 95, w: 108, h: 11, gap: 11, fill: 'ink', on: ['footage'], alpha: 0.85, move: 'drift' },
+      ],
+      pages: {
+        hook: { headline: t(9, 13, 82, 34, 15, { ...C, leading: 1.02 }), sub: t(12, 49, 76, 7, 5, C) },
+        point: { headline: t(9, 50, 82, 22, 12, { ...C, color: 'card', leading: 1.04 }), sub: t(12, 84, 76, 9, 5, { ...C, color: 'card' }) },
+        list: { headline: t(9, 10, 82, 16, 10.5, C), list: { ...t(12, 32, 76, 40, 6.8), style: 'line' } },
+        stat: { stat: t(12, 26, 76, 22, 46, { ...C, ...M, color: 'accent2' }), sub: t(20, 51, 60, 9, 5.2, C) },
+        quote: { headline: t(9, 16, 82, 46, 11, { ...C, ...M, leading: 1.08 }), sub: t(12, 65, 76, 6, 4.8, { ...C, color: 'accent2' }) },
+        photo: { media: { x: 9, y: 9, w: 82, h: 48, r: 50 }, headline: t(9, 60, 82, 12, 10, C), sub: t(12, 86, 76, 6, 4.8, C) },
+        end: { logo: { x: 28, y: 8, w: 44, h: 10 }, headline: t(9, 20, 82, 24, 13, C), button: t(20, 47, 60, 7, 5, { ...C, box: { fill: 'ink', r: 50 } }), sub: t(12, 55.5, 76, 5, 4.6, C) },
+      },
+      footage: { x: 0, y: 0, w: 100, h: 100 }, panel: { fill: 'card', r: 4 }, logo: { x: 39, y: 4, w: 22 }, motion: { enter: 'fade', text: 'fade' }, accent: 'color' } },
+
+  { slug: 'heatwave', name: 'Heatwave', for: 'festivals, summer offers, beach clubs, dance, sportswear, drinks',
+    mood: 'Summer poster: orange melting into pink, a striped setting sun, heavy dark capitals',
+    direction: 'High energy from the first frame: cut on the beat, show people moving. Big two-to-four-word headlines, dates and prices as stats, finish on the call to action.',
+    colors: { bg: '#FF7A3D', ink: '#2B0A3D', accent: '#FFE156', accent2: '#FF3D8B', card: '#FFE9D6' },
+    fonts: { head: 'League Spartan', body: 'Poppins', label: 'Poppins' }, upper: true, caption: { shape: 'block', bg: '#FFE156', text: '#2B0A3D', y: 0.8 }, music: 'upbeat',
+    design: {
+      layers: [
+        box(0, 0, 100, 100, { from: 'bg', to: 'accent2', angle: 180 }, { on: TEXT }),
+        disc(50, 70, 92, 'accent', { on: ['hook'], move: 'grow' }), ...[[66, 0.9], [70.5, 1.5], [75.5, 2.2], [81, 3], [87, 3.8]].map(([y, h]) => box(0, y, 100, h, 'accent2', { on: ['hook'] })),
+        disc(100, 12, 84, 'accent', { on: ['point'], move: 'grow' }), ...[[14, 1], [18.5, 1.6], [23.5, 2.4], [29.5, 3.2]].map(([y, h]) => box(50, y, 50, h, 'bg', { on: ['point'] })),
+        disc(50, 38, 100, 'accent', { on: ['stat'], move: 'pulse' }),
+        disc(50, 104, 120, 'accent', { on: ['end'], move: 'grow' }), ...[[78, 1], [83, 1.8], [89, 2.6]].map(([y, h]) => box(0, y, 100, h, 'accent2', { on: ['end'] })),
+        box(0, 97, 100, 3, { from: 'bg', to: 'accent2', angle: 90 }, { on: ['footage'] }),
+      ],
+      pages: {
+        hook: { headline: t(6, 7, 88, 34, 20, { ...C, leading: 0.9, tracking: -0.02 }), sub: t(10, 41, 80, 4, 4.6, C) },
+        point: { headline: t(7, 40, 86, 34, 16, { leading: 0.92, tracking: -0.02 }), sub: t(7, 85, 84, 8, 5) },
+        list: { headline: t(7, 9, 86, 20, 13, { leading: 0.92 }), list: { ...t(7, 34, 86, 40, 7), style: 'number' } },
+        stat: { stat: t(12, 26, 76, 24, 52, { ...C, ...M, color: 'ink', tracking: -0.03 }), sub: t(10, 84, 80, 9, 6, C) },
+        quote: { headline: t(7, 18, 86, 46, 12, { ...M, leading: 0.98 }), sub: t(7, 66, 80, 6, 4.8) },
+        photo: { media: { x: 7, y: 8, w: 86, h: 48 }, headline: t(7, 59, 86, 14, 12, { leading: 0.94 }), sub: t(7, 86, 84, 6, 4.8) },
+        end: { logo: { x: 28, y: 8, w: 44, h: 9 }, headline: t(6, 19, 88, 28, 18, { ...C, leading: 0.9 }), button: t(14, 51, 72, 8, 5.6, { ...C, box: { fill: 'ink', r: 50 } }), sub: t(10, 61, 80, 5, 4.6, C) },
+      },
+      footage: { x: 0, y: 0, w: 100, h: 100 }, panel: { fill: 'accent', r: 3 }, logo: { x: 39, y: 3, w: 22 }, motion: { enter: 'up', text: 'words' }, accent: 'highlight' } },
+
+  { slug: 'receipt', name: 'Receipt', for: 'shops, saving money, budgeting, price comparisons, restaurants, side hustles',
+    mood: 'Till receipt on green: white paper strip with a torn edge, typed letters, a yellow price sticker',
+    direction: 'Count it up: each point is a line on the receipt, the stat is the total. Dry humour, quick cuts, real prices only. End on what it costs or saves.',
+    colors: { bg: '#0E6B47', ink: '#FFFFFF', accent: '#FFD60A', accent2: '#FF5A36', card: '#FFFFFF' },
+    fonts: { head: 'Space Mono', body: 'Space Mono', label: 'Space Mono' }, caption: { shape: 'block', bg: '#FFFFFF', text: '#111111', case: 'sentence', y: 0.8, size: 5.6 }, music: 'lofi',
+    design: {
+      layers: [
+        poly([[9, -2], [91, -2], [91, 75.5], [80.75, 72.5], [70.5, 75.5], [60.25, 72.5], [50, 75.5], [39.75, 72.5], [29.5, 75.5], [19.25, 72.5], [9, 75.5]], 'card', { on: ['hook', 'list', 'stat', 'end'], move: 'slide' }),
+        poly([[9, 21], [19.25, 24], [29.5, 21], [39.75, 24], [50, 21], [60.25, 24], [70.5, 21], [80.75, 24], [91, 21], [91, 102], [9, 102]], 'card', { on: ['point', 'quote'], move: 'slide' }),
+        disc(84, 67, 30, 'accent', { on: ['hook'], move: 'pulse' }), { shape: 'text', text: '%', x: 75.5, y: 63, w: 17, h: 8, fill: '#111111', on: ['hook'] },
+        { shape: 'stripes', x: 17, y: 5, w: 66, h: 6, fill: '#111111', gap: 3.4, sw: 1.5, on: ['hook', 'end'] }, { shape: 'stripes', x: 18.6, y: 5, w: 62, h: 6, fill: '#111111', gap: 5.2, sw: 0.7, on: ['hook', 'end'] },
+        { shape: 'dots', x: 16, y: 24, w: 68, h: 1.6, fill: '#111111', gap: 2.6, sw: 0.45, on: ['list'] }, { shape: 'dots', x: 16, y: 14, w: 68, h: 1.6, fill: '#111111', gap: 2.6, sw: 0.45, on: ['stat'] }, { shape: 'dots', x: 16, y: 68.5, w: 68, h: 1.6, fill: '#111111', gap: 2.6, sw: 0.45, on: ['stat'] },
+        disc(82, 13, 30, 'accent', { on: ['point'], move: 'pulse' }), disc(18, 13, 22, 'accent2', { on: ['quote'], move: 'pulse' }),
+        box(0, 0, 100, 1.4, 'accent', { on: ['footage'] }),
+      ],
+      pages: {
+        hook: { headline: t(16, 16, 68, 42, 13.5, { ...M, leading: 1, tracking: -0.05 }), sub: t(16, 60, 50, 10, 4.4) },
+        point: { number: t(70, 9.5, 24, 8, 13, { ...C, ...M, color: 'ink' }), headline: t(16, 29, 68, 36, 11, { leading: 1.04, tracking: -0.05 }), sub: t(16, 85, 68, 9, 4.6) },
+        list: { headline: t(16, 7, 68, 15, 8.5, { ...M, tracking: -0.04 }), list: { ...t(16, 29, 68, 41, 6), style: 'line' } },
+        stat: { kicker: t(16, 19, 68, 6, 5, C), stat: t(13, 29, 74, 26, 44, { ...C, ...M, tracking: -0.08, color: 'ink' }), sub: t(16, 58.5, 68, 9, 5.2, C) },
+        quote: { headline: t(16, 28, 68, 42, 9, { ...M, tracking: -0.04 }), sub: t(16, 86, 68, 6, 4.4) },
+        photo: { media: { x: 9, y: 7, w: 82, h: 48 }, headline: t(9, 58, 82, 15, 9, { tracking: -0.04 }), sub: t(9, 86, 82, 6, 4.4) },
+        end: { logo: { x: 28, y: 14, w: 44, h: 9 }, headline: t(16, 25, 68, 30, 12, { ...C, ...M, leading: 1, tracking: -0.05 }), button: t(16, 58, 68, 8, 5, { ...C, box: { fill: 'accent', r: 0 } }), sub: t(12, 85, 76, 6, 4.4, C) },
+      },
+      footage: { x: 0, y: 0, w: 100, h: 100 }, panel: { fill: 'card', r: 0, side: 'top' }, logo: { x: 39, y: 4, w: 22 }, motion: { enter: 'down', text: 'words' }, accent: 'highlight' } },
+
+  { slug: 'night-drive', name: 'Night Drive', for: 'cars, motorbikes, garages, detailing, delivery, racing',
+    mood: 'Road at night: black tarmac running to a glowing red horizon, lane markings, tall condensed capitals',
+    direction: 'Start with the sound of the engine. Low fast cuts on the car, then one clear figure at a time: power, weight, price. Headlines of two to five words in capitals.',
+    colors: { bg: '#0B0C10', ink: '#FFFFFF', accent: '#FF3B30', accent2: '#FFB000', card: '#1B1D24' },
+    fonts: { head: 'Barlow Condensed', body: 'Barlow Condensed', label: 'Barlow Condensed' }, upper: true, caption: { shape: 'block', bg: '#FF3B30', text: '#111111', y: 0.8, size: 6.8 }, music: 'dark',
+    design: {
+      layers: [
+        box(0, 30, 100, 25, { from: 'bg', to: 'accent', angle: 180 }, { on: ['hook', 'end'] }), box(0, 54.6, 100, 0.8, 'accent', { on: ['hook', 'end'], move: 'slide' }),
+        poly([[0, 55], [100, 55], [100, 100], [0, 100]], 'bg', { on: ['hook', 'end'] }), poly([[42, 55], [58, 55], [135, 100], [-35, 100]], 'card', { on: ['hook', 'end'] }),
+        poly([[41.2, 55], [42, 55], [-35, 100], [-43, 100]], 'accent2', { on: ['hook', 'end'] }), poly([[58, 55], [58.8, 55], [143, 100], [135, 100]], 'accent2', { on: ['hook', 'end'] }),
+        poly([[49.6, 57], [50.4, 57], [50.8, 61], [49.2, 61]], 'ink', { on: ['hook', 'end'] }), poly([[48.9, 64], [51.1, 64], [52, 72], [48, 72]], 'ink', { on: ['hook', 'end'] }), poly([[47.3, 78], [52.7, 78], [55, 97], [45, 97]], 'ink', { on: ['hook', 'end'] }),
+        poly([[-5, 12], [105, 4], [105, 6.4], [-5, 16]], 'accent', { on: ['point', 'quote'], move: 'slide' }), poly([[-5, 18], [105, 8], [105, 9], [-5, 20]], 'accent2', { on: ['point', 'quote'], move: 'slide' }),
+        box(0, 0, 3.4, 100, 'accent', { on: ['list'], move: 'slide' }), box(4.6, 0, 1.2, 100, 'accent2', { on: ['list'], move: 'slide' }),
+        { shape: 'ring', x: 2, y: 11, w: 96, h: 54, stroke: 'card', sw: 7, on: ['stat'], move: 'grow' }, { shape: 'ring', x: 8, y: 14.4, w: 84, h: 47, stroke: 'accent', sw: 1.2, on: ['stat'], move: 'grow' }, poly([[49, 12], [51, 12], [50.6, 19], [49.4, 19]], 'accent2', { on: ['stat'] }),
+        box(0, 98.8, 100, 1.2, 'accent', { on: ['footage'] }),
+      ],
+      pages: {
+        hook: { headline: t(6, 8, 88, 34, 21, { ...C, ...M, leading: 0.88 }), sub: t(10, 44, 80, 6, 5.4, C) },
+        point: { headline: t(7, 27, 86, 42, 18, { ...M, leading: 0.9 }), sub: t(7, 84, 84, 9, 5.8) },
+        list: { headline: t(12, 9, 82, 17, 14, { leading: 0.92 }), list: { ...t(12, 31, 82, 42, 8), style: 'big' } },
+        stat: { stat: t(16, 27, 68, 24, 54, { ...C, ...M, color: 'ink' }), sub: t(23, 50, 54, 8, 6, C) },
+        quote: { headline: t(7, 26, 86, 40, 13, { ...M, leading: 0.96 }), sub: t(7, 67, 80, 6, 5.4, { color: 'accent2' }) },
+        photo: { media: { x: 0, y: 0, w: 100, h: 56 }, headline: t(7, 59, 86, 14, 13, { leading: 0.92 }), sub: t(7, 86, 84, 6, 5.4) },
+        end: { logo: { x: 28, y: 6, w: 44, h: 9 }, headline: t(6, 14, 88, 18, 16, { ...C, ...M, leading: 0.9 }), sub: t(10, 33.5, 80, 5, 5, C), button: t(14, 42, 72, 8, 6.4, { ...C, box: { fill: 'ink', r: 0 } }) },
+      },
+      footage: { x: 0, y: 0, w: 100, h: 100 }, panel: { fill: 'bg', r: 0, side: 'left' }, logo: { x: 7, y: 4, w: 22 }, motion: { enter: 'zoom', text: 'wipe' }, accent: 'color' } },
+
+  { slug: 'hard-hat', name: 'Hard Hat', for: 'builders, trades, renovation, boatyards, tools, workshops, safety',
+    mood: 'Building site: safety yellow, black hazard tape, stencil-tall black capitals',
+    direction: 'Show the work: problem, fix, result. Points for the steps or the tools, a stat for time and cost. Straight talk, no hype. Captions always on because sites are loud.',
+    colors: { bg: '#FFC400', ink: '#141414', accent: '#D93A00', accent2: '#FFFFFF', card: '#FFFFFF' },
+    fonts: { head: 'Oswald', body: 'Work Sans', label: 'Oswald' }, upper: true, caption: { shape: 'block', bg: '#FFC400', text: '#141414', y: 0.8 }, music: 'upbeat',
+    design: {
+      layers: [
+        ...tape(0, 8, ['hook', 'point']), ...tape(92, 8, ['hook', 'end']),
+        box(0, 0, 100, 30, 'ink', { on: ['list'], move: 'slide' }), box(0, 22, 100, 32, 'ink', { on: ['stat'], move: 'slide' }),
+        box(0, 0, 100, 1.6, 'bg', { on: ['footage'] }), box(0, 98.4, 100, 1.6, 'bg', { on: ['footage'] }),
+      ],
+      pages: {
+        hook: { headline: t(6, 15, 88, 58, 24, { ...M, leading: 1.02, tracking: -0.02 }), sub: t(6, 84, 86, 6, 5) },
+        point: { headline: t(6, 14, 88, 56, 19, { ...M, leading: 1.06, tracking: -0.02 }), sub: t(6, 85, 86, 9, 5.2) },
+        list: { headline: t(6, 8, 88, 18, 13, { ...B, leading: 1.06, color: 'bg' }), list: { ...t(6, 35, 88, 39, 7), style: 'check' } },
+        stat: { stat: t(6, 24, 88, 28, 58, { ...C, ...M, color: 'bg', tracking: -0.02 }), sub: t(8, 60, 84, 12, 6.4, C) },
+        quote: { bg: 'ink', headline: t(6, 16, 88, 48, 13, { ...M, leading: 1.1, color: 'bg' }), sub: t(6, 66, 84, 6, 5) },
+        photo: { media: { x: 0, y: 0, w: 100, h: 56 }, headline: t(6, 59, 88, 15, 12, { leading: 1.06 }), sub: t(6, 86, 86, 6, 5) },
+        end: { logo: { x: 6, y: 7, w: 44, h: 10 }, headline: t(6, 21, 88, 38, 20, { ...M, leading: 1.04 }), button: t(6, 64, 72, 9, 6.2, { align: 'left', box: { fill: 'ink', r: 0 } }), sub: t(6, 77, 84, 6, 5) },
+      },
+      footage: { x: 0, y: 0, w: 100, h: 100 }, panel: { fill: 'bg', r: 0, side: 'none' }, logo: { x: 72, y: 4, w: 22 }, motion: { enter: 'left', text: 'wipe' }, accent: 'color' } },
+
+  { slug: 'riso-print', name: 'Riso Print', for: 'illustrators, book shops, independent makers, community events, culture',
+    mood: 'Two-colour print: pink and blue shapes overprinting on pale paper, visible grain, deep blue type',
+    direction: 'Playful and handmade: odd crops, quick stills, small jokes. Let the shapes do the talking, with short sentence-case headlines, a list and a friendly sign-off.',
+    colors: { bg: '#EDEFF5', ink: '#1C1F8C', accent: '#FF4F79', accent2: '#3347FF', card: '#FFFFFF' },
+    fonts: { head: 'Space Grotesk', body: 'DM Sans', label: 'DM Sans' }, caption: { shape: 'pill', bg: '#1C1F8C', text: '#FFFFFF', case: 'sentence', y: 0.8 }, music: 'lofi',
+    design: {
+      layers: [
+        disc(30, 64, 82, 'accent', { alpha: 0.85, on: ['hook'], move: 'drift' }), box(48, 58, 60, 34, 'accent2', { alpha: 0.72, rot: 12, on: ['hook'], move: 'drift' }), { shape: 'dots', x: 4, y: 84, w: 46, h: 14, fill: 'ink', gap: 4, sw: 0.9, on: ['hook'] },
+        { shape: 'triangle', x: 40, y: -4, w: 78, h: 38, fill: 'accent', alpha: 0.85, rot: 14, on: ['point'], move: 'drift' }, disc(34, 14, 56, 'accent2', { alpha: 0.72, on: ['point'], move: 'drift' }),
+        disc(92, 6, 52, 'accent', { alpha: 0.85, on: ['list'], move: 'drift' }), box(-8, 88, 70, 16, 'accent2', { alpha: 0.8, rot: -5, on: ['list'], move: 'drift' }),
+        box(10, 16, 78, 44, 'accent', { alpha: 0.9, rot: -6, on: ['stat'], move: 'grow' }), disc(88, 62, 40, 'accent2', { alpha: 0.72, on: ['stat'], move: 'drift' }),
+        disc(10, 8, 60, 'accent2', { alpha: 0.72, on: ['quote'], move: 'drift' }), disc(34, 3, 44, 'accent', { alpha: 0.8, on: ['quote'], move: 'drift' }),
+        disc(76, 88, 92, 'accent', { alpha: 0.85, on: ['end'], move: 'drift' }), { shape: 'triangle', x: -14, y: 70, w: 74, h: 36, fill: 'accent2', alpha: 0.72, rot: -10, on: ['end'], move: 'drift' },
+        { shape: 'noise', x: 0, y: 0, w: 100, h: 100, fill: 'ink', alpha: 0.55, on: TEXT }, box(0, 97.6, 60, 2.4, 'accent', { on: ['footage'] }), box(40, 97.6, 60, 2.4, 'accent2', { alpha: 0.75, on: ['footage'] }),
+      ],
+      pages: {
+        hook: { headline: t(7, 8, 86, 32, 16, { leading: 0.96, tracking: -0.04 }), sub: t(7, 37, 80, 6, 4.8) },
+        point: { headline: t(7, 38, 86, 34, 13, { leading: 0.98, tracking: -0.04 }), sub: t(7, 84, 82, 9, 5) },
+        list: { headline: t(7, 15, 68, 18, 10.5, { leading: 0.98, tracking: -0.03 }), list: { ...t(7, 36, 86, 38, 6.8), style: 'number' } },
+        stat: { stat: t(14, 24, 70, 28, 52, { ...C, ...M, rot: -6, tracking: -0.05, color: 'ink' }), sub: t(7, 84, 80, 9, 5.8) },
+        quote: { headline: t(7, 30, 86, 38, 10.5, { ...M, tracking: -0.03 }), sub: t(7, 69, 80, 5, 4.8, { color: 'accent2' }) },
+        photo: { media: { x: 7, y: 7, w: 86, h: 49 }, headline: t(7, 59, 86, 14, 10.5, { leading: 0.98, tracking: -0.03 }), sub: t(7, 86, 84, 6, 4.8) },
+        end: { logo: { x: 7, y: 7, w: 44, h: 9 }, headline: t(7, 19, 86, 26, 15, { leading: 0.96, tracking: -0.04 }), button: t(7, 49, 66, 7.4, 5.2, { align: 'left', box: { fill: 'ink', r: 50 } }), sub: t(7, 59, 80, 5, 4.6) },
+      },
+      footage: { x: 0, y: 0, w: 100, h: 100 }, panel: { fill: 'bg', r: 2 }, logo: { x: 7, y: 4, w: 20 }, motion: { enter: 'right', text: 'rise' }, accent: 'color' } },
+];
