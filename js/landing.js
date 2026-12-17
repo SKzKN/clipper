@@ -107,7 +107,7 @@ ${signedIn ? '' : '<div class="z-glow" aria-hidden="true"></div>'}
           <input type="file" id="file" multiple accept="video/*,image/*,audio/*" hidden>
         </div>
       </div>
-      <div class="z-suggests"><a class="zchip yt" href="#/youtube"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="5.5" width="18" height="13" rx="4"/><path d="M10.2 9.3l4.6 2.7-4.6 2.7z" fill="currentColor"/></svg>YouTube to Shorts</a>${SUGGEST.map(s => `<button class="zchip" type="button" data-sug="${esc(s)}">${esc(s)}</button>`).join('')}</div>
+      <div class="z-suggests">${signedIn ? '' : `<a class="zchip yt" href="#/youtube"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="5.5" width="18" height="13" rx="4"/><path d="M10.2 9.3l4.6 2.7-4.6 2.7z" fill="currentColor"/></svg>YouTube to Shorts</a>`}${SUGGEST.map(s => `<button class="zchip" type="button" data-sug="${esc(s)}">${esc(s)}</button>`).join('')}</div>
 `;
   // Signed in: the workspace (rail, prompt on the aurora, projects sheet). Signed out: the marketing page.
   root.innerHTML = signedIn ? `
