@@ -2,6 +2,7 @@
 // A graphic of kind "infographic" carries `draw`: { type, items:[{icon,label,value}], … }. Everything here is drawn from
 // what the speaker says; nothing is stock footage and no figure is made up (a trend without data has no numbers on it).
 import { clamp, lerp, easeOut, easeInOut } from './util.js';
+import { drawSketch } from './sketch.js';
 
 export const DRAW_TYPES = ['hub', 'flow', 'crowd', 'map', 'trend', 'compare', 'calendar', 'object', 'share', 'stack'];
 
@@ -318,6 +319,7 @@ const PIC = {
 
 // Draws the picture of a graphic into a box. reveal = seconds at which each part is said (else they follow one another).
 export function drawPicture(ctx, b, q, T, u, lt, d, reveal) {
+  if (q?.type === 'sketch') return drawSketch(ctx, b, q, T, u, lt);
   const fn = PIC[q?.type]; if (!fn) return; const n = Math.max(1, (q.items || q.places || []).length), step = clamp((d - 2) / n, 0.22, 0.75);
   const at = i => (Array.isArray(reveal) && reveal[i] != null ? reveal[i] : 0.35 + i * step), rv = i => clamp((lt - at(i)) / 0.55, 0, 1);
   ctx.save(); fn(ctx, b, q, T, u, lt, rv); ctx.restore();
