@@ -5,7 +5,7 @@ import { ensureSpeech } from './transcribe.js';
 import { EDITOR_MODELS, DEFAULT_EDITOR, routeFor } from './config.js';
 import { STYLES, LOOKS, MOODS, TRANSITIONS, CAPTION_STYLES, ASPECTS, makeClip, scenes, mainTrack, roleTrack, reflowMain, end, timelineDuration, clipsOn, mediaOf, mediaURL, listKits, kitById, saveKit, registerKit, adoptStyle } from './store.js';
 import { LIBRARY, libraryKit, fromLibrary } from './style-library.js';
-import { clamp, snapFrame, uid } from './util.js';
+import { clamp, snapFrame, uid, bus } from './util.js';
 import { brandKit, brandForAI, keepBrand } from './brand.js';
 import { GRAPHIC_KINDS, FONTS, normalizeKit, markWords, GLOW } from './graphics.js';
 
@@ -900,8 +900,13 @@ async function aiStep(step, body, note) {
     RUN?.steps.push(rec); throw e;
   }
 }
-// Run a step down its route: try each model in turn until one answers and passes `good`.
-async function routed(step, body, note, good) {
+// Run a step, and tell the page when it starts and what came back (js/progress.js shows it).
+async function routed(step, ...args) {
+  let result = null; bus.emit('ai', { step, state: 'start' });
+  try { return result = await viaRoute(step, ...args); } finally { bus.emit('ai', { step, state: 'done', result }); }
+}
+// Down its route: try each model in turn until one answers and passes `good`.
+async function viaRoute(step, body, note, good) {
   const models = route(step); let last = null, err = null;
   for (let i = 0; i < models.length; i++) {
     const b = { ...body }; delete b.model; if (models[i]) b.model = models[i];
@@ -1376,10 +1381,12 @@ Reply with: "reply" — one or two friendly sentences to the user describing wha
     }
     return { reply, ops, charged: (r.credits?.charged || 0) + extra + spentQA() };
   }
+  bus.emit('ai', { step: 'edit', state: 'start' });
   const res = await askClaude(cfg, { system, messages: merged, schema });
   const txt = res.content.filter(b => b.type === 'text').map(b => b.text).join('');
   const parsed = JSON.parse(txt);
   const ops = parsed.ops.map(o => { let a = {}; try { a = JSON.parse(o.args_json || '{}'); } catch {} return { ...a, op: o.op }; });
+  bus.emit('ai', { step: 'edit', state: 'done', result: { ops } });
   return { reply: parsed.reply, ops: keepBrand(p, ops) };
 }
 

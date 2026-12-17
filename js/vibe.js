@@ -6,6 +6,7 @@ import { plan, applyOps, HELP, HELP_SHORT, SUGGESTIONS, aiSettings, finalize, cl
 import { creditsNow, onCredits, fmtCredits } from './cloud.js';
 import { ensureTranscripts, awaitTranscripts, txStatus, retranscribe, SPEECH_LANGS } from './transcribe.js';
 import { I, openSettings, exportMenu } from './ui.js';
+import { liveProgress } from './progress.js';
 
 const SVG = d => `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const PEN = SVG('<path d="M4 20l4.5-1L19 8.5 15.5 5 5 15.5z"/><path d="M13.5 7l3.5 3.5"/>');
@@ -20,7 +21,7 @@ const GEN_INTROS = ['Your first cut is ready. Hit play and tell me what to tweak
 const MIC = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
 export function mountVibe(root, { home, studio }) {
   const p = S.project;
-  let view = 'preview', selected = null, busy = false;
+  let view = 'preview', selected = null, busy = false, live = null; // live: what the AI is doing right now
   const pendingAtts = []; // media ids
   let markup = null;       // pending drawing on the preview: { img, t, scene, targets, region }
 
@@ -67,7 +68,7 @@ export function mountVibe(root, { home, studio }) {
             <span class="sep"></span><button data-dact="undo" title="Undo last mark (⌘Z)">${I.undo}</button><button data-dact="clear" title="Clear all marks">${I.trash}</button>
             <span class="sep"></span><button class="txt" data-dact="cancel">Cancel</button><button class="txt primary" data-dact="done">Add to chat</button>
           </div>
-          <div class="draw-hint" id="drawhint">Circle, box or point at what should change</div><div class="gen-overlay"><div class="spinner"></div><div class="shimmer" id="genmsg">Editing your video…</div></div></div>
+          <div class="draw-hint" id="drawhint">Circle, box or point at what should change</div><div class="gen-overlay"></div></div>
         <div class="board" id="board" style="display:none"></div>
         <div class="transport">
           <button class="round" id="play" style="border:0;background:var(--panel2);color:var(--text)">${I.play}</button>
@@ -113,18 +114,10 @@ export function mountVibe(root, { home, studio }) {
         ${m.version ? `<div class="version"><span class="vbadge">v${v}</span><b>${esc(m.vlabel || 'Edit')}</b><div class="spacer"></div>${i === lastVersionIdx() ? '<span style="font-size:11.5px">Current</span>' : `<button class="btn sm" data-restore="${i}">Restore</button>`}</div>` : ''}
       </div>`;
     }).join('');
+    if (live) msgs.append(live.el);
     msgs.scrollTop = msgs.scrollHeight;
   }
   const lastVersionIdx = () => { for (let i = p.chat.length - 1; i >= 0; i--) if (p.chat[i].version) return i; return -1; };
-
-  function typing(on, label = 'Thinking') {
-    msgs.querySelector('.typing')?.remove();
-    stage.classList.toggle('generating', !!on);
-    if (on) {
-      msgs.insertAdjacentHTML('beforeend', `<div class="msg-ai typing"><div class="who">${LOGO_SVG(20)} Zhorts</div><span class="shimmer">${label}…</span></div>`);
-      msgs.scrollTop = msgs.scrollHeight;
-    }
-  }
 
   async function doSend(text, attachments = [...pendingAtts]) {
     text = text.trim();
@@ -135,20 +128,18 @@ export function mountVibe(root, { home, studio }) {
     pendingAtts.length = 0; renderAtts();
     input.value = ''; autosize();
     p.chat.push({ role: 'user', text, atts: attachments, ...(mk ? { markup: { img: mk.img, scene: mk.scene, targets: mk.targets } } : {}), time: Date.now() });
-    renderMsgs(); typing(true, 'Thinking');
+    renderMsgs(); live = liveProgress(p, { msgs, stage });
     engine.pause();
     const t0 = performance.now();
     const ctx = { selected: mk ? mk.scene : selected, attachments, markup: mk };
     // let the AI hear the clips: wait for any transcription still running
     const listening = p.media.filter(m => txStatus(m.id)).map(m => m.id);
-    if (listening.length) await awaitTranscripts(p, listening, t => typing(true, t));
-    typing(true, 'Thinking');
+    if (listening.length) await awaitTranscripts(p, listening, t => live.step('listen', t));
     let res;
     try { res = await plan(p, text, ctx); } catch (e) { res = { ops: [], reply: 'Something went wrong: ' + e.message }; }
     const minWait = res.engine === 'local' ? 650 + Math.random() * 500 : 0;
     await new Promise(r => setTimeout(r, Math.max(0, minWait - (performance.now() - t0))));
-    typing(true, 'Editing');
-    $('#genmsg', root).textContent = res.ops.some(o => o.op === 'generate') ? 'Writing the script and cutting scenes…' : 'Applying your edits…';
+    if (res.ops.length) live.step('apply');
     await new Promise(r => setTimeout(r, res.engine === 'local' ? 450 : 100));
     let log = [];
     // the first change to a video that was already there keeps that video as "Original", so there is always a way back
@@ -164,7 +155,7 @@ export function mountVibe(root, { home, studio }) {
     const helpedBefore = p.chat.some(m => m.role === 'assistant' && m.text === HELP);
     const reply = res.reply || (!log.length ? (helpedBefore ? HELP_SHORT : HELP) : generated ? GEN_INTROS[Math.floor(Math.random() * GEN_INTROS.length)] : INTROS[Math.floor(Math.random() * INTROS.length)]);
     p.chat.push({ role: 'assistant', text: reply, edits: log, thought: Math.max(1, +thought), engine: res.engine, engineName: res.engineName, cost: res.charged, warning: res.warning, version: log.length ? snapshotOf(p) : null, vlabel: text.length > 38 ? text.slice(0, 38) + '…' : text, time: Date.now() });
-    typing(false);
+    live.stop(); live = null;
     if (log.length) updateThumb();
     saveProject(p);
     renderMsgs(); renderAll();

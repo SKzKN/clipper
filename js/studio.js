@@ -6,6 +6,7 @@ import { createTimeline, TL, dropItem } from './timeline.js';
 import { I, openSettings, exportMenu, dropdown } from './ui.js';
 import { finalize, syncCaptions, syncMusic, plan, applyOps } from './ai.js';
 import { ensureTranscripts } from './transcribe.js';
+import { stepLabel } from './progress.js';
 import { FORMATS, exportTimeline, exportMusic, exportProjectFile, renderVideo, pickMime } from './export.js';
 
 const PAGES = [['media', 'Media', I.media], ['edit', 'Edit', I.edit], ['fusion', 'Fusion', I.fusion], ['fairlight', 'Fairlight', I.fairlight], ['deliver', 'Deliver', I.deliver]];
@@ -605,7 +606,7 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
 
   // ----------------------------------------------------------------- Ask Zhorts side panel
   const aiEl = $('#st-ai', root), aiMsgs = $('#ai-msgs', root), aiIn = $('#ai-cmd', root), aiSend = $('#ai-send', root);
-  let aiOpen = localStorage.getItem(AI_OPEN_KEY) !== '0', aiBusy = false;
+  let aiOpen = localStorage.getItem(AI_OPEN_KEY) !== '0', aiBusy = false, aiLabel = '';
   function setAI(open) {
     aiOpen = open; localStorage.setItem(AI_OPEN_KEY, open ? '1' : '0');
     root.querySelector('.studio').classList.toggle('ai-off', !open);
@@ -619,7 +620,7 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
       ? `<div class="ai-u">${esc(m.text)}</div>`
       : `<div class="ai-a"><p>${esc(m.text)}</p>${m.edits?.length ? `<ul>${m.edits.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>`).join('')
       : `<div class="ai-empty">Tell Zhorts what to change and it edits this timeline.<div class="ai-sugs">${['Make it faster', 'Teal and orange grade', 'Add karaoke captions', 'Upbeat music'].map(t => `<button class="ai-sug" data-sug="${esc(t)}">${t}</button>`).join('')}</div></div>`;
-    if (aiBusy) aiMsgs.insertAdjacentHTML('beforeend', `<div class="ai-a ai-typing">Working…</div>`);
+    if (aiBusy) aiMsgs.insertAdjacentHTML('beforeend', `<div class="ai-a ai-typing shimmer" role="status">${aiLabel}…</div>`);
     aiMsgs.scrollTop = aiMsgs.scrollHeight;
   }
   function aiCtx() {
@@ -629,10 +630,12 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
   }
   async function aiSubmit() {
     const text = aiIn.value.trim(); if (!text || aiBusy) return;
-    aiBusy = true; aiSend.disabled = true; aiIn.value = '';
+    aiBusy = true; aiLabel = stepLabel('read'); aiSend.disabled = true; aiIn.value = '';
     p.chat.push({ role: 'user', text, time: Date.now() }); aiRender();
     let res;
+    const off = bus.on('ai', e => { const t = e.state === 'start' && stepLabel(e.step); if (t && t !== aiLabel) { aiLabel = t; aiRender(); } });
     try { res = await plan(p, text, { selected: aiCtx() }); } catch (err) { res = { ops: [], reply: 'Something went wrong: ' + err.message }; }
+    off();
     let log = [];
     if (res.ops.length === 1 && res.ops[0].op === 'undo') { const l = undo(); log = l ? [`Reverted: ${l}`] : []; res.reply ||= l ? 'Undone.' : 'Nothing to undo.'; }
     else if (res.ops.length) log = commit('AI: ' + text.slice(0, 40), pp => applyOps(pp, res.ops, {})) || [];
