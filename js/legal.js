@@ -64,7 +64,7 @@ const TERMS = () => `
 
   <h2>Credits and plans</h2>
   <p>AI edits use credits. Free accounts get a monthly allowance that resets each month and doesn't roll over. Credits have no cash value and can't be transferred.${BILLING ? '' : " Paid plans aren't available yet; when they are, their prices and terms will be shown before you pay."}</p>
-  ${BILLING ? `<p>Paid plans are monthly subscriptions sold through Link, a Stripe company, which is the seller shown at checkout. They renew every month until you cancel. You can cancel at any time under Manage billing on the <a href="#/pricing">Pricing page</a>; you keep the plan until the end of the period you paid for, and then go back to Free. A paid plan's monthly credits refill when it renews and don't roll over. Nothing here limits your right to withdraw from or cancel a purchase under consumer law.</p>` : ''}
+  ${BILLING ? `<p>Paid plans are monthly subscriptions sold through Link, a Stripe company, which is the seller shown at checkout. VAT or sales tax is added to the price where it applies, and checkout shows the total before you pay. They renew every month until you cancel. You can cancel at any time under Manage billing on the <a href="#/pricing">Pricing page</a>; you keep the plan until the end of the period you paid for, and then go back to Free. A paid plan's monthly credits refill when it renews and don't roll over. Nothing here limits your right to withdraw from or cancel a purchase under consumer law.</p>` : ''}
 
   <h2>Fair use</h2>
   <p>Don't try to break, overload or get around the limits of the service, use the AI for things unrelated to editing your videos, or create accounts in bulk. We may suspend accounts that do.</p>

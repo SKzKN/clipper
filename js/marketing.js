@@ -522,8 +522,8 @@ export function mountEditors(root) {
 // the page says "Coming soon" and shows no price.
 const PLANS = [
   { key: 'free', name: 'Free', blurb: 'Try vibe editing on your own videos.', cta: 'Start for free', feats: ['100 AI credits per month', 'Everything in the editor, below'] },
-  { key: 'creator', name: 'Creator', blurb: 'For YouTubers turning videos into Shorts every week.', soon: true, feats: ['1,500 AI credits per month', 'Everything in Free'] },
-  { key: 'pro', name: 'Pro', blurb: 'For editors who vibe edit and finish in their NLE.', soon: true, feats: ['3,100 AI credits per month', 'Everything in Free'] },
+  { key: 'creator', name: 'Creator', blurb: 'For YouTubers turning videos into Shorts every week.', soon: true, feats: ['2,500 AI credits per month', 'Everything in Free'] },
+  { key: 'pro', name: 'Pro', blurb: 'For editors who vibe edit and finish in their NLE.', soon: true, feats: ['4,500 AI credits per month', 'Everything in Free'] },
   { key: 'team', name: 'Teams', blurb: 'For agencies and channels with a crew.', soon: true, feats: ['Pooled AI credits for the team', 'Everything in Pro'] },
 ];
 const INCLUDED = [
@@ -548,7 +548,7 @@ export function mountPricing(root) {
       <h1 class="z-h1">Pricing</h1>
       <p class="z-lead" id="plans-lead">Start for free. Paid plans with more AI credits are coming soon.</p>
     </header>
-    <section class="z-wrap"><div class="z-plans" id="plans"></div></section>
+    <section class="z-wrap"><div class="z-plans" id="plans"></div><p class="z-tax" id="plans-tax" hidden>Prices are in US dollars, plus tax where it applies (VAT or sales tax, depending on where you live). You see the total before you pay.</p></section>
 
     <section class="z-wrap z-sec">
       <h2 class="z-h2" style="margin-bottom:28px">Every plan includes</h2>
@@ -557,7 +557,7 @@ export function mountPricing(root) {
 
     <section class="z-wrap z-sec">
       ${faqHTML('Billing questions', [
-        ['What are AI credits?', 'Every time the AI edits your video it uses a few credits, depending on how much it reads and writes. A typical edit costs 1–3 credits, and writing a whole new script costs a bit more. You can see the cost under each reply. The built-in editor (no AI) is always free.'],
+        ['What are AI credits?', 'Every time the AI edits your video it uses a few credits, depending on how much it reads and writes. A typical edit costs 2–5 credits, and writing a whole new script costs a bit more. You can see the cost under each reply. The built-in editor (no AI) is always free.'],
         ['What happens when I run out of credits?', 'Editing keeps working with the built-in engine, and you can still change anything by hand in Studio. Your monthly credits refill on the 1st.'],
         [WHEN, 'Paid plans aren’t open yet. Everyone is on Free for now. We’ll show the prices here when they open.'],
         ['Can I use my own Claude API key?', 'Yes. Add it under Settings in the editor. Your key is stored only in your browser and sent straight to Anthropic.'],
@@ -595,7 +595,7 @@ export function mountPricing(root) {
     if (gone) return;
     $('#plans', root).innerHTML = PLANS.map((p, i) => `<div class="z-plan z-sweep" style="animation-delay:${[-5, 0, -9, -2][i]}s">
         <div><h2>${p.name}</h2><p class="blurb">${p.blurb}</p></div>
-        ${offer ? `<div class="price">${offer[p.key] ? `<b>${money(offer[p.key])}</b> a month` : p.key === 'free' ? '<b>$0</b>' : '&nbsp;'}${note(p)}</div>` : ''}
+        ${offer ? `<div class="price">${offer[p.key] ? `<b>${money(offer[p.key])}</b> a month + tax` : p.key === 'free' ? '<b>$0</b>' : '&nbsp;'}${note(p)}</div>` : ''}
         ${button(p)}
         <ul>${p.feats.map(f => `<li>${check}<span>${f}</span></li>`).join('')}</ul>
       </div>`).join('');
@@ -612,6 +612,7 @@ export function mountPricing(root) {
     if (user()) await refreshCredits();
     if (gone) return;
     offer = plans;
+    $('#plans-tax', root).hidden = false;
     $('#plans-lead', root).textContent = 'Start for free. Upgrade when you need more AI credits, and cancel any time.';
     root.querySelectorAll('.z-faq details, details').forEach(d => { if (d.querySelector('summary')?.textContent.trim().startsWith(WHEN)) d.remove(); });
     render();

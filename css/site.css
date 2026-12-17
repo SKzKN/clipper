@@ -322,6 +322,7 @@
 .z-plan .price b { font-size: 34px; font-weight: 700; letter-spacing: -.02em; color: var(--z-text); }
 .z-plan .renews { line-height: 1.5; display: block; margin-top: 4px; font-size: 13px; color: var(--z-muted); }
 .z-plan .renews.warn { color: #ffb4a8; }
+.z-wrap > p.z-tax { margin: 24px 0 0; font-size: 13px; line-height: 1.5; color: var(--z-muted); text-align: center; }
 .z-plan ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; font-size: 14px; line-height: 1.5; color: #d4d4d8; }
 .z-plan li { display: flex; align-items: flex-start; gap: 10px; }
 .z-plan li svg { flex: none; width: 16px; height: 16px; margin-top: 3px; color: var(--z-muted); }
