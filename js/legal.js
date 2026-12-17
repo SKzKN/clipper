@@ -4,7 +4,7 @@ import { esc } from './util.js';
 import { CONTACT_EMAIL, BILLING } from './config.js';
 import { headerHTML, footerHTML, bindHeader } from './marketing.js';
 
-const UPDATED = '15 December 2026';
+const UPDATED = '17 December 2026';
 const contact = () => CONTACT_EMAIL
   ? `email <a href="mailto:${esc(CONTACT_EMAIL)}">${esc(CONTACT_EMAIL)}</a>`
   : 'contact us (a contact address will be listed here)';

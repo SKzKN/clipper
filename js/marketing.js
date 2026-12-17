@@ -540,13 +540,14 @@ const INCLUDED = [
 const WHEN = 'When can I upgrade?';
 const money = p => new Intl.NumberFormat('en-US', { style: 'currency', currency: p.currency, minimumFractionDigits: p.amount % 100 ? 2 : 0 }).format(p.amount / 100);
 
+const OPEN_LEAD = 'Start for free. Upgrade when you need more AI credits, and cancel any time.';
 export function mountPricing(root) {
   root.innerHTML = `
   <div class="landing z">
     ${headerHTML('pricing')}
     <header class="z-hero pr">
       <h1 class="z-h1">Pricing</h1>
-      <p class="z-lead" id="plans-lead">Start for free. Paid plans with more AI credits are coming soon.</p>
+      <p class="z-lead" id="plans-lead">${billingEnabled ? OPEN_LEAD : 'Start for free. Paid plans with more AI credits are coming soon.'}</p>
     </header>
     <section class="z-wrap"><div class="z-plans" id="plans"></div><p class="z-tax" id="plans-tax" hidden>Prices are in US dollars, plus tax where it applies (VAT or sales tax, depending on where you live). You see the total before you pay.</p></section>
 
@@ -577,10 +578,11 @@ export function mountPricing(root) {
   let offer = null;   // { plan: { amount, currency } } once paid plans are open for this visitor
   let busy = '';      // the plan (or 'portal') whose Stripe page is being opened
   let gone = false;
+  let waiting = billingEnabled; // asking Stripe for the prices
   const button = p => {
     const c = user() && creditsNow(), sub = c?.subscription;
     if (p.key === 'free') return c?.plan && c.plan !== 'free' ? '' : `<a class="zb md full primary" href="${user() ? '#/' : '#/login'}">${p.cta}</a>`;
-    if (!offer?.[p.key]) return '<span class="zb md full soon" aria-disabled="true">Coming soon</span>';
+    if (!offer?.[p.key]) return `<span class="zb md full soon" aria-disabled="true">${waiting && p.key !== 'team' ? 'Loading…' : 'Coming soon'}</span>`;
     const mine = sub && c.plan === p.key;
     const set = mine || (sub?.next === p.key); // current, or already chosen for the next period
     const label = busy === p.key ? 'Opening Stripe…' : set ? 'Manage billing' : sub ? `Switch to ${p.name}` : `Get ${p.name}`;
@@ -609,19 +611,20 @@ export function mountPricing(root) {
   const load = async () => {
     const back = new URLSearchParams(location.hash.split('?')[1] || '').get('billing'); // returning from Stripe
     const { open, plans } = await billing('plans');
-    if (gone || !open) return;
+    if (gone) return;
+    if (!open) { waiting = false; $('#plans-lead', root).textContent = 'Start for free. Paid plans with more AI credits are coming soon.'; return render(); }
     if (back && user()) await billing('sync').catch(() => {}); // don't wait for the webhook
     if (user()) await refreshCredits();
     if (gone) return;
     if (back) history.replaceState(null, '', '#/pricing'); // only now: the page is mounted twice while signing in, and the second one needs it too
-    offer = plans;
+    offer = plans; waiting = false;
     $('#plans-tax', root).hidden = false;
-    $('#plans-lead', root).textContent = 'Start for free. Upgrade when you need more AI credits, and cancel any time.';
+    $('#plans-lead', root).textContent = OPEN_LEAD;
     root.querySelectorAll('.z-faq details, details').forEach(d => { if (d.querySelector('summary')?.textContent.trim().startsWith(WHEN)) d.remove(); });
     render();
     if (back === 'paid') creditsNow()?.subscription ? toast(`You’re on ${creditsNow().plan_name} now. Your credits are ready.`, 'ok', 5000) : toast('Stripe is still confirming your payment. Your credits will show up here in a minute.', 'info', 6000);
   };
-  load().catch(e => console.warn('billing', e.message));
+  load().catch(e => { console.warn('billing', e.message); waiting = false; render(); });
   root.addEventListener('click', async e => {
     const b = e.target.closest('[data-plan]'); if (!b || busy || gone) return;
     if (!user()) { location.hash = '#/login'; return; }
