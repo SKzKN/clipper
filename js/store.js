@@ -231,9 +231,10 @@ function writeLocal(p) {
 let saveTimer;
 export function saveProject(p) { dirty.add(p); clearTimeout(saveTimer); saveTimer = setTimeout(() => saveProjectNow(p), 300); }
 
-export function deleteProject(id, { local = false } = {}) {
+// keep: ids of clips whose files stay on this device (only with local: they are not in the account)
+export function deleteProject(id, { local = false, keep = null } = {}) {
   const p = loadProject(id);
-  p?.media.forEach(m => mediaStore.del(m.id));
+  p?.media.forEach(m => { if (!keep?.has(m.id)) mediaStore.del(m.id); });
   localStorage.removeItem(PKEY(id));
   writeIndex(readIndex().filter(x => x.id !== id));
   if (!local) cloudHooks.onDelete?.(id, p?.media.map(m => m.id) || [], p?.owner || null);

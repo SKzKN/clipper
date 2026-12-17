@@ -79,7 +79,7 @@ export function bindHeader(root, { onStart } = {}) {
           const g = it.dataset.go;
           if (g === 'projects') location.hash = '#/projects';
           else if (g === 'pricing') location.hash = '#/pricing';
-          else { await signOut(); toast('Logged out'); }
+          else { const { kept } = await signOut(); toast(kept ? `Logged out. ${kept === 1 ? 'One project has' : kept + ' projects have'} clips or changes that aren't in your account, so they stay on this computer. Log in here again to keep working on them.` : 'Logged out', kept ? 'info' : undefined, kept ? 9000 : undefined); }
         }));
       },
     });
