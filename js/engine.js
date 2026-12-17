@@ -2,7 +2,8 @@
 import { STYLES, canvasSize, clipsOn, end, timelineDuration, mediaURL, mediaOf, roleTrack } from './store.js';
 import { clamp, lerp, easeInOut, easeOut, bus } from './util.js';
 import { MusicPlayer } from './music.js';
-import { cover, drawGraphic, drawBlockCaption, drawGlowCaption, themeFor, fontsReady, drawProgress, paperGrid } from './graphics.js';
+import { cover, drawGraphic, drawBlockCaption, drawGlowCaption, themeFor, fontsReady, drawProgress, paperGrid, hexOf, contrast } from './graphics.js';
+import { CAPTION_THEMES, drawThemedCaption } from './captions.js';
 import { boardFits, boardAt, modeOf, drawBoardGround, drawBoardFootage, drawBoardEdge, drawBoardTitle, drawBoardGraphic, boardClip } from './board.js';
 import { drawStageLogo, drawDesignFootage, drawDesignLogo, pageState } from './design.js';
 
@@ -283,6 +284,11 @@ export function drawCaption(ctx, W, H, c, lt, p, pos = {}) {
     if (b) hit('caption', c, b.x, b.y, b.w, b.h, c.text?.content || '');
     return;
   }
+  if (CAPTION_THEMES[style]) {
+    const b = drawThemedCaption(ctx, W, H, style, c.text?.content, lt, c.duration, themeFor(p, STYLES[p.settings.style]), p.settings.keywords, { ...pos, capY: c.text?.y ?? pos.capY });
+    if (b) hit('caption', c, b.x, b.y, b.w, b.h, c.text?.content || '');
+    return;
+  }
   const u = Math.min(W, H) / 1080;
   const words = String(c.text?.content || '').split(/\s+/).filter(Boolean);
   if (!words.length) return;
@@ -307,6 +313,7 @@ export function drawCaption(ctx, W, H, c, lt, p, pos = {}) {
     const on = i === active;
     if (style === 'karaoke' && on) { ctx.fillStyle = '#7c3aed'; ctx.beginPath(); ctx.roundRect(x - fs * 0.15, -fs * 0.62, widths[i] + fs * 0.3, fs * 1.24, fs * 0.2); ctx.fill(); }
     if (style === 'bold' || style === 'karaoke') { ctx.lineJoin = 'round'; ctx.lineWidth = fs * 0.16; ctx.strokeStyle = '#000'; ctx.strokeText(w, x, 0); }
+    if (style === 'neon' && pos.ground && contrast('#FFFFFF', pos.ground) < 4) { ctx.lineJoin = 'round'; ctx.lineWidth = fs * 0.3; ctx.strokeStyle = '#14101F'; ctx.strokeText(w, x, 0); }
     if (style === 'neon') { ctx.shadowColor = on ? '#ff2bd6' : '#00f0ff'; ctx.shadowBlur = 30 * u; }
     ctx.fillStyle = style === 'bold' && on ? '#ffe14d' : style === 'neon' && on ? '#ff8bf0' : '#fff';
     ctx.fillText(w, x, 0);
@@ -558,7 +565,7 @@ export class Engine {
     ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
     this._frame = { under: false, cap: {} }; pageState.over = 'footage';
     const B = this._board = opts.onlyTrack ? null : this.boardFor(t, W, H);
-    if (B) { drawBoardGround(ctx, W, H, B.T); Object.assign(this._frame.cap, B.cap); pageState.over = 'split'; }
+    if (B) { drawBoardGround(ctx, W, H, B.T); Object.assign(this._frame.cap, B.cap, { ground: hexOf(B.T.paper) || '#111111' }); pageState.over = 'split'; }
     const light = STYLES[p.settings.style]?.kit?.cuts === 'light' && !opts.onlyTrack; let lit = false;
     for (const tr of p.tracks) {
       if (tr.kind !== 'video' || tr.hidden) continue;

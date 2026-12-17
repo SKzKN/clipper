@@ -1,5 +1,6 @@
 // "Vibe editing" brain: turns prompts into timeline operations.
 // Two engines: a built-in offline engine (rule based) and Claude (when an API key is set in Settings).
+import { CAPTION_THEMES } from './captions.js';
 import { serverAIAvailable, invokeAI } from './cloud.js';
 import { ensureSpeech } from './transcribe.js';
 import { EDITOR_MODELS, DEFAULT_EDITOR, routeFor } from './config.js';
@@ -331,7 +332,7 @@ export function localPlan(p, text, ctx = {}) {
   // captions
   if (/\b(captions?|subtitles?|subs)\b/.test(lower)) {
     const off = /\b(remove|no|off|without|hide|disable|delete)\b/.test(lower);
-    const cs = Object.keys(CAPTION_STYLES).find(k => lower.includes(k)) || (/\bhighlight/.test(lower) ? 'bold' : null);
+    const says = t => new RegExp(`\\b${t.toLowerCase()}\\b`).test(lower), cs = Object.keys(CAPTION_STYLES).find(k => says(CAPTION_STYLES[k])) || Object.keys(CAPTION_STYLES).find(k => k !== 'template' && says(k)) || (/\bhighlight/.test(lower) ? 'bold' : null);
     ops.push({ op: 'captions', on: !off, style: cs });
   }
   // music
@@ -763,7 +764,7 @@ const OPS_DOC = `Operations (each item: {"op": name, "args_json": "<JSON object 
 - add_scene {after (scene number, 0 = start), headline, sub, kicker, voiceover, emoji, duration}
 - remove_scene {index} · duplicate_scene {index} · move_scene {from, to}
 - pacing {factor (0.5–1.6, <1 faster)} · set_duration {seconds}
-- captions {on: bool, style?: ${Object.keys(CAPTION_STYLES).join('|')}}
+- captions {on: bool, style?} — subtitle styles: block (the template's or client style's own subtitles, the normal choice), bold, karaoke, minimal, neon, ${Object.entries(CAPTION_THEMES).map(([k, t]) => `${k} (${t.use})`).join(', ')}. Change the style only when the user asks about the subtitles; pick the closest one to what they describe and name it in your reply
 - music {on: bool, mood?: ${Object.keys(MOODS).join('|')}, volume?: 0–1, bpm?}
 - look {look: ${Object.keys(LOOKS).join('|')}}
 - transitions {type: ${Object.keys(TRANSITIONS).join('|')}}

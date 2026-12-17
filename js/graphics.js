@@ -57,6 +57,8 @@ export const FONTS = {
   'Nunito': { css: 'Nunito, sans-serif', q: 'Nunito:wght@600;800;900', w: 900 },
   'Fredoka': { css: 'Fredoka, sans-serif', q: 'Fredoka:wght@500;600;700', w: 700 },
   'Baloo 2': { css: '"Baloo 2", sans-serif', q: 'Baloo+2:wght@600;800', w: 800 },
+  'Archivo': { css: 'Archivo, sans-serif', q: 'Archivo:wght@500;700;900', w: 900 },
+  'Bangers': { css: 'Bangers, cursive', q: 'Bangers', w: 400 },
   'Archivo Black': { css: '"Archivo Black", sans-serif', q: 'Archivo+Black', w: 400 },
   'Anton': { css: 'Anton, sans-serif', q: 'Anton', w: 400 },
   'Bebas Neue': { css: '"Bebas Neue", sans-serif', q: 'Bebas+Neue', w: 400 },

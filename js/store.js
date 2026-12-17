@@ -1,6 +1,7 @@
 // Project model, persistence (localStorage + IndexedDB for media), undo/redo
 import { uid, bus, snapFrame } from './util.js';
 import { normalizeKit, kitStyle, loadFonts } from './graphics.js';
+import { CAPTION_THEMES } from './captions.js';
 import { LIBRARY } from './style-library.js';
 import { brandKit, brandLook } from './brand.js';
 
@@ -62,7 +63,7 @@ export const LOOKS = {
 
 export const MOODS = { chill: 'Chill', upbeat: 'Upbeat', epic: 'Epic', dark: 'Dark', lofi: 'Lo-fi' };
 export const TRANSITIONS = { cut: 'Cut', cross: 'Cross Dissolve', dip: 'Dip to Black', whip: 'Whip Pan', zoom: 'Zoom', flash: 'Camera Flash' };
-export const CAPTION_STYLES = { block: 'Ink block', bold: 'Bold pop', karaoke: 'Karaoke box', minimal: 'Minimal', neon: 'Neon glow' };
+export const CAPTION_STYLES = { block: 'Ink block', bold: 'Bold pop', karaoke: 'Karaoke box', minimal: 'Minimal', neon: 'Neon glow', ...Object.fromEntries(Object.entries(CAPTION_THEMES).map(([k, t]) => [k, t.name])) };
 
 export const defaultTransform = () => ({ x: 0, y: 0, scale: 1, rotation: 0, opacity: 1 });
 export const defaultColor = () => ({
