@@ -2,6 +2,7 @@
 import { LOGO_SVG, esc, tc, toast, $, $$, bus, clamp, snapFrame, uid, download, slug } from './util.js';
 import { S, commit, undo, redo, pushUndo, snapshotOf, end, clipsOn, timelineDuration, importFile, saveProject, mediaOf, mediaURL, makeClip, carve, splitClip, roleTrack, canvasSize, STYLES, adoptStyle, LOOKS, MOODS, TRANSITIONS, CAPTION_STYLES, ASPECTS, mediaStore } from './store.js';
 import { engine, transformAt } from './engine.js';
+import { openCaptionGallery } from './caption-ui.js';
 import { createTimeline, TL, dropItem } from './timeline.js';
 import { I, openSettings, exportMenu, dropdown } from './ui.js';
 import { finalize, syncCaptions, syncMusic, plan, applyOps } from './ai.js';
@@ -184,9 +185,11 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
         if (i >= 0) kf.splice(i, 1); else { kf.push({ t: lt, v: transformAt(c, lt)[prop] }); kf.sort((a, b) => a.t - b.t); }
       });
     });
+    el.addEventListener('click', e => { if (e.target.closest('[data-capgallery]')) openCaptionGallery(p, id => commit('Subtitle style', () => { Object.assign(p.settings.captions, { on: true, style: id }); syncCaptions(p); })); });
     el.addEventListener('click', e => { const h = e.target.closest('.sec-h'); if (h) { const b = h.nextElementSibling; b.style.display = b.style.display === 'none' ? '' : 'none'; } });
   }
   const kfState = (c, k) => { const kf = c.keyframes?.[k]; if (!kf?.length) return ''; const lt = engine.t - c.start; return kf.some(f => Math.abs(f.t - lt) < 0.5 / fps()) ? 'on' : 'has'; };
+  const capField = () => field('Style', `<button type="button" class="cap-pick" data-capgallery title="Choose a subtitle style">${esc(CAPTION_STYLES[p.settings.captions.style] || 'Choose')}<span>Browse all</span></button>`);
   function inspectorHTML(c, focus = 'all') {
     if (!c) {
       const s = p.settings;
@@ -195,8 +198,8 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
         ${field('Format', sel('p.settings.aspect', ASPECTS, s.aspect))}
         ${field('Frame rate', `<select data-path="p.settings.fps" data-num>${[24, 25, 30, 60].map(f => `<option ${f === s.fps ? 'selected' : ''}>${f}</option>`).join('')}</select>`)}
         ${field('Duration', `<input type="text" disabled value="${tc(timelineDuration(p), s.fps)}">`)}`) +
-        sec('Style (AI scenes)', `${field('Style', sel('p.settings.style', Object.fromEntries(Object.entries(STYLES).filter(([k, v]) => v.kit || k === s.style)), s.style))}${field('Look', sel('p.settings.look', LOOKS, s.look))}${field('Transitions', sel('p.settings.transition', TRANSITIONS, s.transition))}`) +
-        sec('Captions', `${field('Enabled', `<input type="checkbox" data-path="p.settings.captions.on" ${s.captions.on ? 'checked' : ''}>`)}${field('Style', sel('p.settings.captions.style', CAPTION_STYLES, s.captions.style))}`) +
+        sec('Style (AI scenes)', `${field('Style', sel('p.settings.style', Object.fromEntries(Object.entries(STYLES).filter(([k, v]) => v.kit || k === s.style)), s.style))}${field('Speaker', sel('p.settings.frame', { stage: 'In a frame, graphics below', full: 'Full screen' }, s.frame || 'stage'))}${field('Look', sel('p.settings.look', LOOKS, s.look))}${field('Transitions', sel('p.settings.transition', TRANSITIONS, s.transition))}`) +
+        sec('Captions', `${field('Enabled', `<input type="checkbox" data-path="p.settings.captions.on" ${s.captions.on ? 'checked' : ''}>`)}${capField()}`) +
         sec('Music', `${field('Enabled', `<input type="checkbox" data-path="p.settings.music.on" ${s.music.on ? 'checked' : ''}>`)}${field('Mood', sel('p.settings.music.mood', MOODS, s.music.mood))}${prop('Volume', 'p.settings.music.volume', s.music.volume ?? 0.6, { max: 1 })}`) +
         `<div class="insp empty">Select a clip in the timeline to edit its transform, text, speed, transitions and colour.</div>`;
     }
@@ -227,12 +230,12 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
         ${field('Font', sel('text.font', { '': 'Style default', 'Inter, sans-serif': 'Inter', '"Playfair Display", serif': 'Playfair Display', 'Georgia, serif': 'Georgia', '"Courier New", monospace': 'Courier', '"Arial Black", sans-serif': 'Arial Black' }, t.font || ''))}
         ${field('Animation', sel('text.anim', { pop: 'Pop', fade: 'Fade', slide: 'Slide', type: 'Typewriter', none: 'None' }, t.anim))}
         ${field('Background', sel('text.bg', { none: 'None', box: 'Box', pill: 'Pill' }, t.bg || 'none'))}
-        ${t.bg && t.bg !== 'none' ? field('BG color', `<input type="color" data-path="text.bgColor" value="${t.bgColor || '#000000'}">`) : ''}` : `${prop('Position Y', 'text.y', t.y ?? 0.72, { min: 0, max: 1 })}`}`);
+        ${t.bg && t.bg !== 'none' ? field('BG color', `<input type="color" data-path="text.bgColor" value="${t.bgColor || '#000000'}">`) : ''}` : `${prop('Position Y', 'text.y', t.y ?? 0.72, { min: 0, max: 1 })}${capField()}`}`);
     }
     if (c.type === 'graphic' && focus !== 'transform') {
       const g = c.graphic || {};
       h += sec('Motion graphic', `
-        ${field('Kind', sel('graphic.kind', { page: 'Footage page', statement: 'Statement', points: 'Key points', cards: 'Cards', stat: 'Big number', chart: 'Bar chart', quote: 'Quote', article: 'Article', chapter: 'Chapter', lower: 'Lower third', cta: 'End card' }, g.kind))}
+        ${field('Kind', sel('graphic.kind', { ...(g.draw ? { infographic: 'Infographic' } : {}), page: 'Footage page', statement: 'Statement', points: 'Key points', cards: 'Cards', stat: 'Big number', chart: 'Bar chart', quote: 'Quote', article: 'Article', chapter: 'Chapter', lower: 'Lower third', cta: 'End card' }, g.kind))}
         ${['page', 'cta', 'lower'].includes(g.kind) ? '' : field('Layout', sel('graphic.layout', { full: 'Full page', split: 'Split with speaker', overlay: 'Card over speaker' }, g.layout || 'full'))}
         ${field('Kicker', `<input type="text" data-path="graphic.kicker" value="${esc(g.kicker || '')}">`)}
         ${field('Headline', `<textarea data-path="graphic.headline" rows="2">${esc(g.headline || '')}</textarea>`)}
