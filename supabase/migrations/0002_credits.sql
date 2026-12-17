@@ -1,5 +1,5 @@
--- Zhorts credits. Every AI edit costs its real API price × CREDIT_MARGIN (10), in credits:
--- 1 credit = $0.01 to the user = $0.001 of API cost.
+-- Zhorts credits. Every AI edit costs its real API price × CREDIT_MARGIN, in credits (1 credit = $0.01 to the user).
+-- The plans' credits and prices were changed later, in 0005_plans_15x.sql.
 -- Monthly credits come from the plan and reset each month; extra credits (grants, later purchases) never expire.
 -- Only the `ai` Edge Function (service role) can spend credits; people can only read their own.
 -- Run once in Supabase → SQL Editor. Safe to re-run.
@@ -20,7 +20,7 @@ insert into public.credit_plans (id, name, monthly_credits, price_usd) values
   ('free',    'Free',    100,  0),
   ('creator', 'Creator', 1500, 15),   -- based on the yearly price ($15/mo), so the margin is ≥10× either way
   ('pro',     'Pro',     3100, 31)
-on conflict (id) do update set name = excluded.name, monthly_credits = excluded.monthly_credits, price_usd = excluded.price_usd;
+on conflict (id) do nothing;
 alter table public.credit_plans enable row level security;
 drop policy if exists "plans: anyone reads" on public.credit_plans;
 create policy "plans: anyone reads" on public.credit_plans for select to anon, authenticated using (true);
