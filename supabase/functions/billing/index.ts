@@ -72,11 +72,23 @@ async function signed(body: string, header: string, secret: string) {
 // ---------------------------------------------------------------- our side
 // deno-lint-ignore no-explicit-any
 type Admin = any;
+// A downgrade waits for the end of the paid period: Stripe keeps it as a later phase of the subscription's schedule.
+async function nextPlan(sub: Obj, item: Obj, plans: Awaited<ReturnType<typeof stripePlans>>): Promise<string | null> {
+  const phase = sub.schedule?.phases?.find((p: Obj) => p.start_date >= item.current_period_end);
+  const price = phase?.items?.[0]?.price, id = typeof price === 'string' ? price : price?.id;
+  if (!id) return null;
+  const known = Object.keys(plans).find(k => plans[k].price === id);
+  if (known) return known;
+  try { // a price that has been replaced since: its product still tells the plan
+    const { product } = await stripe('GET', 'prices/' + id);
+    return Object.keys(plans).find(k => plans[k].product === product) ?? null;
+  } catch { return null; }
+}
 // Reads the customer's subscription from Stripe and applies it. Returns whether they have one.
 async function sync(admin: Admin, userId: string, customer: string) {
   let subs: Obj[] = [];
   try {
-    subs = (await stripe('GET', 'subscriptions', { customer, status: 'all', limit: '20', 'expand[0]': 'data.latest_invoice' })).data;
+    subs = (await stripe('GET', 'subscriptions', { customer, status: 'all', limit: '20', 'expand[0]': 'data.latest_invoice', 'expand[1]': 'data.schedule' })).data;
   } catch (e) {
     if ((e as Obj).code !== 'resource_missing') throw e; // e.g. a customer from the sandbox after going live
   }
@@ -84,11 +96,13 @@ async function sync(admin: Admin, userId: string, customer: string) {
   const sub = subs.sort((a, b) => rank(a) - rank(b) || b.created - a.created)[0];
   const live = !!sub && LIVE.includes(sub.status);
   const item = sub?.items?.data?.[0];
-  let plan: string | undefined;
+  let plan: string | undefined, next: string | null = null;
   if (live) {
     const plans = await stripePlans();
     plan = Object.keys(plans).find(k => plans[k].product === item.price.product);
     if (!plan) throw new Error(`subscription ${sub.id} is for an unknown product`);
+    next = await nextPlan(sub, item, plans);
+    if (next === plan) next = null;
   }
   const at = (s?: number) => (s ? new Date(s * 1000).toISOString() : null);
   const { error } = await admin.rpc('apply_subscription', {
@@ -97,6 +111,9 @@ async function sync(admin: Admin, userId: string, customer: string) {
     p_cancel: !!(sub?.cancel_at_period_end || sub?.cancel_at), p_paid: sub?.latest_invoice?.status === 'paid',
   });
   if (error) throw new Error(error.message);
+  // only shown on the pricing page, so a problem here must not hold up the credits
+  const { error: noted } = await admin.from('billing_accounts').update({ next_plan: next }).eq('user_id', userId);
+  if (noted) console.error('next plan not saved', noted.message);
   return live;
 }
 

@@ -582,14 +582,17 @@ export function mountPricing(root) {
     if (p.key === 'free') return c?.plan && c.plan !== 'free' ? '' : `<a class="zb md full primary" href="${user() ? '#/' : '#/login'}">${p.cta}</a>`;
     if (!offer?.[p.key]) return '<span class="zb md full soon" aria-disabled="true">Coming soon</span>';
     const mine = sub && c.plan === p.key;
-    const label = busy === p.key ? 'Opening Stripe…' : mine ? 'Manage billing' : sub ? `Switch to ${p.name}` : `Get ${p.name}`;
-    return `<button type="button" class="zb md full${mine ? '' : ' primary'}" data-plan="${p.key}"${busy ? ' disabled' : ''}>${label}</button>`;
+    const set = mine || (sub?.next === p.key); // current, or already chosen for the next period
+    const label = busy === p.key ? 'Opening Stripe…' : set ? 'Manage billing' : sub ? `Switch to ${p.name}` : `Get ${p.name}`;
+    return `<button type="button" class="zb md full${set ? '' : ' primary'}" data-plan="${p.key}"${busy ? ' disabled' : ''}>${label}</button>`;
   };
   const note = p => {
     const c = user() && creditsNow();
+    if (c?.subscription?.next === p.key) return `<span class="renews">Starts ${esc(c.resets_on)}</span>`;
     if (!c?.subscription || c.plan !== p.key) return '';
     if (c.subscription.status === 'past_due') return '<span class="renews warn">Your last payment didn’t go through. Update your card under Manage billing.</span>';
-    return `<span class="renews">Your plan · ${c.subscription.ends ? 'ends' : 'renews'} ${esc(c.resets_on)}</span>`;
+    const next = PLANS.find(x => x.key === c.subscription.next);
+    return `<span class="renews">Your plan · ${next ? `switches to ${next.name} on` : c.subscription.ends ? 'ends' : 'renews'} ${esc(c.resets_on)}</span>`;
   };
   const render = () => {
     if (gone) return;
