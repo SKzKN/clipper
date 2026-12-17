@@ -644,3 +644,14 @@
   .br-ask { flex-wrap: wrap; }
   .br-ask input { flex-basis: 100%; }
 }
+
+/* ---------- between pages (js/main.js) ---------- */
+.z-nav { view-transition-name: z-nav; }
+.z-side { view-transition-name: z-side; }
+::view-transition-group(*) { animation-duration: .26s; }
+::view-transition-old(root) { animation: pg-out .14s ease-in both; }
+::view-transition-new(root) { animation: pg-in .26s .06s cubic-bezier(.2,.7,.2,1) both; }
+::view-transition-old(z-nav), ::view-transition-new(z-nav), ::view-transition-old(z-side), ::view-transition-new(z-side) { animation-duration: .2s; }
+::view-transition { background: var(--bg, #0b0b0d); pointer-events: none; }
+@keyframes pg-out { to { opacity: 0; } }
+@keyframes pg-in { from { opacity: 0; transform: translateY(8px); } }

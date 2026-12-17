@@ -84,7 +84,7 @@ Creator and Pro are sold as monthly subscriptions through Stripe Checkout with *
 Setup, the same in a Stripe sandbox and the live account:
 1. Turn on Managed Payments. Create products **Zhorts Creator** and **Zhorts Pro** (category: SaaS, business use), each with a monthly price in USD, **tax not included** (Stripe adds VAT or sales tax at checkout), and the lookup key `zhorts_creator_monthly` / `zhorts_pro_monthly`. To change a price, add a new one to the same product and move the lookup key to it; the page shows Stripe's price. Then swap the old price for the new one in the customer portal's list of plans (step 2), and update the credits in the product's description.
 2. Customer portal settings: cancel at the end of the period; customers can switch between the two plans; increases apply immediately and charge the **full difference** (an upgrade gives the full difference in credits), decreases apply at the end of the period. Turn **Pause** off (Stripe has it on by default; Zhorts doesn't handle paused plans).
-3. Run `0004_billing.sql` and `0005_plans.sql`. Deploy `supabase/functions/billing` with "Verify JWT with legacy secret" off.
+3. Run `0004_billing.sql`, `0005_plans.sql` and `0006_next_plan.sql`. Deploy `supabase/functions/billing` with "Verify JWT with legacy secret" off.
 4. Webhook endpoint `https://<project>.supabase.co/functions/v1/billing` with the events `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.paid`, `invoice.payment_failed`.
 5. Secrets: `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, and while the key is a test key `BILLING_TESTERS` (emails). Test cards unlock real credits, so with a test key only those accounts can check out.
 

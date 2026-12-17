@@ -14,7 +14,19 @@ import { mountImport, mountClaim } from './handoff.js';
 import { mountDashboard } from './dashboard.js';
 
 const app = document.getElementById('app');
-let dispose = null;
+let dispose = null, current = 0, shown = null;
+
+// Puts a page on screen. Going from one page to another cross-fades (css/site.css, "between pages"); the bar and the side rail stay put.
+const still = matchMedia('(prefers-reduced-motion: reduce)');
+function show(turn, mount) {
+  const page = location.hash.split('?')[0], moved = shown !== null && shown !== page;
+  let done = false;
+  const put = () => { if (!done && turn === current) { done = true; dispose?.(); dispose = mount(); shown = page; } }; // not when the visitor has already gone on
+  if (!moved || still.matches || document.hidden || !document.startViewTransition) return put();
+  const t = document.startViewTransition(put);
+  for (const x of [t.ready, t.finished]) x.catch(() => {}); // skipped when the next page comes first
+  setTimeout(put, 300); // a window that isn't being drawn would keep the old page
+}
 
 async function openProject(id) {
   if (S.project?.id === id) return S.project;
@@ -36,6 +48,7 @@ const nav = {
 
 async function route() {
   const h = location.hash.replace(/^#/, '') || '/';
+  const turn = ++current;
   dispose?.(); dispose = null;
   document.querySelectorAll('.dropdown').forEach(d => d.remove());
   let m;
@@ -51,49 +64,51 @@ async function route() {
   if (h === '/login') {
     if (S.project) { saveProjectNow(S.project); engine.pause(); }
     document.title = 'Log in — Zhorts';
-    dispose = mountLogin(app, { home: nav.home });
+    show(turn, () => mountLogin(app, { home: nav.home }));
     return;
   }
   if ((m = h.match(/^\/p\/([\w-]+)/))) {
     const p = await openProject(m[1]);
+    if (turn !== current) return;
     if (!p) { toast('Project not found', 'error'); return nav.home(); }
     document.title = `${p.name} — Zhorts`;
-    dispose = mountVibe(app, { home: nav.home, studio: () => nav.studio() });
+    show(turn, () => mountVibe(app, { home: nav.home, studio: () => nav.studio() }));
   } else if ((m = h.match(/^\/studio\/([\w-]+)(?:\/(\w+))?/))) {
     const p = await openProject(m[1]);
+    if (turn !== current) return;
     if (!p) { toast('Project not found', 'error'); return nav.home(); }
     document.title = `${p.name} — Zhorts Studio`;
-    dispose = mountStudio(app, { home: nav.home, vibe: nav.vibe, page: m[2] || 'edit' });
+    show(turn, () => mountStudio(app, { home: nav.home, vibe: nav.vibe, page: m[2] || 'edit' }));
   } else {
     if (S.project) { saveProjectNow(S.project); engine.pause(); }
     const page = h.split(/[?#]/)[0];
     if ((m = page.match(/^\/claim\/([\w-]+)$/))) {
       document.title = 'Your videos — Zhorts';
-      dispose = mountClaim(app, { id: m[1], home: nav.home });
+      show(turn, () => mountClaim(app, { id: m[1], home: nav.home }));
     } else if (page === '/templates') {
       document.title = 'Templates — Zhorts';
-      dispose = mountTemplates(app);
+      show(turn, () => mountTemplates(app));
     } else if (page === '/projects') {
       document.title = 'Projects — Zhorts';
-      dispose = mountDashboard(app, { open: nav.open });
+      show(turn, () => mountDashboard(app, { open: nav.open }));
     } else if (page === '/import') {
       document.title = 'Import — Zhorts';
-      dispose = mountImport(app, { home: nav.home, src: new URLSearchParams(h.split('?')[1] || '').get('src') });
+      show(turn, () => mountImport(app, { home: nav.home, src: new URLSearchParams(h.split('?')[1] || '').get('src') }));
     } else if (page === '/youtube') {
       document.title = isLoggedIn() ? 'YouTube to Shorts — Zhorts' : 'Zhorts — Turn your YouTube videos into Shorts';
-      dispose = isLoggedIn() ? mountYouTube(app) : mountCreators(app);
+      show(turn, () => isLoggedIn() ? mountYouTube(app) : mountCreators(app));
     } else if (page === '/editors') {
       document.title = 'Zhorts for video editors — Don\'t just edit. Vibe edit.';
-      dispose = mountEditors(app);
+      show(turn, () => mountEditors(app));
     } else if (page === '/privacy' || page === '/terms') {
       document.title = (page === '/terms' ? 'Terms of Service' : 'Privacy Policy') + ' — Zhorts';
-      dispose = mountLegal(app, page.slice(1));
+      show(turn, () => mountLegal(app, page.slice(1)));
     } else if (page === '/pricing') {
       document.title = 'Pricing — Zhorts';
-      dispose = mountPricing(app);
+      show(turn, () => mountPricing(app));
     } else {
       document.title = 'Zhorts — Vibe edit your next video';
-      dispose = mountLanding(app, { open: nav.open });
+      show(turn, () => mountLanding(app, { open: nav.open }));
     }
   }
 }
