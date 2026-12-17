@@ -279,8 +279,9 @@ export function drawTitle(ctx, W, H, c, lt, p) {
 export function drawCaption(ctx, W, H, c, lt, p, pos = {}) {
   const style = p.settings.captions?.style || 'bold';
   if (style === 'block') {
-    const T = themeFor(p, STYLES[p.settings.style]);
-    const b = T?.cap?.shape === 'glow' ? drawGlowCaption(ctx, W, H, c.text?.content, lt, T, p.settings.keywords, { ...pos, capY: c.text?.y ?? pos.capY }) : drawBlockCaption(ctx, W, H, c.text?.content, lt, T, { ...pos, capY: c.text?.y ?? pos.capY });
+    const T = themeFor(p, STYLES[p.settings.style]); if (pos.fade === 0) return; ctx.save(); ctx.globalAlpha *= pos.fade ?? 1;
+    const b = T?.cap?.shape === 'glow' ? drawGlowCaption(ctx, W, H, c.text?.content, lt, T, p.settings.keywords, { ...pos, capY: c.text?.y ?? pos.capY }) : drawBlockCaption(ctx, W, H, c.text?.content, lt, T, { ...pos, keywords: p.settings.keywords, capY: c.text?.y ?? pos.capY });
+    ctx.restore();
     if (b) hit('caption', c, b.x, b.y, b.w, b.h, c.text?.content || '');
     return;
   }
@@ -599,7 +600,7 @@ export class Engine {
     const when = x => { if (x.id == null || x.src == null) return +x.at || 0; const k = on.find(k => k.mediaId === x.id && x.src < (k.in || 0) + k.duration * (k.speed || 1)); return k ? Math.max(k.start, k.start + (x.src - (k.in || 0)) / (k.speed || 1)) : null; };
     const ts = (b.titles || []).map(x => ({ ...x, at: when(x) })).filter(x => x.at != null).sort((x, y) => x.at - y.at); if (ts[0]) ts[0].at = 0;
     const n = ts.filter(x => t >= x.at).length - 1, title = ts[n];
-    return { ...boardAt(p.clips.filter(x => x.type === 'graphic' && !x.disabled), t), T, title: title && { ...title, keep: n > 0 && ts[n - 1].l1 === title.l1 }, punch: i % 2 ? 1.07 : 1 };
+    return { ...boardAt(p.clips.filter(x => x.type === 'graphic' && !x.disabled), t, !!T.print), T, title: title && { ...title, keep: n > 0 && ts[n - 1].l1 === title.l1 }, punch: i % 2 && !T.print ? 1.07 : 1 };
   }
   // Light changes around the cuts between the speaker and the cutaways: the picture dims or flares into the cut,
   // or smears sideways through it. A cutaway can name its own (c.cut), otherwise they alternate.
@@ -721,7 +722,7 @@ export class Engine {
       const media = mediaOf(this.p, c.mediaId);
       const stage = STYLES[this.p.settings.style]?.kit?.stage;
       const st = STYLES[this.p.settings.style], T = st?.kit?.design ? themeFor(this.p, st) : null;
-      const put = (el, w, h) => B ? drawBoardFootage(lc, W, H, B, B.T, el, tf.scale * B.punch * (m === 'push' ? 1 + 0.06 * prog : 1)) : T ? drawDesignFootage(lc, W, H, T, (x, y, bw, bh) => cover(lc, el, x, y, bw, bh, 0.42), lt) : stage ? drawStaged(lc, el, w, h, W, H, stage, c.crop, this.layer('S', 54, 96)) : drawCover(lc, el, w, h, W, H);
+      const put = (el, w, h) => B ? drawBoardFootage(lc, W, H, B, B.T, el, tf.scale * B.punch * (m === 'push' ? 1 + 0.06 * prog : 1), c.crop) : T ? drawDesignFootage(lc, W, H, T, (x, y, bw, bh) => cover(lc, el, x, y, bw, bh, 0.42), lt) : stage ? drawStaged(lc, el, w, h, W, H, stage, c.crop, this.layer('S', 54, 96)) : drawCover(lc, el, w, h, W, H);
       if (!mediaURL[c.mediaId]) drawOffline(lc, W, H, media?.name);
       else if (c.type === 'image') {
         let img = this.imgs[c.mediaId];
@@ -734,6 +735,7 @@ export class Engine {
           // not decoded yet: hold the last frame shown on this track rather than flashing black
           const held = this._held?.[c.trackId];
           if (held && held.readyState >= 2) put(held, held.videoWidth, held.videoHeight);
+          else if (this.poster(media)?.naturalWidth) { const im = this.poster(media); put(im, im.naturalWidth, im.naturalHeight); } // the clip's own still until it has loaded
           else if (B) put(null);
           else if (T) drawDesignFootage(lc, W, H, T, (x, y, bw, bh) => { lc.fillStyle = '#111'; lc.fillRect(x, y, bw, bh); }, lt);
           else { lc.fillStyle = '#111'; lc.fillRect(0, 0, W, H); }
@@ -782,6 +784,13 @@ export class Engine {
     }
     ctx.restore();
   }
+  poster(media) {
+    if (!media?.thumb) return null; const all = (this._posters ||= {}); let im = all[media.id];
+    if (!im || im._of !== media.thumb) { im = all[media.id] = new Image(); im._of = media.thumb; im.src = media.thumb; }
+    return im;
+  }
+  // resolves once every clip of this project has its still at hand
+  posters() { return Promise.all((this.p?.media || []).filter(m => m.type === 'video').map(m => this.poster(m)?.decode?.().catch(() => {}))); }
   still(t, w = 270) {
     const { w: W0, h: H0 } = canvasSize(this.p);
     const c = document.createElement('canvas'); c.width = w; c.height = Math.round((w * H0) / W0);

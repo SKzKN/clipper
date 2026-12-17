@@ -223,6 +223,7 @@ export function mountVibe(root, { home, studio }) {
 
   // ---------- preview, strip, storyboard ----------
   const thumbH = 78;
+  engine.posters().then(() => renderStrip()); // the small previews are drawn once, so draw them again when there is a still to show
   function renderStrip() {
     const list = scenes(p);
     const { w, h } = canvasSize(p);

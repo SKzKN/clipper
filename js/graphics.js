@@ -145,6 +145,8 @@ export function kitTheme(k, brandColor) {
     tint: mix(c.card, accent, 0.06), line: rgba(c.ink, 0.13), frame: k.frame ? c.ink : rgba(c.ink, 0.18), shadow: dark ? 'rgba(0,0,0,.5)' : rgba(mix(c.ink, '#000000', 0.5), 0.16),
     block: c.ink, serif: F(k.fonts.head), sans: F(k.fonts.body), mono: F(k.fonts.label), hw: FONTS[k.fonts.head]?.w || 800,
     r: k.corners, texture: k.texture, rail: k.rail, upper: k.upper, end: k.end || null, design: k.design || null, lw: FONTS[k.fonts.label]?.w, grid: k.stage?.paper ? k.stage.grid : null,
+    // on the stage (js/board.js) a paper look keeps its taped print, its two-colour headline and its torn labels
+    print: k.stage?.paper ? { border: k.stage.border, color: k.stage.borderColor, tape: k.stage.tape, line2: k.title?.line2 || accent, label: k.end?.chip || accent } : null,
     cap: { shape: k.caption.shape, bg: k.caption.bg, text: k.caption.text, upper: k.caption.upper, font: F(k.caption.font || k.fonts.body), weight: FONTS[k.caption.font || k.fonts.body]?.w || 700, y: k.caption.y ?? null, stroke: k.caption.stroke || null, size: k.caption.size || null, align: k.caption.align || null, mark: accent },
   };
 }
@@ -793,7 +795,9 @@ export function drawBlockCaption(ctx, W, H, text, lt, T, pos = {}) {
   } else {
     ctx.fillStyle = C.bg; rr(ctx, cx - bw / 2, cy - bh / 2, bw, bh, C.shape === 'pill' ? bh / 2 : (T?.r ? Math.min(T.r, 14) * u : 0)); ctx.fill();
   }
-  ctx.fillStyle = C.text; ctx.fillText(line, cx, cy + fs * 0.04);
+  const marks = T?.print && C.shape === 'plain' && pos.keywords?.length ? markWords(line.split(' '), pos.keywords).ids : [];
+  if (marks.some(i => i >= 0)) { ctx.textAlign = 'left'; let x = cx - tw / 2; const sp = ctx.measureText(' ').width; line.split(' ').forEach((w, i) => { ctx.fillStyle = marks[i] >= 0 ? C.mark : C.text; ctx.fillText(w, x, cy + fs * 0.04); x += ctx.measureText(w).width + sp; }); } // bare words: the key ones in the accent colour
+  else { ctx.fillStyle = C.text; ctx.fillText(line, cx, cy + fs * 0.04); }
   ctx.restore();
   return { x: cx - bw / 2, y: cy - bh / 2, w: bw, h: bh };
 }
