@@ -1,4 +1,4 @@
--- Checks apply_subscription() (0004_billing.sql, with the plans from 0005_plans_15x.sql). Paste into Supabase → SQL Editor and run.
+-- Checks apply_subscription() (0004_billing.sql, with the plans from 0005_plans.sql). Paste into Supabase → SQL Editor and run.
 -- It makes a temporary user, and the error at the end undoes everything:
 --   "ALL BILLING CHECKS PASSED" = good. Any other message names the check that failed.
 do $$

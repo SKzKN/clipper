@@ -1,11 +1,11 @@
 // Zhorts AI editor, server side. API keys never reach the browser.
 // Every request is billed in credits: real API cost × CREDIT_MARGIN, where 1 credit = $0.01 to the user
-// (so at 15× one credit covers $0.00067 of API cost). See supabase/migrations/0002_credits.sql.
+// (so at 30× one credit covers $0.00033 of API cost). See supabase/migrations/0002_credits.sql.
 //
 // Secrets (Supabase → Edge Functions → Secrets):
 //   DEEPSEEK_API_KEY    — DeepSeek (default provider)
 //   DEEPSEEK_MODEL      — default "deepseek-flash"
-//   CREDIT_MARGIN       — default 15
+//   CREDIT_MARGIN       — default 30
 //   DEEPSEEK_ASR_USD_PER_HOUR — speech-to-text price, default 0.116 (list price)
 //   AI_PROVIDER         — "deepseek" (default) or "anthropic"
 //   ANTHROPIC_API_KEY, ANTHROPIC_INPUT_USD_PER_M, ANTHROPIC_OUTPUT_USD_PER_M — only for AI_PROVIDER=anthropic
@@ -28,7 +28,7 @@ const OPS = ['generate', 'set_style', 'set_aspect', 'update_scene', 'add_scene',
 const OP_NAME = /^[a-z_]{2,30}$/;
 const PROVIDER = (Deno.env.get('AI_PROVIDER') || 'deepseek').toLowerCase();
 const DEEPSEEK_MODEL = Deno.env.get('DEEPSEEK_MODEL') || 'deepseek-flash';
-const MARGIN = Number(Deno.env.get('CREDIT_MARGIN') || 15);
+const MARGIN = Number(Deno.env.get('CREDIT_MARGIN') || 30);
 const CREDITS_PER_USD = 100; // 1 credit = $0.01 charged to the user
 const MAX_OUTPUT = 6000;
 

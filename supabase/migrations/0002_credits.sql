@@ -1,5 +1,5 @@
 -- Zhorts credits. Every AI edit costs its real API price × CREDIT_MARGIN, in credits (1 credit = $0.01 to the user).
--- The plans' credits and prices were changed later, in 0005_plans_15x.sql.
+-- The plans' credits and prices were changed later, in 0005_plans.sql.
 -- Monthly credits come from the plan and reset each month; extra credits (grants, later purchases) never expire.
 -- Only the `ai` Edge Function (service role) can spend credits; people can only read their own.
 -- Run once in Supabase → SQL Editor. Safe to re-run.

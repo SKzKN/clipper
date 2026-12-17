@@ -15,7 +15,7 @@ export const SERVER_AI_NAME = 'DeepSeek';
 // quality for its cost in our tests (see runs.html). A step lists its models in order: the first is used, the
 // next ones are fallbacks if it fails or returns nothing usable.
 //
-// Zhorts One, from the 13 Dec 2026 test on a 62 s talking-head clip (credits per run at the 10× margin of the time; now ×1.5):
+// Zhorts One, from the 13 Dec 2026 test on a 62 s talking-head clip (credits per run at the 10× margin of the time; now ×3):
 //   polish   DeepSeek      0.2  restores sentences and names; nothing cheaper is needed for this
 //   vision   GPT-6 Luna    0.3  the only one that noticed the microphone; within 0.03 of the cheapest
 //   edit     DeepSeek      0.5  most reliable cutter; Luna barely cut (2.6), Gemma dropped the key line (3.7), Sol was as good at 34
