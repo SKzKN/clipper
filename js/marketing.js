@@ -608,12 +608,12 @@ export function mountPricing(root) {
 
   const load = async () => {
     const back = new URLSearchParams(location.hash.split('?')[1] || '').get('billing'); // returning from Stripe
-    if (back) history.replaceState(null, '', '#/pricing');
     const { open, plans } = await billing('plans');
     if (gone || !open) return;
     if (back && user()) await billing('sync').catch(() => {}); // don't wait for the webhook
     if (user()) await refreshCredits();
     if (gone) return;
+    if (back) history.replaceState(null, '', '#/pricing'); // only now: the page is mounted twice while signing in, and the second one needs it too
     offer = plans;
     $('#plans-tax', root).hidden = false;
     $('#plans-lead', root).textContent = 'Start for free. Upgrade when you need more AI credits, and cancel any time.';
