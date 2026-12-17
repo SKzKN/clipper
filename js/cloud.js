@@ -2,7 +2,7 @@
 // Projects stay cached in localStorage (fast, works offline); when signed in, every save is
 // also pushed to the `projects` table and imported clips to the private `media` bucket.
 import { SUPABASE_URL, SUPABASE_ANON_KEY, BILLING } from './config.js';
-import { cloudHooks, allLocalProjects, loadProject, putLocalProject, saveProjectNow, deleteProject } from './store.js';
+import { S, cloudHooks, allLocalProjects, loadProject, putLocalProject, saveProjectNow, deleteProject, mediaStore } from './store.js';
 import { toast } from './util.js';
 
 export const cloudEnabled = !!(SUPABASE_URL && SUPABASE_ANON_KEY);
@@ -120,14 +120,50 @@ export async function signInWithGoogle() {
   const { error } = await auth().signInWithOAuth({ provider: 'google', options: { redirectTo: redirectURL() } });
   if (error) throw error;
 }
+// Returns how many projects keep something on this device because it isn't in the account.
 export async function signOut() {
   const uid = user()?.id;
+  if (S.project && (!S.project.owner || S.project.owner === uid)) saveProjectNow(S.project); // an edit still waiting to be saved
+  const safe = uid ? await inAccount(uid) : null; // asked before the session ends: afterwards the account can't be read
   await sb?.auth.signOut();
   session = null;
   credits = null; emitCredits();
-  // Don't leave someone's projects behind on a shared computer: they live in the cloud.
-  for (const x of allLocalProjects()) if (x.owner && x.owner === uid) deleteProject(x.id, { local: true });
+  // Don't leave someone's projects behind on a shared computer: they live in the cloud. But what never reached the
+  // cloud (a clip too big to upload, an edit that couldn't be saved there) stays here, so nothing is ever lost.
+  // It is still hidden from anyone else who logs in on this computer, and is back when this person logs in again.
+  let kept = 0;
+  for (const x of allLocalProjects()) {
+    if (!x.owner || x.owner !== uid) continue;
+    const p = loadProject(x.id); if (!p) continue;
+    const saved = !!safe?.projects && (safe.projects.get(p.id) || 0) >= (p.updatedAt || 0) - 1000;
+    const here = new Set();
+    for (const m of p.media) if (!safe?.files?.has(m.id) && await mediaStore.get(m.id)) here.add(m.id);
+    if (saved) deleteProject(p.id, { local: true, keep: here });
+    if (!saved || here.size) kept++;
+  }
   emit();
+  return { kept };
+}
+// What this person's account holds right now: project id -> time saved, and the clip files. null where it can't be read.
+async function inAccount(uid) {
+  await Promise.all(Object.keys(pending).map(id => { clearTimeout(pushTimers[id]); return upload(pending[id], uid); })); // edits still queued go up first
+  const out = { projects: null, files: null };
+  try {
+    const { data, error } = await sb.from('projects').select('id, updated_at');
+    if (error) throw error;
+    out.projects = new Map(data.map(r => [r.id, new Date(r.updated_at).getTime()]));
+  } catch (e) { console.warn('could not read the projects in the account', e); }
+  try {
+    const files = new Set();
+    for (let offset = 0; ; offset += 1000) {
+      const { data, error } = await sb.storage.from('media').list(uid, { limit: 1000, offset });
+      if (error) throw error;
+      data.forEach(o => files.add(o.name));
+      if (data.length < 1000) break;
+    }
+    out.files = files;
+  } catch (e) { console.warn('could not read the clips in the account', e); }
+  return out;
 }
 export function rememberAfterLogin(hash) { localStorage.setItem(AFTER_LOGIN, hash); }
 function takeAfterLogin() { const h = localStorage.getItem(AFTER_LOGIN); localStorage.removeItem(AFTER_LOGIN); return h; }
@@ -168,15 +204,18 @@ async function afterSignIn() {
   } catch (e) { syncError('sync on sign-in failed', e); }
 }
 
-const pushTimers = {}, deleted = new Set();
+const pushTimers = {}, pending = {}, deleted = new Set();
 function push(p) {
   const uid = user()?.id;
   if (!sb || !uid || (p.owner && p.owner !== uid) || deleted.has(p.id)) return;
   clearTimeout(pushTimers[p.id]);
-  pushTimers[p.id] = setTimeout(async () => {
-    const { error } = await sb.from('projects').upsert({ id: p.id, user_id: uid, name: p.name, data: p, thumb: p.thumb || null, updated_at: new Date(p.updatedAt || Date.now()).toISOString() });
-    if (error) syncError('save failed', error);
-  }, 1200);
+  pending[p.id] = p;
+  pushTimers[p.id] = setTimeout(() => upload(p, uid), 1200);
+}
+async function upload(p, uid) {
+  delete pending[p.id];
+  const { error } = await sb.from('projects').upsert({ id: p.id, user_id: uid, name: p.name, data: p, thumb: p.thumb || null, updated_at: new Date(p.updatedAt || Date.now()).toISOString() });
+  if (error) syncError('save failed', error);
 }
 
 const BRANDS_FILE = 'brands.json';
