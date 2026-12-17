@@ -1,7 +1,7 @@
 // Accounts and cloud sync via Supabase.
 // Projects stay cached in localStorage (fast, works offline); when signed in, every save is
 // also pushed to the `projects` table and imported clips to the private `media` bucket.
-import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
+import { SUPABASE_URL, SUPABASE_ANON_KEY, BILLING } from './config.js';
 import { cloudHooks, allLocalProjects, loadProject, putLocalProject, saveProjectNow, deleteProject } from './store.js';
 import { toast } from './util.js';
 
@@ -275,6 +275,18 @@ export async function handoffMedia(owner, id) {
   const { data, error } = await sb.storage.from('media').download(mediaPath(owner, id));
   if (error) throw error;
   return data;
+}
+
+// ---------------------------------------------------------------- paid plans (supabase/functions/billing)
+export const billingEnabled = cloudEnabled && (BILLING || location.hostname === 'localhost');
+// action: plans → { open, plans } · checkout {plan} / portal → { url } to go to · sync → { subscribed }
+export async function billing(action, extra = {}) {
+  if (!sb) throw new Error(CLOUD_DOWN);
+  const { data, error } = await sb.functions.invoke('billing', { body: { action, ...extra } });
+  if (!error) return data;
+  let msg = 'Payments are having a problem right now. Try again in a moment.';
+  try { msg = (await error.context.json()).error || msg; } catch {}
+  throw new Error(msg);
 }
 
 // ---------------------------------------------------------------- AI through the server

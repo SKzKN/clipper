@@ -3,7 +3,7 @@ import { LOGO_SVG, WORDMARK, esc, toast, $ } from './util.js';
 import { newProject, saveProjectNow, importFile, STYLES, useBrand } from './store.js';
 import { brandPillHTML, bindBrandPill, pickedBrand } from './brand-ui.js';
 import { I, dropdown } from './ui.js';
-import { cloudEnabled, user, signOut, creditsNow, refreshCredits, fmtCredits } from './cloud.js';
+import { cloudEnabled, user, signOut, creditsNow, refreshCredits, fmtCredits, billingEnabled, billing } from './cloud.js';
 import { Engine } from './engine.js';
 import { localPlan, applyOps } from './ai.js';
 
@@ -518,8 +518,8 @@ export function mountEditors(root) {
 
 // ================================================================== #/pricing
 // Only what the app really does today. Every plan has the same editor; plans differ by AI credits (credit_plans in
-// supabase/migrations/0002_credits.sql). Paid plans can't be bought yet, so they say so
-// and show no price.
+// supabase/migrations/0002_credits.sql). Prices come from Stripe (supabase/functions/billing); until paid plans are open
+// the page says "Coming soon" and shows no price.
 const PLANS = [
   { key: 'free', name: 'Free', blurb: 'Try vibe editing on your own videos.', cta: 'Start for free', feats: ['100 AI credits per month', 'Everything in the editor, below'] },
   { key: 'creator', name: 'Creator', blurb: 'For YouTubers turning videos into Shorts every week.', soon: true, feats: ['1,500 AI credits per month', 'Everything in Free'] },
@@ -537,13 +537,16 @@ const INCLUDED = [
   'Hand projects to a client with a link',
 ];
 
+const WHEN = 'When can I upgrade?';
+const money = p => new Intl.NumberFormat('en-US', { style: 'currency', currency: p.currency, minimumFractionDigits: p.amount % 100 ? 2 : 0 }).format(p.amount / 100);
+
 export function mountPricing(root) {
   root.innerHTML = `
   <div class="landing z">
     ${headerHTML('pricing')}
     <header class="z-hero pr">
       <h1 class="z-h1">Pricing</h1>
-      <p class="z-lead">Start for free. Paid plans with more AI credits are coming soon.</p>
+      <p class="z-lead" id="plans-lead">Start for free. Paid plans with more AI credits are coming soon.</p>
     </header>
     <section class="z-wrap"><div class="z-plans" id="plans"></div></section>
 
@@ -556,7 +559,7 @@ export function mountPricing(root) {
       ${faqHTML('Billing questions', [
         ['What are AI credits?', 'Every time the AI edits your video it uses a few credits, depending on how much it reads and writes. A typical edit costs 1–3 credits, and writing a whole new script costs a bit more. You can see the cost under each reply. The built-in editor (no AI) is always free.'],
         ['What happens when I run out of credits?', 'Editing keeps working with the built-in engine, and you can still change anything by hand in Studio. Your monthly credits refill on the 1st.'],
-        ['When can I upgrade?', 'Paid plans aren’t open yet. Everyone is on Free for now. We’ll show the prices here when they open.'],
+        [WHEN, 'Paid plans aren’t open yet. Everyone is on Free for now. We’ll show the prices here when they open.'],
         ['Can I use my own Claude API key?', 'Yes. Add it under Settings in the editor. Your key is stored only in your browser and sent straight to Anthropic.'],
         ['What happens to unused credits?', 'Monthly credits reset at the start of each month and don’t roll over.'],
       ])}
@@ -571,10 +574,60 @@ export function mountPricing(root) {
   </div>`;
 
   bindHeader(root);
-  $('#plans', root).innerHTML = PLANS.map((p, i) => `<div class="z-plan z-sweep" style="animation-delay:${[-5, 0, -9, -2][i]}s">
+  let offer = null;   // { plan: { amount, currency } } once paid plans are open for this visitor
+  let busy = '';      // the plan (or 'portal') whose Stripe page is being opened
+  let gone = false;
+  const button = p => {
+    const c = user() && creditsNow(), sub = c?.subscription;
+    if (p.key === 'free') return c?.plan && c.plan !== 'free' ? '' : `<a class="zb md full primary" href="${user() ? '#/' : '#/login'}">${p.cta}</a>`;
+    if (!offer?.[p.key]) return '<span class="zb md full soon" aria-disabled="true">Coming soon</span>';
+    const mine = sub && c.plan === p.key;
+    const label = busy === p.key ? 'Opening Stripe…' : mine ? 'Manage billing' : sub ? `Switch to ${p.name}` : `Get ${p.name}`;
+    return `<button type="button" class="zb md full${mine ? '' : ' primary'}" data-plan="${p.key}"${busy ? ' disabled' : ''}>${label}</button>`;
+  };
+  const note = p => {
+    const c = user() && creditsNow();
+    if (!c?.subscription || c.plan !== p.key) return '';
+    if (c.subscription.status === 'past_due') return '<span class="renews warn">Your last payment didn’t go through. Update your card under Manage billing.</span>';
+    return `<span class="renews">Your plan · ${c.subscription.ends ? 'ends' : 'renews'} ${esc(c.resets_on)}</span>`;
+  };
+  const render = () => {
+    if (gone) return;
+    $('#plans', root).innerHTML = PLANS.map((p, i) => `<div class="z-plan z-sweep" style="animation-delay:${[-5, 0, -9, -2][i]}s">
         <div><h2>${p.name}</h2><p class="blurb">${p.blurb}</p></div>
-        ${p.soon ? '<span class="zb md full soon" aria-disabled="true">Coming soon</span>' : `<a class="zb md full primary" href="#/login">${p.cta}</a>`}
+        ${offer ? `<div class="price">${offer[p.key] ? `<b>${money(offer[p.key])}</b> a month` : p.key === 'free' ? '<b>$0</b>' : '&nbsp;'}${note(p)}</div>` : ''}
+        ${button(p)}
         <ul>${p.feats.map(f => `<li>${check}<span>${f}</span></li>`).join('')}</ul>
       </div>`).join('');
-  return () => {};
+  };
+  render();
+  if (!billingEnabled) return () => {};
+
+  const load = async () => {
+    const back = new URLSearchParams(location.hash.split('?')[1] || '').get('billing'); // returning from Stripe
+    if (back) history.replaceState(null, '', '#/pricing');
+    const { open, plans } = await billing('plans');
+    if (gone || !open) return;
+    if (back && user()) await billing('sync').catch(() => {}); // don't wait for the webhook
+    if (user()) await refreshCredits();
+    if (gone) return;
+    offer = plans;
+    $('#plans-lead', root).textContent = 'Start for free. Upgrade when you need more AI credits, and cancel any time.';
+    root.querySelectorAll('.z-faq details, details').forEach(d => { if (d.querySelector('summary')?.textContent.trim().startsWith(WHEN)) d.remove(); });
+    render();
+    if (back === 'paid') creditsNow()?.subscription ? toast(`You’re on ${creditsNow().plan_name} now. Your credits are ready.`, 'ok', 5000) : toast('Stripe is still confirming your payment. Your credits will show up here in a minute.', 'info', 6000);
+  };
+  load().catch(e => console.warn('billing', e.message));
+  root.addEventListener('click', async e => {
+    const b = e.target.closest('[data-plan]'); if (!b || busy || gone) return;
+    if (!user()) { location.hash = '#/login'; return; }
+    busy = b.dataset.plan; render();
+    try {
+      const { url } = await billing(creditsNow()?.subscription ? 'portal' : 'checkout', { plan: b.dataset.plan });
+      location.href = url;
+    } catch (err) { busy = ''; render(); toast(err.message, 'error', 5000); }
+  });
+  const shown = e => { if (e.persisted) { busy = ''; render(); } }; // back button from Stripe
+  addEventListener('pageshow', shown);
+  return () => { gone = true; removeEventListener('pageshow', shown); };
 }
