@@ -279,8 +279,9 @@ export function drawTitle(ctx, W, H, c, lt, p) {
 export function drawCaption(ctx, W, H, c, lt, p, pos = {}) {
   const style = p.settings.captions?.style || 'bold';
   if (style === 'block') {
-    const T = themeFor(p, STYLES[p.settings.style]);
+    const T = themeFor(p, STYLES[p.settings.style]); if (pos.fade === 0) return; ctx.save(); ctx.globalAlpha *= pos.fade ?? 1;
     const b = T?.cap?.shape === 'glow' ? drawGlowCaption(ctx, W, H, c.text?.content, lt, T, p.settings.keywords, { ...pos, capY: c.text?.y ?? pos.capY }) : drawBlockCaption(ctx, W, H, c.text?.content, lt, T, { ...pos, keywords: p.settings.keywords, capY: c.text?.y ?? pos.capY });
+    ctx.restore();
     if (b) hit('caption', c, b.x, b.y, b.w, b.h, c.text?.content || '');
     return;
   }
@@ -734,6 +735,7 @@ export class Engine {
           // not decoded yet: hold the last frame shown on this track rather than flashing black
           const held = this._held?.[c.trackId];
           if (held && held.readyState >= 2) put(held, held.videoWidth, held.videoHeight);
+          else if (this.poster(media)?.naturalWidth) { const im = this.poster(media); put(im, im.naturalWidth, im.naturalHeight); } // the clip's own still until it has loaded
           else if (B) put(null);
           else if (T) drawDesignFootage(lc, W, H, T, (x, y, bw, bh) => { lc.fillStyle = '#111'; lc.fillRect(x, y, bw, bh); }, lt);
           else { lc.fillStyle = '#111'; lc.fillRect(0, 0, W, H); }
@@ -782,6 +784,13 @@ export class Engine {
     }
     ctx.restore();
   }
+  poster(media) {
+    if (!media?.thumb) return null; const all = (this._posters ||= {}); let im = all[media.id];
+    if (!im || im._of !== media.thumb) { im = all[media.id] = new Image(); im._of = media.thumb; im.src = media.thumb; }
+    return im;
+  }
+  // resolves once every clip of this project has its still at hand
+  posters() { return Promise.all((this.p?.media || []).filter(m => m.type === 'video').map(m => this.poster(m)?.decode?.().catch(() => {}))); }
   still(t, w = 270) {
     const { w: W0, h: H0 } = canvasSize(this.p);
     const c = document.createElement('canvas'); c.width = w; c.height = Math.round((w * H0) / W0);

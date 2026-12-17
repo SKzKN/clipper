@@ -31,6 +31,8 @@ export function boardAt(clips, t, print) {
   }
   k = easeInOut(clamp(k, 0, 1));
   const A = CAPS[from], Z = CAPS[to], cap = { capY: lerp(A.capY, Z.capY, k), capX: lerp(A.capX, Z.capX, k), capW: lerp(A.capW, Z.capW, k), wrap: to === 'picture' ? k > 0.5 : from === 'picture' && k < 0.5 };
+  // on paper the print is carried across the caption's place, so the caption steps aside and comes back at the far end
+  if (print && k < 1 && from !== to && (from === 'picture' || to === 'picture')) Object.assign(cap, CAPS[k < 0.5 ? from : to], { wrap: !!CAPS[k < 0.5 ? from : to].wrap, fade: clamp(Math.abs(k - 0.5) * 5 - 1.5, 0, 1) });
   return { frame: mixR(FRAME[from], FRAME[to], k), cap, mode: to, k, pip: (from === 'picture' ? 1 - k : 0) + (to === 'picture' ? k : 0) };
 }
 const px = (r, W, H) => R(r.x * W, r.y * H, r.w * W, r.h * H);

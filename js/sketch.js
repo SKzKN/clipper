@@ -18,6 +18,7 @@ function placeAt(part, t) {
 export function drawSketch(ctx, b, q, T, u, t) {
   const [vw, vh] = q.view || [900, 600], s = Math.min(b.w / vw, b.h / vh);
   ctx.save(); ctx.translate(b.x + (b.w - vw * s) / 2, b.y + (b.h - vh * s) / 2); ctx.scale(s, s); ctx.lineCap = ctx.lineJoin = 'round';
+  if (q.clip) { ctx.beginPath(); ctx.rect(0, 0, vw, vh); ctx.clip(); } // for a scene that runs on past its edges, like a sea
   for (const p of q.parts || []) {
     const lt = t - (p.at || 0); if (lt <= 0) continue;
     const gone = p.out != null ? clamp((p.out - t) / 0.25, 0, 1) : 1; if (gone <= 0) continue;
