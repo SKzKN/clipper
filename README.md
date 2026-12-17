@@ -54,7 +54,7 @@ Login, cloud projects and the server-side AI editor run on Supabase. The connect
 Setup for a new Supabase project:
 1. Run `supabase/migrations/0001_zhorts.sql`, then `0002_credits.sql`, in the SQL Editor.
 2. Authentication → URL Configuration: Site URL = where the site lives; add `<site>/**` to Redirect URLs (and `http://localhost:5178/**` for local work).
-3. Edge Functions: deploy `supabase/functions/ai`, turn off "Verify JWT with legacy secret", add the secret `DEEPSEEK_API_KEY`. Optional: `DEEPSEEK_MODEL` (default `deepseek-flash`), `CREDIT_MARGIN` (default 15), or `AI_PROVIDER=anthropic` + `ANTHROPIC_API_KEY` + `ANTHROPIC_INPUT_USD_PER_M` / `ANTHROPIC_OUTPUT_USD_PER_M` to use Claude instead (then set `SERVER_AI_NAME` in `js/config.js`).
+3. Edge Functions: deploy `supabase/functions/ai`, turn off "Verify JWT with legacy secret", add the secret `DEEPSEEK_API_KEY`. Optional: `DEEPSEEK_MODEL` (default `deepseek-flash`), `CREDIT_MARGIN` (default 30), or `AI_PROVIDER=anthropic` + `ANTHROPIC_API_KEY` + `ANTHROPIC_INPUT_USD_PER_M` / `ANTHROPIC_OUTPUT_USD_PER_M` to use Claude instead (then set `SERVER_AI_NAME` in `js/config.js`).
 4. Put the project URL and publishable key in `js/config.js`.
 5. For Google sign-in: add the Google provider in Authentication → Sign In / Providers, then set `GOOGLE_SIGN_IN = true`.
 
@@ -62,9 +62,9 @@ Supabase's built-in email sender only allows a few sign-in emails per hour. Befo
 
 ### AI credits
 
-Every AI edit is billed at its real API cost × `CREDIT_MARGIN` (15). **1 credit = $0.01 to the user = $0.00067 of API cost.** A typical DeepSeek edit is 2–5 credits. `js/transcribe.js` estimates with the same margin.
+Every AI edit is billed at its real API cost × `CREDIT_MARGIN` (30). **1 credit = $0.01 to the user = $0.00033 of API cost.** A typical DeepSeek edit is 3–9 credits. `js/transcribe.js` estimates with the same margin.
 
-- Plans (`credit_plans`): Free 100, Creator 2,500 ($25), Pro 4,500 ($40) credits a month. A subscriber who uses every credit leaves a 15× margin on Creator and 13.3× on Pro (on the price before tax and Stripe's fees). Monthly credits reset on the 1st; extra credits never expire.
+- Plans (`credit_plans`): Free 100, Creator 2,500 ($25), Pro 4,500 ($40) credits a month. A subscriber who uses every credit leaves a 30× margin on Creator and 26.7× on Pro (on the price before tax and Stripe's fees). Monthly credits reset on the 1st; extra credits never expire.
 - Before each call the server puts the worst-case cost on hold (at most the whole balance, which also stops parallel requests from overspending). Afterwards it charges what DeepSeek actually reported (cache hits, misses, output, peak/off-peak price) and refunds the rest. A failed call costs nothing.
 - Every charge is in `credit_ledger` with tokens, model and API cost. To see your real margin: `select sum(-credits) / 100 as revenue_usd, sum(api_cost_usd) as api_cost_usd from credit_ledger where kind = 'spend';`
 - Grant credits or change a plan from the SQL Editor (until payments are connected):
@@ -84,7 +84,7 @@ Creator and Pro are sold as monthly subscriptions through Stripe Checkout with *
 Setup, the same in a Stripe sandbox and the live account:
 1. Turn on Managed Payments. Create products **Zhorts Creator** and **Zhorts Pro** (category: SaaS, business use), each with a monthly price in USD, **tax not included** (Stripe adds VAT or sales tax at checkout), and the lookup key `zhorts_creator_monthly` / `zhorts_pro_monthly`. To change a price, add a new one to the same product and move the lookup key to it; the page shows Stripe's price. Then swap the old price for the new one in the customer portal's list of plans (step 2), and update the credits in the product's description.
 2. Customer portal settings: cancel at the end of the period; customers can switch between the two plans; increases apply immediately and charge the **full difference** (an upgrade gives the full difference in credits), decreases apply at the end of the period. Turn **Pause** off (Stripe has it on by default; Zhorts doesn't handle paused plans).
-3. Run `0004_billing.sql` and `0005_plans_15x.sql`. Deploy `supabase/functions/billing` with "Verify JWT with legacy secret" off.
+3. Run `0004_billing.sql` and `0005_plans.sql`. Deploy `supabase/functions/billing` with "Verify JWT with legacy secret" off.
 4. Webhook endpoint `https://<project>.supabase.co/functions/v1/billing` with the events `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.paid`, `invoice.payment_failed`.
 5. Secrets: `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, and while the key is a test key `BILLING_TESTERS` (emails). Test cards unlock real credits, so with a test key only those accounts can check out.
 
@@ -112,7 +112,7 @@ that client's next videos (`use_style`); Pioneerlands' own look is the built-in 
 Uploaded video and audio clips are transcribed automatically (`js/transcribe.js`), so captions follow what's said and the AI can cut by the words (`clip_ranges` op).
 
 - The audio is split at pauses into phrase-sized segments (~1–12 s) so every phrase has its own timestamps.
-- **DeepSeek** (`POST /v1/tools/asr`, through the `ai` function with header `x-zhorts-action: transcribe`) when signed in, the language is one DeepSeek supports, and the user has enough credits. Billed per started second at `DEEPSEEK_ASR_USD_PER_HOUR` (default $0.116/h) × 10, about 2 credits per minute of speech. Ledger rows have model `deepseek-asr` and `input_tokens` = seconds of audio.
+- **DeepSeek** (`POST /v1/tools/asr`, through the `ai` function with header `x-zhorts-action: transcribe`) when signed in, the language is one DeepSeek supports, and the user has enough credits. Billed per started second at `DEEPSEEK_ASR_USD_PER_HOUR` (default $0.116/h) × `CREDIT_MARGIN`, about 6 credits per minute of speech. Ledger rows have model `deepseek-asr` and `input_tokens` = seconds of audio.
 - **Whisper in the browser** (`js/whisper-worker.js`, transformers.js + `onnx-community/whisper-small`, ~250 MB downloaded once and cached) for everything else, including Estonian, and when signed out or out of credits. Free, nothing leaves the device.
 - The language picker next to each clip re-transcribes it.
 

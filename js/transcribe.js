@@ -16,7 +16,7 @@ export const SPEECH_LANGS = {
 const DEEPSEEK_LANGS = new Set(['zh', 'yue', 'en', 'ja', 'ko', 'de', 'fr', 'es', 'pt', 'it', 'ru', 'ar', 'hi', 'id', 'vi', 'th', 'tr', 'ms', 'fil', 'pl', 'hu']);
 const WHISPER_MODEL = 'onnx-community/whisper-small';
 export const WHISPER_DOWNLOAD_MB = 250;
-const DEEPSEEK_CREDITS_PER_MIN = 0.116 / 60 * 15 * 100; // list price × 15 margin (CREDIT_MARGIN), in credits
+const DEEPSEEK_CREDITS_PER_MIN = 0.116 / 60 * 30 * 100; // list price × 30 margin (CREDIT_MARGIN), in credits
 const SR = 16000;
 
 export function engineFor(lang, seconds) {
