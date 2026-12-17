@@ -71,6 +71,25 @@ Every AI edit is billed at its real API cost × `CREDIT_MARGIN` (10). **1 credit
   `select admin_grant_credits('person@example.com', 500, 'welcome');` · `select admin_set_plan('person@example.com', 'creator');`
 - DeepSeek prices live in `supabase/functions/ai/index.ts` (`DEEPSEEK_PRICES`). Update them there if DeepSeek changes its prices.
 
+### Paid plans (Stripe)
+
+Creator and Pro are sold as monthly subscriptions through Stripe Checkout with **Managed Payments**: Stripe is the seller, so it collects and files VAT and handles disputes. Subscribers' credits refill when a billing period is paid, not on the 1st.
+
+| Piece | Where |
+|---|---|
+| Tables, credit rules | `supabase/migrations/0004_billing.sql` (check it with `supabase/tests/billing.sql`, which undoes itself) |
+| Checkout, customer portal, webhook | `supabase/functions/billing` (JWT verification off) |
+| Buttons and prices | `#/pricing`, switched on for everyone by `BILLING` in `js/config.js` (always on for localhost) |
+
+Setup, the same in a Stripe sandbox and the live account:
+1. Turn on Managed Payments. Create products **Zhorts Creator** and **Zhorts Pro** (category: SaaS, business use), each with a monthly price with tax included and the lookup key `zhorts_creator_monthly` / `zhorts_pro_monthly`. To change a price, add a new one to the same product and move the lookup key to it; the page shows Stripe's price.
+2. Customer portal settings: cancel at the end of the period; customers can switch between the two plans; increases apply immediately and charge the **full difference** (an upgrade gives the full difference in credits), decreases apply at the end of the period. Turn **Pause** off (Stripe has it on by default; Zhorts doesn't handle paused plans).
+3. Run `0004_billing.sql`. Deploy `supabase/functions/billing` with "Verify JWT with legacy secret" off.
+4. Webhook endpoint `https://<project>.supabase.co/functions/v1/billing` with the events `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.paid`, `invoice.payment_failed`.
+5. Secrets: `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, and while the key is a test key `BILLING_TESTERS` (emails). Test cards unlock real credits, so with a test key only those accounts can check out.
+
+Before deleting a subscriber's account, cancel their subscription in Stripe.
+
 ### Editorial graphics and the editing playbook
 The AI keeps a speaker's footage on screen and layers motion graphics over it instead of replacing it with slides
 (`js/graphics.js`, op `graphics`): footage pages (window + one serif take + mono source/date label), statements,

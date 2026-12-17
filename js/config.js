@@ -60,5 +60,9 @@ export function routeFor(editorId, step) {
 // Turn on once the Google provider is configured in Supabase → Authentication → Providers.
 export const GOOGLE_SIGN_IN = false;
 
+// Paid plans (supabase/functions/billing). While false they are only offered on localhost, for testing; people on the
+// live site see "Coming soon". Turn on once the function runs with a live Stripe key.
+export const BILLING = false;
+
 // Where people write about their data, account deletion or the Terms. Shown on #/privacy and #/terms; empty = not shown yet.
 export const CONTACT_EMAIL = 'info.reydan@gmail.com';

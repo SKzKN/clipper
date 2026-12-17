@@ -1,7 +1,7 @@
 // #/privacy and #/terms. Plain descriptions of what Zhorts really does with data, kept next to the code that does it:
 // update these when a new service or data flow is added. Not legal advice; have them reviewed before launch.
 import { esc } from './util.js';
-import { CONTACT_EMAIL } from './config.js';
+import { CONTACT_EMAIL, BILLING } from './config.js';
 import { headerHTML, footerHTML, bindHeader } from './marketing.js';
 
 const UPDATED = '15 December 2026';
@@ -30,7 +30,8 @@ const PRIVACY = () => `
     <li><b>DeepSeek</b> receives the text of an AI edit (your prompt, scripts, captions and project details) and, for transcription, short audio segments from your clips.</li>
     <li><b>OpenRouter</b> passes some AI steps to other model providers (such as OpenAI, Alibaba Qwen, Google and Meta), depending on the model chosen. For the step that looks at your footage, a few still frames from your clips are sent.</li>
     <li><b>Anthropic</b> receives your project details only if you add your own Claude API key, and then directly from your browser.</li>
-    <li><b>Google Fonts</b> serves the site's fonts, and <b>YouTube</b> provides a video's title and thumbnail when you paste a YouTube link. Both see your IP address when your browser loads them.</li>
+    ${BILLING ? `<li><b>Stripe</b> and its company <b>Link</b> sell our paid plans and process the payments. They receive your email address and the payment and billing details you enter at checkout. We see your plan and payment status, never your card number.</li>
+    ` : ''}<li><b>Google Fonts</b> serves the site's fonts, and <b>YouTube</b> provides a video's title and thumbnail when you paste a YouTube link. Both see your IP address when your browser loads them.</li>
   </ul>
   <p>These providers process data to run Zhorts for you. Their own privacy policies apply to how they handle it.</p>
 
@@ -62,7 +63,8 @@ const TERMS = () => `
   <p>Edits, scripts, captions and graphics made by AI can be wrong or unexpected. Check your video before you publish it; you are responsible for what you post.</p>
 
   <h2>Credits and plans</h2>
-  <p>AI edits use credits. Free accounts get a monthly allowance that resets each month and doesn't roll over. Credits have no cash value and can't be transferred. Paid plans aren't available yet; when they are, their prices and terms will be shown before you pay.</p>
+  <p>AI edits use credits. Free accounts get a monthly allowance that resets each month and doesn't roll over. Credits have no cash value and can't be transferred.${BILLING ? '' : " Paid plans aren't available yet; when they are, their prices and terms will be shown before you pay."}</p>
+  ${BILLING ? `<p>Paid plans are monthly subscriptions sold through Link, a Stripe company, which is the seller shown at checkout. They renew every month until you cancel. You can cancel at any time under Manage billing on the <a href="#/pricing">Pricing page</a>; you keep the plan until the end of the period you paid for, and then go back to Free. A paid plan's monthly credits refill when it renews and don't roll over. Nothing here limits your right to withdraw from or cancel a purchase under consumer law.</p>` : ''}
 
   <h2>Fair use</h2>
   <p>Don't try to break, overload or get around the limits of the service, use the AI for things unrelated to editing your videos, or create accounts in bulk. We may suspend accounts that do.</p>

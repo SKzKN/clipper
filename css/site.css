@@ -318,6 +318,10 @@
 .z-plan .tag { position: absolute; top: -13px; left: 22px; padding: 4px 10px; border-radius: 999px; background: var(--z-text); font-size: 12.5px; font-weight: 700; color: #0b0b0d; }
 .z-plan h2 { font-size: 26px; font-weight: 700; letter-spacing: -.015em; margin-bottom: 8px; }
 .z-plan .blurb { min-height: 42px; font-size: 14px; line-height: 1.5; color: var(--z-muted); }
+.z-plan .price { min-height: 42px; line-height: 42px; font-size: 15px; color: var(--z-muted); }
+.z-plan .price b { font-size: 34px; font-weight: 700; letter-spacing: -.02em; color: var(--z-text); }
+.z-plan .renews { line-height: 1.5; display: block; margin-top: 4px; font-size: 13px; color: var(--z-muted); }
+.z-plan .renews.warn { color: #ffb4a8; }
 .z-plan ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 10px; font-size: 14px; line-height: 1.5; color: #d4d4d8; }
 .z-plan li { display: flex; align-items: flex-start; gap: 10px; }
 .z-plan li svg { flex: none; width: 16px; height: 16px; margin-top: 3px; color: var(--z-muted); }
