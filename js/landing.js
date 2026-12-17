@@ -169,10 +169,12 @@ ${signedIn ? '' : '<div class="z-glow" aria-hidden="true"></div>'}
     if (st) p.settings.style = st;
     useBrand(p, pickedBrand(), st);
     go.disabled = true;
+    if (picked && files.some(f => f.type.startsWith('video/'))) p.settings.template = picked.title;
     const ids = [];
     for (const f of files) { try { ids.push((await importFile(p, f)).id); } catch (e) { toast(e.message, 'error'); } }
     // With a template attached: its own brief when nothing is typed, otherwise the user's idea built on the template.
-    let prompt = picked ? (text ? `${text}\n\nBuild it on the “${picked.title}” template: same look, format and structure as “${picked.prompt}”.` : picked.prompt) : text || 'Make a short from my clips';
+    const clips = files.some(f => f.type.startsWith('video/')); // with clips attached a template is a look, never a script that replaces them
+    let prompt = picked && clips ? `${text || 'Make an engaging short from my clip.'}\n\nMy clip is the video: keep me on screen and cut it. I picked the “${picked.title}” template for its look, and the project is already set to it (current_style): keep that style, and make moving infographics and b-roll about what I say in it.` : picked ? (text ? `${text}\n\nBuild it on the “${picked.title}” template: same look, format and structure as “${picked.prompt}”.` : picked.prompt) : text || 'Make a short from my clips';
     if (st && !new RegExp(STYLES[st].name, 'i').test(prompt)) prompt += ` (${STYLES[st].name.toLowerCase()} style)`;
     saveProjectNow(p);
     localStorage.setItem('zhorts.pending.' + p.id, JSON.stringify({ text: prompt, attachments: ids }));

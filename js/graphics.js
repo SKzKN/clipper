@@ -8,9 +8,10 @@
 //              quote, name, role, data:[{label,value,hi?}], unit, unitPrefix, meta, number, url, button }
 // "*word*" (or "*two words*") in headline/quote/points marks the accent.
 import { clamp, easeOut, easeInOut, lerp } from './util.js';
-import { normalizeDesign, drawDesignGraphic } from './design.js';
+import { normalizeDesign, drawDesignGraphic, speaker, pageState } from './design.js';
+import { drawPicture } from './infographic.js';
 
-export const GRAPHIC_KINDS = ['page', 'statement', 'points', 'cards', 'stat', 'quote', 'article', 'chart', 'chapter', 'lower', 'cta', 'endcard'];
+export const GRAPHIC_KINDS = ['infographic', 'page', 'statement', 'points', 'cards', 'stat', 'quote', 'article', 'chart', 'chapter', 'lower', 'cta', 'endcard'];
 
 const SERIF = '"Source Serif 4", "Source Serif Pro", Georgia, serif';
 const SANS = '"IBM Plex Sans", Inter, "Helvetica Neue", sans-serif';
@@ -162,7 +163,7 @@ export const fontsReady = typeof document !== 'undefined' && document.fonts
 // ---------------------------------------------------------------- text helpers
 let UP = false; // headline case of the current theme
 let LT = 0;     // local time of the graphic being drawn (for items revealed in sync with speech)
-function accentSpans(s, up = false) {
+export function accentSpans(s, up = false) {
   const out = []; let on = false;
   for (const raw of String(s ?? '').split(/\s+/).filter(Boolean).map(x => (up && UP ? x.toUpperCase() : x))) {
     const starts = raw.startsWith('*'), ends = /\*[.,!?:;'"’)]*$/.test(raw);
@@ -172,8 +173,8 @@ function accentSpans(s, up = false) {
   }
   return out;
 }
-const plain = s => String(s ?? '').split(/\s+/).filter(Boolean).map(t => ({ t: t.replace(/\*/g, ''), acc: false }));
-function wrapWords(ctx, words, maxW) {
+export const plain = s => String(s ?? '').split(/\s+/).filter(Boolean).map(t => ({ t: t.replace(/\*/g, ''), acc: false }));
+export function wrapWords(ctx, words, maxW) {
   const lines = []; let cur = [], w = 0;
   const sp = ctx.measureText(' ').width;
   for (const x of words) {
@@ -185,19 +186,19 @@ function wrapWords(ctx, words, maxW) {
   return lines;
 }
 // the size at which the longest word still fits the width, so it never runs off the edge; leaves the font set to it
-function fitWord(ctx, words, maxW, size, face) {
+export function fitWord(ctx, words, maxW, size, face) {
   ctx.font = face(size); const widest = Math.max(0, ...words.map(x => ctx.measureText(x.t).width));
   if (widest > maxW) { size *= maxW / widest * 0.995; ctx.font = face(size); }
   return size;
 }
 // width of the 01, 02 … column: wide letters need more of it
 function numberCol(ctx, pts, ns, T, least) { ctx.font = `${T.hw} ${ns}px ${T.serif}`; return Math.max(ns * least, ...pts.map((_, i) => ctx.measureText(String(i + 1).padStart(2, '0')).width + ns * 0.3)); }
-function drawWords(ctx, line, x, y, col, acc) {
+export function drawWords(ctx, line, x, y, col, acc) {
   const sp = ctx.measureText(' ').width; let cx = x;
   ctx.textAlign = 'left';
   for (const w of line) { ctx.fillStyle = w.acc ? acc : col; ctx.fillText(w.t, cx, y); cx += ctx.measureText(w.t).width + sp; }
 }
-function spaced(ctx, text, x, y, spacing) { let cx = x; for (const ch of text) { ctx.fillText(ch, cx, y); cx += ctx.measureText(ch).width + spacing; } return cx - x - spacing; }
+export function spaced(ctx, text, x, y, spacing) { let cx = x; for (const ch of text) { ctx.fillText(ch, cx, y); cx += ctx.measureText(ch).width + spacing; } return cx - x - spacing; }
 function spacedWidth(ctx, text, spacing) { let w = 0; for (const ch of text) w += ctx.measureText(ch).width + spacing; return Math.max(0, w - spacing); }
 
 // ---------------------------------------------------------------- surfaces
@@ -231,7 +232,7 @@ export function paper(ctx, x, y, w, h, T, u, rail = false) {
 const rgbaSafe = (c, a) => (/^#[0-9a-f]{6}$/i.test(c) ? rgba(c, a) : c);
 // rectangle or rounded rectangle path
 export function rr(ctx, x, y, w, h, r) { ctx.beginPath(); if (r > 0) ctx.roundRect(x, y, w, h, Math.min(r, w / 2, h / 2)); else ctx.rect(x, y, w, h); }
-function framedCard(ctx, x, y, w, h, T, u, inset = true) {
+export function framedCard(ctx, x, y, w, h, T, u, inset = true) {
   const r = (T.r || 0) * u;
   ctx.save();
   ctx.shadowColor = T.shadow; ctx.shadowBlur = 40 * u; ctx.shadowOffsetY = 14 * u;
@@ -448,6 +449,7 @@ export function scaleToFit(ctx, g, box, T, u, maxH, maxUp = 1) {
 // opts: { under: canvas with the frame beneath (the speaker) or null, media: img/video for the page window,
 //         capsOn, hit(x, y, w, h) }. Returns { capY, capX, capW } so captions can move out of the way.
 export function drawGraphic(ctx, W, H, g, lt, d, T, opts = {}) {
+  if (g.kind === 'infographic' && g.draw) { UP = !!T.upper; LT = lt; return drawInfographic(ctx, W, H, g, lt, d, T, opts); }
   if (T.design && g.kind !== 'lower') { UP = false; LT = lt; return drawDesignGraphic(ctx, W, H, g, lt, d, T, opts); }
   const u = Math.min(W, H) / 1080, vertical = H > W;
   UP = !!T.upper; LT = lt;
@@ -515,6 +517,43 @@ export function drawGraphic(ctx, W, H, g, lt, d, T, opts = {}) {
   else cardIn(ctx, g, area, T, u, a, kind, vertical, opts.hit, !vertical && opts.capsOn);
   if (opts.capsOn) res.capY = capY;
   ctx.restore(); return res;
+}
+
+// A moving picture (js/infographic.js) with at most a label and one line of words above it. `full` fills the frame like
+// b-roll while the voice carries on, `split` sits under (or beside) the speaker, `overlay` is a card over the lower part.
+function drawInfographic(ctx, W, H, g, lt, d, T, opts) {
+  const u = Math.min(W, H) / 1080, tall = H > W, under = opts.under && T.design ? speaker(opts.under, T.design, W, H) : opts.under, layout = under ? g.layout || 'split' : 'full';
+  const k = opts.static ? 1 : easeInOut(clamp(lt / 0.45, 0, 1)) * (1 - easeInOut(clamp((lt - d + 0.35) / 0.35, 0, 1))), v = opts.static ? 1 : Math.min(clamp((lt - 0.2) / 0.3, 0, 1), clamp((d - lt) / 0.25, 0, 1)), t = Math.max(0, lt - 0.2);
+  const fill = (R, TT, side) => {
+    const small = contrast(hexOf(TT.muted) || TT.ink, TT.paper) >= 4 ? TT.muted : TT.ink; let y = R.y; const a = i => clamp((t - i * 0.12) / 0.35, 0, 1);
+    if (g.kicker) { const ks = 25 * u, kt = String(g.kicker).toUpperCase(); ctx.save(); ctx.globalAlpha *= a(0); ctx.font = `600 ${ks}px ${TT.mono}`; ctx.textBaseline = 'top'; ctx.fillStyle = TT.accent; ctx.fillRect(R.x, y + ks * 0.18, ks * 0.6, ks * 0.6); ctx.fillStyle = small; spaced(ctx, kt, R.x + ks, y, Math.min(ks * 0.16, Math.max(0, (R.w - ks - ctx.measureText(kt).width) / kt.length))); ctx.restore(); y += ks * 1.9; }
+    if (g.headline) {
+      const words = accentSpans(g.headline, true), face = z => `${TT.hw} ${z}px ${TT.serif}`; let fs = fitWord(ctx, words, R.w, (side ? 62 : 84) * u, face), ls = wrapWords(ctx, words, R.w);
+      for (let i = 0; i < 8 && ls.length > 2; i++) { fs *= 0.9; ctx.font = face(fs); ls = wrapWords(ctx, words, R.w); }
+      const q = a(1); ctx.save(); ctx.globalAlpha *= q; ctx.translate(0, (1 - easeOut(q)) * 18 * u); ctx.textBaseline = 'top'; ls.forEach((l, i) => drawWords(ctx, l, R.x, y + i * fs * 1.04, TT.ink, TT.accent)); ctx.restore(); y += ls.length * fs * 1.04 + 26 * u;
+    }
+    const meta = String(g.meta || g.source || '').replace(/\*/g, ''), ms = 23 * u, foot = meta ? ms * 1.9 : 0;
+    drawPicture(ctx, { x: R.x, y, w: R.w, h: R.y + R.h - y - foot }, g.draw, TT, u, t, d - 0.4, g.reveal?.map(x => (x == null ? null : Math.max(0.2, x - 0.2))));
+    if (meta) { ctx.save(); ctx.globalAlpha *= a(5); ctx.font = `500 ${ms}px ${TT.mono}`; ctx.textBaseline = 'top'; ctx.fillStyle = small; ctx.fillText(meta.toUpperCase(), R.x, R.y + R.h - ms, R.w); ctx.restore(); }
+  };
+  ctx.save();
+  if (layout === 'overlay') {
+    const P = tall ? { x: W * 0.05, y: H * 0.52, w: W * 0.9, h: H * 0.4 } : { x: W * 0.52, y: H * 0.1, w: W * 0.43, h: H * 0.8 }, p = 44 * u;
+    ctx.globalAlpha = k; ctx.translate(0, (1 - k) * 60 * u); framedCard(ctx, P.x, P.y, P.w, P.h, T, u); opts.hit?.(P.x, P.y, P.w, P.h);
+    const ink = contrast(T.ink, T.card) >= 4.5 ? T.ink : contrast('#111111', T.card) > 4.5 ? '#111111' : '#FFFFFF'; fill({ x: P.x + p, y: P.y + p, w: P.w - 2 * p, h: P.h - 2 * p }, { ...T, ink, paper: T.card, accent: readable(T.accent, T.card, 3), muted: mix(ink, T.card, 0.35) }, true);
+    ctx.restore(); return tall ? { capY: 0.48 } : { capX: 0.26, capW: 0.46 };
+  }
+  if (layout === 'split') {
+    const S = tall ? { x: 0, y: 0, w: W, h: lerp(H, H * 0.42, k) } : { x: 0, y: 0, w: lerp(W, W * 0.36, k), h: H };
+    paper(ctx, 0, 0, W, H, T, u); cover(ctx, under, S.x, S.y, S.w, S.h, tall ? 0.4 : 0.5); ctx.fillStyle = T.accent; tall ? ctx.fillRect(0, S.h - 4 * u, W, 8 * u) : ctx.fillRect(S.w - 4 * u, 0, 8 * u, H);
+    const R = tall ? { x: W * 0.065, y: H * 0.45, w: W * 0.87, h: H * 0.475 } : { x: W * 0.4, y: H * 0.08, w: W * 0.56, h: H * 0.84 }; ctx.beginPath(); tall ? ctx.rect(0, S.h + 4 * u, W, H) : ctx.rect(S.w + 4 * u, 0, W, H); ctx.clip(); ctx.translate(tall ? 0 : S.w - W * 0.36, tall ? S.h - H * 0.42 : 0);
+    ctx.globalAlpha = v; if (v > 0) fill(R, T, true); opts.hit?.(R.x, R.y, R.w, R.h);
+    ctx.restore(); if (k > 0.3) pageState.over = 'split'; return tall ? { capY: 0.365 } : { capX: 0.18, capW: 0.32 };
+  }
+  // full: cuts in like b-roll and keeps drifting
+  ctx.globalAlpha = opts.static ? 1 : Math.min(clamp(lt / 0.16, 0, 1), clamp((d - lt) / 0.16, 0, 1)); paper(ctx, 0, 0, W, H, T, u); const z = 1 + 0.035 * clamp(lt / Math.max(3, d), 0, 1); ctx.translate(W / 2, H / 2); ctx.scale(z, z); ctx.translate(-W / 2, -H / 2);
+  const top = tall ? H * 0.1 : H * 0.07, R = { x: W * 0.07, y: top, w: W * 0.86, h: H * (opts.capsOn ? (tall ? 0.71 : 0.8) : 0.9) - top }; fill(R, T, !tall); opts.hit?.(R.x, R.y, R.w, R.h);
+  ctx.restore(); return opts.capsOn ? { capY: tall ? 0.78 : Math.max(0.87, T.cap?.y ?? 0) } : {};
 }
 
 // content centred in an area, on a white framed card for list-like kinds, straight on the paper for big type
@@ -726,12 +765,18 @@ export function drawBlockCaption(ctx, W, H, text, lt, T, pos = {}) {
   const u = Math.min(W, H) / 1080;
   const C = T?.cap || { shape: 'block', bg: '#161614', text: '#FFFFFF', upper: true, font: SANS, weight: 700 };
   let line = String(text || '').split(/\s+/).filter(Boolean).join(' '); if (!line) return null;
-  if (C.upper) line = line.toUpperCase();
+  if (C.upper && !pos._line) line = line.toUpperCase();
   const maxW = (pos.capW || 0.86) * W;
-  let fs = C.size ? C.size / 100 * Math.min(W, H) : (W > H ? 58 : 66) * u;
+  let fs = pos._line || (C.size ? C.size / 100 * Math.min(W, H) : (W > H ? 58 : 66) * u);
   ctx.save();
   ctx.font = `${C.weight} ${fs}px ${C.font}`;
   let tw = ctx.measureText(line).width;
+  if (pos.wrap && !pos._line && tw > (maxW - fs) * 1.15 && line.includes(' ')) { // beside the small speaker: two lines rather than tiny type
+    const ws = line.split(' '); let k = 1, best = 1e9; for (let i = 1; i < ws.length; i++) { const d = Math.abs(ctx.measureText(ws.slice(0, i).join(' ')).width - ctx.measureText(ws.slice(i).join(' ')).width); if (d < best) { best = d; k = i; } }
+    const ls = [ws.slice(0, k).join(' '), ws.slice(k).join(' ')], z = Math.min(fs, fs * (maxW - fs) / Math.max(...ls.map(x => ctx.measureText(x).width)));
+    ctx.restore(); const y = pos.capY ?? 0.7, dy = z * 0.78 / H, a = drawBlockCaption(ctx, W, H, ls[0], lt, T, { ...pos, capY: y - dy, _line: z }), b = drawBlockCaption(ctx, W, H, ls[1], lt, T, { ...pos, capY: y + dy, _line: z });
+    return { x: Math.min(a.x, b.x), y: a.y, w: Math.max(a.w, b.w), h: b.y + b.h - a.y };
+  }
   if (tw > maxW - fs) { fs *= (maxW - fs) / tw; ctx.font = `${C.weight} ${fs}px ${C.font}`; tw = ctx.measureText(line).width; }
   const cy = (pos.capY ?? (W > H && C.y != null ? Math.max(C.y, 0.82) : C.y) ?? (W > H ? 0.86 : 0.76)) * H;
   const bw = tw + fs * (C.shape === 'pill' ? 1.3 : 0.9), bh = fs * 1.45;

@@ -392,6 +392,9 @@ export function drawDesignLogo(ctx, W, H, T, src, over) {
   putLogo(ctx, o, x, y, w, h, cx < 40 ? 'left' : cx > 60 ? 'right' : 'center', back, T);
 }
 
+// on the stage (js/board.js) the headline has the top, so the logo signs off under the panel
+export function drawStageLogo(ctx, W, H, T, src) { const o = brandLogo(src); if (o) putLogo(ctx, o, W * 0.35, H * 0.845, W * 0.3, H * 0.04, 'center', T.paper, T); }
+
 // ---------------------------------------------------------------- pages
 const same = (a, b) => { const n = q => String(q || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim(); return n(a) === n(b); };
 function pageOf(g, o) {
@@ -439,7 +442,7 @@ export function drawDesignPage(ctx, R, g, lt, d, T, o = {}) {
 
 // Only the footage out of a frame where it sits in a window.
 let CROP;
-function speaker(under, D, W, H) {
+export function speaker(under, D, W, H) {
   if (!inset(D)) return under;
   const f = windowOf(D, W, H), w = Math.max(2, Math.round(f.w / 100 * W)), h = Math.max(2, Math.round(f.h / 100 * H)), i = Math.round(Math.min(w, h) * Math.min(0.12, f.r / 100 * 0.6)); // inside the rounded corners
   CROP ||= document.createElement('canvas'); if (CROP.width !== w - 2 * i || CROP.height !== h - 2 * i) { CROP.width = w - 2 * i; CROP.height = h - 2 * i; }

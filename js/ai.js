@@ -7,6 +7,7 @@ import { STYLES, LOOKS, MOODS, TRANSITIONS, CAPTION_STYLES, ASPECTS, makeClip, s
 import { LIBRARY, libraryKit, fromLibrary } from './style-library.js';
 import { clamp, snapFrame, uid, bus } from './util.js';
 import { brandKit, brandForAI, keepBrand } from './brand.js';
+import { normalizeDraw, pictureOf, ICON_NAMES } from './infographic.js';
 import { GRAPHIC_KINDS, FONTS, normalizeKit, markWords, GLOW } from './graphics.js';
 
 // ---------------------------------------------------------------- helpers
@@ -146,11 +147,28 @@ function srcToTimeline(p, id, src) {
   return best ? best.t : null;
 }
 const G_FIELDS = ['kind', 'layout', 'kicker', 'headline', 'dek', 'points', 'stat', 'label', 'source', 'quote', 'name', 'role', 'data', 'unit', 'unitPrefix', 'meta', 'number', 'url', 'button'];
+// The stage (js/board.js) for a vertical video of someone speaking: the headlines on top, each tied to a moment of the clip.
+const stageOn = p => p.settings.frame !== 'full' && (ASPECTS[p.settings.aspect]?.h || 16) / (ASPECTS[p.settings.aspect]?.w || 9) >= 1.2 && !kitOf(p)?.stage && !kitOf(p)?.cutaways && p.media.some(m => m.type === 'video' && m.transcript?.segments?.length);
+function setHeadlines(p, items) {
+  const spoken = p.media.filter(m => m.transcript?.segments?.length), idOf = id => (mediaOf(p, id) ? id : scenes(p).find(c => c.mediaId)?.mediaId || spoken[0]?.id);
+  const t = (Array.isArray(items) ? items : []).map(x => ({ ...(isFinite(+x.src) && idOf(x.id) ? { id: idOf(x.id), src: +x.src } : { at: +x.at || 0 }), l1: String(x.l1 || '').trim().slice(0, 40), l2: String(x.l2 || '').trim().slice(0, 40) })).filter(x => x.l1 || x.l2).slice(0, 8);
+  return t.length ? (p.settings.board = { ...p.settings.board, titles: t }) : null;
+}
+function stageFor(p, o) {
+  if (!stageOn(p)) return;
+  if (setHeadlines(p, o.titles) || p.settings.board?.titles?.length) return;
+  const it = (o.items || []).find(x => x.headline && x.kind !== 'cta') || (o.items || []).find(x => x.headline), w = String(it?.headline || p.name || '').replace(/\*/g, '').split(/\s+/).filter(Boolean).slice(0, 8), k = Math.ceil(w.length / 2);
+  p.settings.board = { titles: w.length ? [{ at: 0, l1: w.slice(0, k).join(' '), l2: w.slice(k).join(' ') }] : [] };
+}
 function graphicOf(it) {
   const g = {};
+  const draw = it.kind === 'infographic' || it.draw ? normalizeDraw(it.draw) || pictureOf(it) : null;
   for (const k of G_FIELDS) if (it[k] != null && it[k] !== '') g[k] = it[k];
+  if (draw) { g.kind = 'infographic'; g.draw = draw; for (const k of ['points', 'stat', 'label', 'data']) delete g[k]; }
+  else if (g.kind === 'infographic') delete g.kind;
   if (it.take && !g.headline) g.headline = it.take;
   if (it.text && !g.headline) g.headline = it.text;
+  for (const k of ['statement', 'title', 'claim']) if (typeof it[k] === 'string' && !g.headline && !draw) g.headline = it[k]; // the words under another name
   if (!GRAPHIC_KINDS.includes(g.kind)) g.kind = g.data ? 'chart' : g.points ? 'points' : g.stat != null ? 'stat' : g.quote ? 'quote' : 'statement';
   if (!['full', 'split', 'overlay'].includes(g.layout)) delete g.layout;
   if (g.points && !Array.isArray(g.points)) g.points = String(g.points).split(/\n|;/).map(x => x.trim()).filter(Boolean);
@@ -596,21 +614,26 @@ export function applyOps(p, ops, ctx = {}) {
           const tt = roleTrack(p, 'titles'); if (!tt) break;
           if (!o.keep) p.clips = p.clips.filter(c => c.type !== 'graphic');
           reflowMain(p);
+          stageFor(p, o);
           const me = mainEnd(p); let n = 0, cta = 0;
           for (const it of o.items || []) {
             const g = graphicOf(it);
+            if (!g.draw && !it.media_id && !['headline', 'dek', 'stat', 'quote', 'name', 'label', 'points', 'data', 'number'].some(k => g[k]?.length || typeof g[k] === 'number')) continue; // nothing to show
             const isEnd = g.kind === 'cta' || it.at === 'end';
-            let d = clamp(+it.duration || (isEnd ? 4.5 : g.kind === 'points' || g.kind === 'cards' || g.kind === 'chart' ? 5 : 3.5), 1.2, isEnd ? 8 : 10);
+            let d = clamp(+it.duration || (isEnd ? 4.5 : g.kind === 'points' || g.kind === 'cards' || g.kind === 'chart' || g.kind === 'infographic' ? 5 : 3.5), 1.2, isEnd ? 8 : 10);
             let t = isEnd ? me : it.id != null && it.src != null ? srcToTimeline(p, it.id, +it.src) : +it.at;
             if (t == null || !isFinite(t)) continue;
             // a list that builds as it is said: each point appears at the moment he says it
-            if (Array.isArray(it.points_src) && it.id != null && (g.kind === 'points' || g.kind === 'cards')) {
+            if (Array.isArray(it.points_src) && it.id != null && (g.kind === 'points' || g.kind === 'cards' || g.kind === 'infographic')) {
               const rel = it.points_src.map(s => { const tt2 = srcToTimeline(p, it.id, +s); return tt2 == null ? null : Math.max(0.5, tt2 - t); });
+              const lead = Math.min(...rel.filter(x => x != null)) - 0.7;
+              if (g.draw && lead > 0 && isFinite(lead) && stageOn(p)) { t += lead; rel.forEach((x, i) => { if (x != null) rel[i] = x - lead; }); d -= lead; } // never an empty picture waiting for its first part
               if (rel.some(x => x != null)) { g.reveal = rel; d = clamp(Math.max(d, Math.max(...rel.filter(x => x != null)) + 2.5), 1.2, 14); }
             }
+            if (!g.reveal && !isEnd && stageOn(p)) d = Math.min(d, 5.5); // on the stage a picture that has finished moving makes room for the next
             const m = it.media_id ? mediaOf(p, it.media_id) : null;
             const c = makeClip('graphic', tt.id, Math.max(0, t), d, {
-              name: String(g.headline || g.quote || g.stat || g.name || g.kind).replace(/\*/g, '').slice(0, 40),
+              name: String(g.headline || g.quote || g.stat || g.name || g.draw?.label || g.draw?.center?.label || g.kind).replace(/\*/g, '').slice(0, 40),
               graphic: g, mediaId: m && m.type !== 'audio' ? m.id : undefined, in: m && m.type === 'video' ? clamp(+it.media_start || 0, 0, Math.max(0, m.duration - 0.5)) : 0,
               atEnd: isEnd || undefined, volume: 0, ...(it._qi != null ? { _qi: it._qi } : {}),
             });
@@ -620,6 +643,8 @@ export function applyOps(p, ops, ctx = {}) {
           log.push(`Added ${n} motion graphic${n === 1 ? '' : 's'} over your footage (${kinds.join(', ')})${cta ? ' with an end card' : ''}`);
           break;
         }
+        case 'headlines': { const b = setHeadlines(p, o.items); if (b) log.push(`Set ${b.titles.length} headline${b.titles.length === 1 ? '' : 's'} on top: ${b.titles.map(x => [x.l1, x.l2].filter(Boolean).join(' ')).join(' · ')}`); break; }
+        case 'frame': p.settings.frame = o.mode === 'full' ? 'full' : 'stage'; if (o.mode !== 'full') stageFor(p, {}); log.push(o.mode === 'full' ? 'Put you full screen, with graphics over the footage' : 'Put you in a frame, with a headline on top and graphics under you'); break;
         case 'cutaways': {
           const bt = brollTrack(p); reflowMain(p);
           if (!o.keep) p.clips = p.clips.filter(c => c.trackId !== bt.id);
@@ -749,9 +774,15 @@ const OPS_DOC = `Operations (each item: {"op": name, "args_json": "<JSON object 
 - graphics {items:[…], keep?: bool} — motion graphics layered OVER the user's footage (on the titles track; replaces earlier graphics unless keep:true). Each item:
   · WHEN: {id: media id, src: seconds in that source clip where the point is said} (preferred: survives re-cuts; use the transcript times) or {at: timeline seconds}; duration 2.5–6 s. End cards: {kind:"cta"} go after the last clip automatically.
   · kind: page = paper page with a window showing footage (media_id of a b-roll clip + media_start) or a drawn visual (stat/data/points), ONE take line in headline, one mono source/date label in meta · statement = one big serif claim ≤6 words · points = numbered key points (2–5 points, each ≤8 words) under a headline · cards = 2–4 numbered cards · stat = one big number (stat:"$2.4T", label: what it measures) · chart = bars (data:[{label,value}], unit, unitPrefix) · quote = a line said by someone (quote, name, role) · article = a news/article card (headline, dek, meta "OUTLET · 17 NOV 2026", media_id optional photo) · chapter = chapter card (number, headline) · lower = name lower-third (name, role) · cta = end card (kicker, headline, dek, url like "pioneerlands.org/join" or button).
-  · layout (not for page/cta/lower): full = page slides over the speaker · split = the speaker keeps the top 42% (left third in 16:9), the slide fills the rest · overlay = framed card over the lower half.
+  · infographic = a MOVING PICTURE in the house style, drawn by the app. Use this for most graphics. It needs draw:{type, …} and has few words: kicker and headline are optional (leave both out for pure b-roll), never points/stat.
+    draw types: hub {center:{icon,label}, items:[{icon,label}] 2–6} one cause reaching several things · flow {items 2–5} cause → effect → result, or steps · stack {items 2–5} layers, the base first · compare {items: exactly 2, value? on both} X versus Y, before → after · crowd {value:"100,000", label} a number of people · share {value:"35%", label} · trend {dir: up|down|volatile, label, data?:[{label,value}] only with figures that were said} · map {places:[{label,lat,lon}] 1–6, the first is the centre} · calendar {day, month, weekday?, place?} an event · object {icon, label, items? 0–4 parts} one thing shown large.
+    labels ≤3 words. icon is one of: ${ICON_NAMES.join(' ')}.
+    points_src:[source second each item is said] makes the parts appear as they are named.
+  · layout (not for page/cta/lower): full = page slides over the speaker · split = the speaker keeps the top 42% (left third in 16:9), the slide fills the rest · overlay = framed card over the lower half. For an infographic, full works as b-roll: the picture fills the frame for 2–5 s while the voice carries on.
   · text: kicker = short mono label in caps ("THE BRIEF", "HIS READ", "NVIDIA · Q3"), headline with ONE *accent* word, dek = one short grey line, source/meta = where a number comes from and its date.
 - remove_graphics {kind?}
+- headlines {items: [{id, src, l1, l2}]} — vertical videos of someone speaking sit on a stage: a two-line headline on top, the speaker in a frame, captions, and the graphics in a panel under them or as a picture while the speaker shrinks to the corner. This sets the headlines (l1 = subject, l2 = punch on the coloured bar; ≤20 characters each; id + src = media id and source second it starts). Send all of them.
+- frame {mode: stage|full} — full = the speaker fills the screen instead of the stage, only when the user asks for that.
 - cutaways {items:[{media_id, media_start?, id, src, until?, duration?, layout?: full|slide, cut?: dark|bright|whip|none}], keep?: bool} — the user's b-roll clips and photos FULL SCREEN over the speaker while the voice carries on (replaces earlier cutaways unless keep:true). id = the speaking clip, src = the second in it where the thing shown is said, until = the second where the next thing starts (else duration, 1–3 s). media_start = where in the b-roll clip to begin. layout slide = a photo or screen recording that slides across while the speaker stays visible (once or twice per video). cut = how the light changes into the cut (leave out: it alternates); whip at most once, near the end.
 - remove_cutaways {}
 - keywords {items:[{text, color: ${Object.keys(GLOW).join('|')}}], keep?: bool} — the words that glow in colour in the captions (styles with caption shape glow). text = 1–3 consecutive words exactly as they are said. 
@@ -768,13 +799,13 @@ const OPS_DOC = `Operations (each item: {"op": name, "args_json": "<JSON object 
 // The editing playbook: what the user's own edits taught (Pioneerlands shorts and long-form, client samples, reviews).
 const PLAYBOOK = `EDITING PLAYBOOK — learned from this user's own approved edits. Follow it unless the user asks otherwise.
 
-A. Talking-head footage is the show. When the user's clip has speech, KEEP THE PERSON ON SCREEN and build around them. Never replace their footage with generated slides. "Infographic/animated/explainer video on that", "make it look good", "edit this" with a speech clip all mean: cut the clip with clip_ranges, then layer graphics over it with graphics, set_style brief (or a look that matches the creator), and fix_caption for misheard names. Use generate only when there is no footage, or when they explicitly ask for a version without the person.
+A. Talking-head footage is the show. When the user's clip has speech, KEEP THE PERSON ON SCREEN and build around them. Never replace their footage with generated slides: a template or style named in the request is only the LOOK for the graphics, never a script or a number of pages to copy. "No person in sight" or "where am I" is a complaint that the footage is missing. "Infographic/animated/explainer video on that", "make it look good", "edit this" with a speech clip all mean: cut the clip with clip_ranges, then layer graphics over it with graphics, set_style brief (or a look that matches the creator), and fix_caption for misheard names. Use generate only when there is no footage, or when they explicitly ask for a version without the person.
 
 B. Cutting (clip_ranges). One clear claim or story per short; hook, setup, payoff. Open on the strongest line (a big number, a contrarian claim, a surprising fact), moved up from later if needed; then keep the rest in source order. Start exactly on the first word of a meaningful sentence (no lead-ins like "so, for me the question is"), end on the last word of a full sentence, ending the short on the punchline. Drop fillers, false starts, retakes, repeats, tangents, reading chat/viewer names, and lines that only work while looking at a screen ("look at this chart here"). Never join words so the meaning changes; anyone referred to later ("he", "these three") must be introduced first. Ranges are whole sentences from the transcript times; leave ~0.1 s air at both ends. Length: 45–70 s for a short (≈20 s for a quick showcase). A clip that is already under ~75 s is the user's take: keep ~80–95% of it and only remove fillers, retakes and dead air — never drop whole sentences of substance (the user once had to ask "put that sentence back"). Don't rebuild cuts the user already approved; fix only what they point at.
 
 C. Graphics rhythm. About half the time stays on the face. 3–5 graphics in a 60 s short (≤3 in a 20 s clip), 2.5–5 s each, at least ~4 s apart. Nothing for the first 2.5 s (the face carries the hook) and nothing over the final punchline. Put each graphic on the words where the point is said (src = that line's start in the source clip). Less text, more picture: one idea per graphic; show only the phrase that carries the point — connecting words stay in the captions. Never a graphic and a b-roll page at the same moment.
 
-D. What to show. A surprising number he says → stat (or chart for 2–6 compared values); a list/steps/"three reasons" → points or cards; a claim/verdict → statement (≤6 words, e.g. "Not a *bubble*."); a news story he mentions → article (outlet + date in meta); a b-roll clip of exactly the subject named → page with media_id (the take under it); someone quoted → quote; first appearance of a guest → lower. Real footage of the named company/person only — never a weak generic match; no b-roll is better than the wrong one. Use split when the speaker should stay visible next to a list; overlay for a short card; full for a page moment.
+D. What to show. Pictures, not pages of text: at least two thirds of the graphics are infographics (moving drawings in the style) and at most one is a points list. A cause that touches several things → hub; a chain or steps → flow; people → crowd; a place → map; a date → calendar; a direction → trend; two sides → compare; layers → stack; a share → share; one named thing → object. A surprising number that is not people or a share → stat (or chart for 2–6 compared values); the single verdict → statement (≤6 words, e.g. "Not a *bubble*."); a news story he mentions → article (outlet + date in meta); a b-roll clip of exactly the subject named → page with media_id (the take under it); someone quoted → quote; first appearance of a guest → lower. Real footage of the named company/person only — never a weak generic match; no b-roll is better than the wrong one. Use split when the speaker should stay visible next to a list; overlay for a short card; full for a page moment.
 
 E. Accuracy is the selling point. Numbers on screen exactly as said or as shown in the source (a spoken range stays a range; when he rounds aloud, the source figure may be shown). Never invent data, quotes, ratings or dates. Label opinions and forecasts as his ("HIS READ", "FORECAST", "HIS CLAIM") instead of stating them as fact; market/news graphics carry the date in meta ("NVIDIA · 17 NOV 2026"). Keep the speaker's own words in takes where they are punchy.
 
@@ -811,8 +842,9 @@ function projectSummary(p, ctx) {
     titles: titlesOf(p).map((c, i) => ({ n: i + 1, text: c.text.content, start: +c.start.toFixed(2), duration: +c.duration.toFixed(2) })),
     graphics: p.clips.filter(c => c.type === 'graphic').map(c => ({ at: +c.start.toFixed(2), duration: +c.duration.toFixed(2), ...c.graphic, ...(c.mediaId ? { media_id: c.mediaId } : {}) })),
     ...(roleTrack(p, 'broll') ? { cutaways: p.clips.filter(c => c.trackId === roleTrack(p, 'broll').id).sort((a, b) => a.start - b.start).map(c => ({ at: +c.start.toFixed(2), duration: +c.duration.toFixed(2), media_id: c.mediaId, media_start: +(c.in || 0).toFixed(2), ...(c.motion === 'slide' ? { layout: 'slide' } : {}) })) } : {}),
+    ...(p.settings.board ? { frame: p.settings.frame === 'full' ? 'full' : 'stage', headlines: p.settings.board.titles } : {}),
     media_library: p.media.map(m => ({ id: m.id, name: m.name, type: m.type, duration: +(m.duration || 0).toFixed(1), ...(m.palette ? { footage_colors: m.palette } : {}), ...(m.vision?.text ? { on_screen: m.vision.text } : {}), ...transcriptOf(m) })),
-    current_style: currentStyle(p),
+    current_style: currentStyle(p), ...(p.settings.template ? { template_picked_by_user: p.settings.template } : {}),
     ...(p.brand ? { brand_look: brandForAI(p.brand) } : {}),
     style_library: LIBRARY.map(k => ({ id: k.id, name: k.name, for: k.for, look: k.mood })),
     saved_styles: [...Object.values(HOUSE), ...listKits().slice(0, 20).map(k => ({ id: k.id, name: k.name, client: k.client, keywords: k.keywords }))],
@@ -966,10 +998,21 @@ async function polishTranscript(m) {
 
 // Graphics director: a second pass that only decides what the viewer sees besides the face.
 const GRAPHICS_DOC = () => OPS_DOC.slice(OPS_DOC.indexOf('- graphics {items'), OPS_DOC.indexOf('- remove_graphics'));
+// How a vertical talking-head video is composed (js/board.js). Added to the director's and the designer's instructions.
+const STAGE = `
+
+THE STAGE (this video is vertical, so this replaces what is said above about placement, layout and how many). The app keeps one steady composition for the whole video: a two-line headline on top, the speaker in a frame under it, the captions on their own line, and a panel below. The speaker never leaves the screen, so nothing here is a slide. Two places show things:
+- the PANEL under the speaker, for text kinds that build on his words: points (2–4 check lines, each lands when he says it), stat (the figure counts up, then is underlined), chart (bars grow), statement (3–6 words in stacked sizes, the *accent* word largest), article (a dated fact, its date and place in meta becomes a tag). Keep them very short: a line is at most 4 words, a label at most 5.
+- the PICTURE, for infographic (and a photo or clip from the media library via media_id): it takes the frame while the speaker shrinks into the corner and keeps talking.
+An enumeration is ONE picture that grows, never several small ones: "good sleep helps your memory … your mood … your skin … and even how you eat" is one hub with four parts and four points_src, up from the first part to the last. Join sentences that continue the same list even when other words stand between them. A hub, flow or stack has at least 3 parts; with fewer choose object, compare or a statement.
+A map needs real named cities, countries or regions that he says ("Lisbon", "Canada and Japan"); never a word like "Countries". A date is a calendar. A count of people is a crowd or a stat.
+Rules: something new lands every 3–6 seconds: a new graphic, or the next part of a build. A 40–60 s video has 6–10 graphics, 2.5–6 s each (a build may run 14 s); the first may land at 1.5 s. Cover the whole length: go through the kept speech to its very end, and after a number show who or where it is ("4,000 runners in Canada and Japan" → crowd, then a map with both places; "nurses, teachers, night drivers" → points). Nothing concrete he says goes unshown, and no stretch over 6 s stays without something new. Alternate panel and picture, never three of one sort in a row; at least a third are pictures, at most two are points. Each graphic appears on the exact word it belongs to: src = the second that word is said. Ignore layout, the app places everything. Only the closing cta covers the frame.
+Headlines: 2–5 "titles", each {"id", "src", "l1", "l2"}: l1 sets the subject (2–4 words), l2 is the punch on the coloured bar (1–4 words, up to 20 characters). The first is the hook of the whole video and is up from the first frame; a new one starts each chapter of the argument. Keep the same l1 when only the punch changes. A headline makes a claim a stranger would stop for and is complete on its own ("SLEEP IS FREE" / "MOST WASTE IT", not "SLEEP" / "IT HELPS", not "THE SOLUTION"), never repeats the graphic under it, and uses only what he says.`;
+const stageNote = (p, where) => stageOn(p) ? STAGE + (where === 'director' ? '\nAnswer with at most 11 beats (placement "panel" or "picture") and put the headlines in args as "titles": [{"id": "…", "src": 0.0, "l1": "…", "l2": "…"}].' : '\nPut the headlines in the args of the graphics op next to items: {"op": "graphics", "args": {"titles": [{"id": "m_abc", "src": 0.0, "l1": "Train less", "l2": "Grow more"}], "items": […]}}. If the direction gives titles, use them.') : '';
 // Creative director: decides WHAT the graphics should make the viewer understand and feel, beat by beat.
 // The graphics designer (below) then builds exactly that. Splitting the two lets the thinking go to the strongest
 // model and the building to a cheaper one.
-const DIRECTION = `You are the creative director of a studio that makes premium short-form video: the standard is a Vox explainer or a Bloomberg Originals short, not a template with captions. A cutting editor has chosen which parts of a talking-head clip stay. You cannot see the video; you get the kept ranges, the transcript with times, notes on what is on screen, and the house style. You do NOT build graphics. You write the direction a motion designer will follow to the letter. Weak direction ("add a list here") produces weak graphics, so be exact and opinionated.
+const DIRECTION = `You are the creative director of a studio that makes premium short-form video: the standard is a Vox explainer or a Bloomberg Originals short, not a template with captions and never a slideshow of text pages. A cutting editor has chosen which parts of a talking-head clip stay. You cannot see the video; you get the kept ranges, the transcript with times, notes on what is on screen, and the house style. You do NOT build graphics. You write the direction a motion designer will follow to the letter. Weak direction ("add a list here") produces weak graphics, so be exact and opinionated.
 
 Think in this order:
 1. The one idea. In one sentence: what should a viewer who watches with the sound off still walk away knowing? Every graphic serves that sentence or it is cut.
@@ -977,39 +1020,40 @@ Think in this order:
 3. The beats. Go through the kept transcript sentence by sentence. A beat is a moment where showing something makes the point land harder than hearing it alone: a number, a list he enumerates (usually spread over several sentences), a named event/date/place, a named person, company or product, a contrast, a consequence, the invitation. For each beat decide:
    · said: the exact words, quoted from the transcript, and the source second they start (src) and end (until).
    · insight: what the viewer must understand at this moment, in your words. Not a repeat of the sentence: the point of it.
-   · form: the visual form that carries that insight best, and why this form and not another. A list that is enumerated over time must BUILD line by line in sync with his voice. A number needs its unit and what it measures. An event needs date and place. A contrast needs two sides. Prefer one strong form over three weak ones.
+   · form: the PICTURE that shows it, one of the app's moving drawings, and why this one: hub (one cause reaching several things), flow (cause → effect → result, steps), stack (layers on a base), compare (two sides, before → after), crowd (a number of people), share (a percentage), trend (up, down, volatile), map (places), calendar (a date), object (one thing drawn large, with its parts). Say what moves and what it turns into. Text forms (a list, a number, a statement, an article) are the exception: at most a third of the beats, at most one list. A list that is enumerated over time must BUILD line by line in sync with his voice. A number needs its unit and what it measures. An event needs date and place. A contrast needs two sides. Prefer one strong form over three weak ones.
    · on_screen: the exact words and figures to show: a short label in caps, a headline of at most 6 words with the ONE word to stress marked *like this*, and the lines or values. Tighten his wording, keep his facts. Never invent a fact, figure, date, name or quote that is not in the transcript.
    · sync: for a build, the source second each line is said.
    · weight: "hero" for the single most important beat of the video (exactly one), "support" for the rest.
-   · placement: keep the speaker visible beside it ("split"), a card over the lower part ("overlay"), or take the whole frame ("full", only for the hero or the ending). Use the on-screen notes: never cover his face, and avoid the area where an object sits.
+   · placement: keep the speaker visible beside it ("split"), a card over the lower part ("overlay"), or take the whole frame like b-roll while the voice carries on ("full", 2–5 s, for two or three pictures). Alternate them so the frame keeps changing. Use the on-screen notes: never cover his face, and avoid the area where an object sits.
 4. Rhythm. Nothing in the first 2 seconds: let him land the hook. After a long build, leave a few seconds of clean footage so the next graphic hits. A 60 s video normally has 5–8 beats and something on screen roughly half the time. Cut any beat that only repeats what the captions already show.
-5. Continuity. Give the video one system: a recurring label style or numbering so the graphics read as chapters of one piece ("01 · THE SHIFT", "02 · THE LENS", …), and an ending that pays off the opening and tells the viewer what to do.
+5. Continuity. Use the style as the world the pictures live in: if a template or style is named in the request, it sets the look only, not the content or the number of pages. Give the video one system: a recurring label style or numbering so the graphics read as chapters of one piece ("01 · THE SHIFT", "02 · THE LENS", …), and an ending that pays off the opening and tells the viewer what to do.
 6. Be brief in writing, exact in content: at most 7 beats; insight at most 20 words, form at most 25 words, note only when needed. The answer must be complete JSON.
-7. Check. Read your beats in order with the sound off. Do they tell the story? Is the hero really the strongest moment? Is any fact not in the transcript? Fix before answering.
+7. Check. Read your beats in order with the sound off. Do they tell the story through pictures, or is it a slideshow of words? Turn word pages into drawings. Is the hero really the strongest moment? Is any fact not in the transcript? Fix before answering.
 
 Answer with "reply" = two sentences to the client: the one idea, and how the graphics carry it. And "ops" = exactly ONE operation:
 {"op": "direction", "args": {"idea": "…", "spine": "…", "system": "the label/numbering system", "beats": [{"src": 0.0, "until": 0.0, "said": "…", "insight": "…", "form": "…", "on_screen": {"label": "…", "headline": "…", "lines": ["…"], "value": "…", "detail": "…"}, "sync": [0.0], "weight": "hero|support", "placement": "split|overlay|full", "note": "anything the designer must not get wrong"}], "ending": {"label": "…", "headline": "…", "detail": "…", "action": "…"}, "avoid": ["what not to do in this video"]}}`;
 
-const DIRECTOR = () => `You are the motion designer for a short video. A cutting editor has already chosen which parts of the footage stay (the clip_ranges below). You cannot see the video; you get its transcript with times, notes on what is on screen (on_screen), and the house style's editing direction. Your ONLY job is to build the graphics as one graphics op.\n\nIf the brief has a "direction", it comes from the creative director and it is binding: build every beat in it, in order, with the words under on_screen exactly as written, at the beat's src, in its placement, building in sync where it gives sync times (points_src), and end on its ending as a cta. The beat marked hero gets the most room (longest hold, or full frame if it says so). Do not add beats of your own and do not drop one unless it cannot be built without overlapping another (then shorten, do not drop). Choose the graphic kind that realises the beat's form, and vary the kinds, a video of five lists reads as a slideshow: a list that builds → points (or cards for 2–3 weighty items); an event, date or place → article used as an event card (its date and place in meta); a number → stat with its label; two sides → cards; a verdict or the one idea → statement; the ending → cta. The steps below are how to build well, and they are the whole method when there is no direction.
+const DIRECTOR = () => `You are the motion designer for a short video. A cutting editor has already chosen which parts of the footage stay (the clip_ranges below). You cannot see the video; you get its transcript with times, notes on what is on screen (on_screen), and the house style's editing direction. Your ONLY job is to build the graphics as one graphics op.\n\nIf the brief has a "direction", it comes from the creative director and it is binding: build every beat in it, in order, with the words under on_screen exactly as written, at the beat's src, in its placement, building in sync where it gives sync times (points_src), and end on its ending as a cta. The beat marked hero gets the most room (longest hold, or full frame if it says so). Do not add beats of your own and do not drop one unless it cannot be built without overlapping another (then shorten, do not drop). The form names a picture: build it as kind infographic with that draw type, and vary the types. At least two thirds of the items (the ending aside) are infographics, at most one is points or cards; a video of text pages reads as a slideshow and is rejected. Only a number that is not people or a share → stat; the one verdict → statement; the ending → cta. The steps below are how to build well, and they are the whole method when there is no direction.
 
 Work through these steps in your head, then answer:
 1. Read the kept transcript sentence by sentence. For each sentence, name the concrete thing in it, if any: a number; a list being enumerated (often spread over several sentences: "it changes X… it changes Y… and Z"); an event with a date or place; a named person, company, product or publication; a comparison or before/after; a process or sequence; a claim or verdict. Sentences with nothing concrete stay on the face.
 2. Give EVERY concrete thing a visual, chosen by what it is:
-   · a list enumerated over time → ONE points (or cards) graphic in split layout that stays up for the whole enumeration, with points_src:[the source second each item is said], so each line appears exactly when he says it. Its src is where the enumeration starts. This is the most valuable graphic in a talking-head video: never replace it with a single statement.
-   · a number → stat with a label saying what it measures; if he then says who or where it is ("investors, innovation leaders, technology people", "in the US and Europe"), follow it with cards or points for that breakdown.
-   · an event, date or place → an article card used as an event card: kicker like "LIVE · WARSAW", headline = the event, meta = "FRI 18 DEC · WARSAW SCHOOL OF ECONOMICS"; and end the video on a cta that repeats it.
-   · 2–6 comparable values → chart. X versus Y, before/after → cards with two cards. A process → points as numbered steps. A verdict → statement. A person on first appearance → lower with name and role.
+   · things named one after another → ONE infographic (hub when one cause touches them all, flow when they follow from each other, stack when they rest on each other) in split layout that stays up for the whole enumeration, with points_src:[the source second each item is said], so each part appears exactly when he says it. Its src is where the enumeration starts. Give every item the icon that shows it.
+   · a number of people → infographic crowd; a percentage → share; another number → stat with a label saying what it measures. If he then says who or where they are, follow it with a hub of those groups or a map of those places (real coordinates).
+   · an event or date → infographic calendar with the place; a city or country → infographic map; and end the video on a cta that repeats it.
+   · 2–6 comparable values → chart. X versus Y, before/after → infographic compare. A process → flow. Going up, down or swinging → trend, without figures unless he says them. One named thing → object, full frame, as b-roll. A verdict → statement. A person on first appearance → lower with name and role.
 3. Coverage: a 60 s talking head normally carries 5–8 graphics and has something on screen 40–60% of the time. If you end with fewer than 4 for a 45 s+ video, go back to step 1: you skipped something concrete.
-4. Layout and length: split keeps the speaker visible, so a split graphic may stay up to 12 s; overlay (card over the lower half) 2.5–4 s; full 2.5–4 s and at most twice. Read on_screen: never cover the face; if something sits bottom-centre (a microphone, a product), prefer split over overlay.
+4. Layout and length: split keeps the speaker visible, so a split graphic may stay up to 12 s; overlay (card over the lower half) 2.5–4 s; full 2–5 s, two or three times, as b-roll. Read on_screen: never cover the face; if something sits bottom-centre (a microphone, a product), prefer split over overlay.
 5. Words: headline ≤6 words with ONE *accent* word; each point ≤5 words; a kicker label in caps on every graphic; numbers and names exactly as he says them (use digits). You may group, order and label what he said; never invent facts, figures, dates or quotes.
 6. Timing: use {id, src} with the source second where the point is SAID (from the transcript, inside a kept range). Nothing in the first 2 s. Graphics must not overlap: a graphic's src + duration must end before the next one's src.
 
 ${GRAPHICS_DOC()}
-Extra field for points and cards: points_src:[seconds…] — one source time per point (same media id as the graphic), for lists that build as they are said.
+points_src:[seconds…] — one source time per item or point (same media id as the graphic), so the parts appear as they are said.
 
 Answer with "reply" = one sentence naming what you chose to show and why, and "ops" = exactly ONE operation, named "graphics", holding all items. No other operation is allowed here (not update_scene, not clip_ranges). Shape, with made-up content from a different video:
 {"reply": "Built his three training rules as a list that appears as he says them, then the 12-week result as a number.", "ops": [{"op": "graphics", "args": {"items": [
-  {"kind": "points", "id": "m_abc", "src": 6.2, "duration": 10, "layout": "split", "kicker": "HIS THREE RULES", "headline": "Train *less*, not more", "points": ["Sleep 8 hours", "Lift 3 days", "Walk daily"], "points_src": [6.2, 9.8, 13.1]},
+  {"kind": "infographic", "id": "m_abc", "src": 6.2, "duration": 10, "layout": "split", "kicker": "HIS THREE RULES", "headline": "Train *less*, not more", "draw": {"type": "hub", "center": {"icon": "person", "label": "Your body"}, "items": [{"icon": "clock", "label": "Sleep 8 hours"}, {"icon": "dumbbell", "label": "Lift 3 days"}, {"icon": "sun", "label": "Walk daily"}]}, "points_src": [6.2, 9.8, 13.1]},
+  {"kind": "infographic", "id": "m_abc", "src": 17.0, "duration": 3, "layout": "full", "draw": {"type": "trend", "dir": "down", "label": "Body weight"}},
   {"kind": "stat", "id": "m_abc", "src": 21.4, "duration": 3.5, "layout": "overlay", "kicker": "AFTER 12 WEEKS", "stat": "-9 kg", "label": "average client result"},
   {"kind": "cta", "kicker": "FREE PLAN", "headline": "Start *Monday*", "dek": "The 12-week plan", "url": "example.com/plan"}
 ]}}]}`;
@@ -1021,6 +1065,20 @@ function keptTranscript(m, ranges) {
   return { transcript_note: 'Only the speech still in the video is listed. Everything else was cut: never direct or build a graphic for it.', transcript: segs.map(s => `[${s.start.toFixed(1)}-${s.end.toFixed(1)}] ${s.text}`).join('\n').slice(0, 9000) || 'no speech kept' };
 }
 
+// Text pages in a row make a slideshow: lists become drawn pictures until at most one is left, and most graphics are pictures.
+function morePictures(items, stage) { // on the stage a list is a small panel under the speaker, so two may stay
+  const out = items.map(it => {
+    it = { ...it }; const parts = String(it.headline || '').replace(/\*/g, '').split(/\s*[·•|]\s*/).filter(Boolean); // a list written as one sentence with dots is a list
+    if (parts.length > 2 && !it.points?.length && !it.draw && it.kind !== 'cta') Object.assign(it, { kind: 'points', headline: '', points: parts.slice(0, 4), points_src: undefined });
+    return it;
+  }), isText = it => it.kind !== 'cta' && it.at !== 'end' && it.kind !== 'lower' && !normalizeDraw(it.draw) && !it.media_id;
+  const lists = out.filter(it => isText(it) && (it.kind === 'points' || it.kind === 'cards') && pictureOf(it)), body = out.filter(it => it.kind !== 'cta' && it.at !== 'end').length;
+  while (lists.length && (lists.length > (stage ? 2 : 1) || out.filter(isText).length > body * (stage ? 0.66 : 0.34))) { const it = lists.shift(); it.draw = pictureOf(it); it.kind = 'infographic'; delete it.points; }
+  return out;
+}
+// The user's own footage of someone speaking is the video; a script of pages replaces it only when they ask for that.
+const speaks = p => p.media.some(m => m.type === 'video' && m.transcript?.segments?.length);
+const asksForPages = text => /\b(without|leave out|remove|hide) (using )?(the |my |any )?(footage|clips?|video|speaker|person on screen)\b(?! in sight)|\btext[- ]only\b|\b(only|just) (text|slides|graphics|animations?)\b/i.test(text);
 const directionOf = r => { const d = (r?.ops || []).find(o => o.op === 'direction'); return d && Array.isArray(d.beats) && d.beats.length ? d : null; };
 async function directGraphics(p, ops, cfg) {
   const cut = ops.find(o => o.op === 'clip_ranges'), draft = ops.find(o => o.op === 'graphics');
@@ -1035,10 +1093,11 @@ async function directGraphics(p, ops, cfg) {
     media: media.map(m => ({ id: m.id, name: m.name, duration: +(m.duration || 0).toFixed(1), ...(m.vision?.text ? { on_screen: m.vision.text } : {}), ...(cut ? keptTranscript(m, cut.ranges) : transcriptOf(m)) })),
     ...(direction ? { style_direction: direction } : {}),
   };
+  const secs = base.clip_ranges.reduce((n, r) => n + (+r.end - +r.start || 0), 0), need = stageOn(p) && secs > 12 ? ` The edit is ${Math.round(secs)} s long, so it needs at least ${Math.max(2, Math.round(secs / 7))} graphics besides the ending, spread over its whole length.` : '';
   // 1. the creative director writes the direction
   let direction_ = null, before0 = spentOn('director');
   try {
-    const dr = await routed('director', { system: DIRECTION, messages: [{ role: 'user', content: `The edit:\n${JSON.stringify(base)}\n\nWrite the direction for the graphics.` }], effort: 'medium', think: true }, null, directionOf);
+    const dr = await routed('director', { system: DIRECTION + stageNote(p, 'director'), messages: [{ role: 'user', content: `The edit:\n${JSON.stringify(base)}\n\nWrite the direction for the graphics.${need}` }], effort: 'medium', think: true }, null, directionOf);
     const d = directionOf(dr);
     if (d) { const { op: _o, ...rest } = d; direction_ = rest; if (RUN) RUN.direction = { ...rest, by: dr.model, note: dr.reply || '' }; }
     if (d && qaOn()) { direction_ = await qaDirection(direction_, base); if (RUN) RUN.direction = { ...RUN.direction, ...direction_ }; }
@@ -1049,9 +1108,10 @@ async function directGraphics(p, ops, cfg) {
   const brief = JSON.stringify({ ...base, ...(direction_ ? { direction: direction_ } : {}), ...(draft && !direction_ ? { cutters_draft_graphics: draft.items } : {}) });
   const usable = r => (r?.ops || []).find(o => o.op === 'graphics' && Array.isArray(o.items) && o.items.length);
   const before = spentOn('graphics');
-  const r = await routed('graphics', { system: DIRECTOR(), messages: [{ role: 'user', content: `Edit so far:\n${brief}\n\nBuild the graphics.` }], effort: direction_ ? 'medium' : 'high', think: !direction_ }, null, usable);
+  const r = await routed('graphics', { system: DIRECTOR() + stageNote(p, 'designer'), messages: [{ role: 'user', content: `Edit so far:\n${brief}\n\nBuild the graphics.${need}` }], effort: direction_ ? 'medium' : 'high', think: !direction_ }, null, usable);
   const g = usable(r);
-  stepNote('graphics', g ? `${g.items.length} graphics: ${g.items.map(i => i.kind).join(', ')}` : `no usable graphics op (ops: ${(r.ops || []).map(o => o.op).join(', ') || 'none'})`);
+  if (g) { g.items = morePictures(g.items, stageOn(p)); if (!g.titles?.length && direction_?.titles?.length) g.titles = direction_.titles; }
+  stepNote('graphics', g ? `${g.items.length} graphics: ${g.items.map(i => i.draw?.type || i.kind).join(', ')}` : `no usable graphics op (ops: ${(r.ops || []).map(o => o.op).join(', ') || 'none'})`);
   return { op: g || null, note: g ? (RUN?.direction?.note || r.reply || '') : '', charged: (RUN ? spentOn('graphics') - before : r.credits?.charged || 0) + directorSpent };
 }
 
@@ -1059,8 +1119,8 @@ async function directGraphics(p, ops, cfg) {
 // Quality control runs after the designer: the edit is applied to a throwaway copy of the project, so QA judges
 // what would really end up on the timeline (a graphic the designer wrote can still be dropped or squeezed there).
 // 1. automatic checks, 2. free repairs for the mechanical faults, 3. a reviewer model for what is left and for the words.
-const itemWords = it => [it.headline, it.dek, it.stat, it.label, it.quote, ...(Array.isArray(it.points) ? it.points.map(x => typeof x === 'string' ? x : x?.title || x?.text || '') : [])].filter(Boolean).join(' ').replace(/\*/g, '');
-const itemName = it => String(it.headline || it.stat || it.quote || it.name || it.kind || 'graphic').replace(/\*/g, '').slice(0, 50);
+const itemWords = it => [...(it.draw?.items || []).map(x => x?.label), it.draw?.label, it.headline, it.dek, it.stat, it.label, it.quote, ...(Array.isArray(it.points) ? it.points.map(x => typeof x === 'string' ? x : x?.title || x?.text || '') : [])].filter(Boolean).join(' ').replace(/\*/g, '');
+const itemName = it => String(it.headline || it.stat || it.quote || it.name || it.draw?.label || it.draw?.center?.label || it.kind || 'graphic').replace(/\*/g, '').slice(0, 50);
 const SEV = { dropped: 3, squeezed: 2, repeat: 1, wordy: 1, gap: 1, no_ending: 1 };
 export function qaTrial(p, ops) {
   const cut = ops.find(o => o.op === 'clip_ranges'), gfx = ops.find(o => o.op === 'graphics');
@@ -1089,7 +1149,7 @@ export function qaTrial(p, ops) {
   const seen = new Map();
   gfx.items.forEach((it, i) => { if (it.kind === 'cta' || !it.headline) return; const k = String(it.headline).replace(/\*/g, '').toLowerCase().trim(); if (seen.has(k)) issues.push({ code: 'repeat', item: i, problem: `"${itemName(it)}" repeats the headline of graphic ${seen.get(k)}.` }); else seen.set(k, i); });
   const on = [...placed.values()].filter(c => !c.atEnd).sort((a, b) => a.start - b.start);
-  let t = 2; for (const c of [...on, { start: me, duration: 0 }]) { if (c.start - t > 15) issues.push({ code: 'gap', problem: `Nothing but the speaker from ${t.toFixed(0)} s to ${c.start.toFixed(0)} s (${(c.start - t).toFixed(0)} s).` }); t = Math.max(t, c.start + c.duration); }
+  let t = 2; for (const c of [...on, { start: me, duration: 0 }]) { if (c.start - t > (stageOn(p) ? 9 : 15)) issues.push({ code: 'gap', problem: `Nothing but the speaker from ${t.toFixed(0)} s to ${c.start.toFixed(0)} s (${(c.start - t).toFixed(0)} s).` }); t = Math.max(t, c.start + c.duration); }
   if (!gfx.items.some(it => it.kind === 'cta' || it.at === 'end')) issues.push({ code: 'no_ending', problem: 'There is no end card.' });
   return { rows, issues, length: +me.toFixed(1), score: issues.reduce((n, x) => n + (SEV[x.code] || 1), 0) };
 }
@@ -1110,17 +1170,17 @@ export function qaRepair(items, trial) {
 const QA = `You are quality control for a short video, the last check before the client sees it. You cannot see the video. You get: the speech that is still in the video (kept_transcript, with source times), the creative director's direction if there was one, the graphics as they will appear (graphics: index "item", the fields, and "result": whether it was placed, when on the timeline and for how long), "findings" from automatic checks, the name of the style that was applied, and the message that will be shown to the client (reply).
 
 Check, in this order:
-1. Truth. Every number, name, date and place on screen must be in kept_transcript exactly (digits allowed for spoken numbers). Anything not said in the kept speech is a fault: fix the words, or drop the graphic if nothing true is left.
+1. Truth. Every number, name, date and place on screen, the labels and values inside "draw" included, must be in kept_transcript exactly (digits allowed for spoken numbers). Anything not said in the kept speech is a fault: fix the words, or drop the graphic if nothing true is left.
 2. The findings. Fix each one you can: a squeezed graphic gets fewer words or an earlier src; a repeat gets a different headline or is dropped; a long stretch with only the speaker is acceptable when nothing concrete is said there (say so), never fill it with invented content.
-3. Words. Headline at most 6 words with ONE *accent* word, each point at most 5 words, a caps kicker on every graphic, no spelling or casing errors, the same label system throughout.
+3. Words. Headline at most 6 words with ONE *accent* word, each point at most 5 words, a caps kicker on every text graphic (an infographic may go without words: that is b-roll, leave it), no spelling or casing errors, the same label system throughout.
 4. The reply. It must describe what was actually made: the style named in "style", the real number and kinds of graphics, the real length. Rewrite it in one or two friendly sentences if it says anything else (for example a different style). Keep any true caveat it contains.
 
-Change as little as possible. Good work passes untouched. Never restyle, never add a graphic, never change timing that has no finding.
+Change as little as possible. Good work passes untouched. Never restyle, never turn an infographic into text, never add a graphic, never change timing that has no finding.
 
 Answer with "reply" = one sentence saying what you checked and changed, and "ops" = exactly ONE operation named "qa":
 {"op": "qa", "args": {"verdict": "pass | fixed | problems", "issues": [{"item": 0, "problem": "what is wrong, in plain words", "fixed": true}], "fixes": [{"item": 0, "set": {"headline": "…"}}, {"item": 3, "drop": true}], "reply_to_client": "the corrected message, or empty string when the original is right"}}
-"set" may hold only these fields of a graphic: kind, layout, kicker, headline, dek, points, points_src, stat, label, meta, quote, name, role, url, button, src, duration. "verdict" is "pass" when you changed nothing and found nothing, "fixed" when your fixes solve everything, "problems" when something is wrong that you could not fix (list it with fixed:false).`;
-const QA_SET = ['kind', 'layout', 'kicker', 'headline', 'dek', 'points', 'points_src', 'stat', 'label', 'meta', 'quote', 'name', 'role', 'url', 'button', 'src', 'duration'];
+"set" may hold only these fields of a graphic: kind, draw (the whole object), layout, kicker, headline, dek, points, points_src, stat, label, meta, quote, name, role, url, button, src, duration. "verdict" is "pass" when you changed nothing and found nothing, "fixed" when your fixes solve everything, "problems" when something is wrong that you could not fix (list it with fixed:false).`;
+const QA_SET = ['kind', 'draw', 'layout', 'kicker', 'headline', 'dek', 'points', 'points_src', 'stat', 'label', 'meta', 'quote', 'name', 'role', 'url', 'button', 'src', 'duration'];
 const qaOf = r => { const d = (r?.ops || []).find(o => o.op === 'qa'); return d && typeof d.verdict === 'string' ? d : null; };
 const qaOn = () => aiSettings.get().qa !== 'off';
 const spentQA = () => (RUN?.steps || []).filter(x => x.step.startsWith('qa')).reduce((a, x) => a + (x.credits || 0), 0);
@@ -1194,7 +1254,7 @@ async function qaCut(p, ops, text) {
 const QA_DIRECTION = `You are quality control for a creative director's brief for the graphics of a short video, checking it before a designer builds it. You get the speech still in the video (kept_transcript, source times), the kept ranges, the "direction" with its numbered beats, and "findings" from automatic checks. Check:
 1. Truth. Every number, name, date and place under on_screen is said in kept_transcript. Anything else is a fault: correct the words, or drop the beat if nothing true is left.
 2. Timing. Each beat's src is the moment its content is said, inside a kept range, and beats do not overlap (a beat's until is before the next beat's src). Fix every finding.
-3. Shape. Exactly one beat is the hero. The forms vary (not every beat a list). At most 7 beats. One consistent label system.
+3. Shape. Exactly one beat is the hero. The forms are pictures and vary (at most one list, or two when placements say "panel"). At most 7 beats (11 with "panel" and "picture" placements). One list he enumerates is one beat that builds: when several beats show single items of the same list, keep the first, give it all the items in on_screen.lines with their sync times and the last one's until, and drop the others. A map shows only real places he names. One consistent label system.
 4. Words. Headline at most 6 words with ONE *accent* word, each line at most 5 words, correct spelling.
 
 ${QA_ANSWER.replace('FIXES', '[{"item": 1, "set": {"src": 25.0, "on_screen": {"headline": "…"}}}, {"item": 4, "drop": true}]')}
@@ -1348,13 +1408,20 @@ Reply with: "reply" — one or two friendly sentences to the user describing wha
     type: 'object', additionalProperties: false, required: ['reply', 'ops'],
     properties: {
       reply: { type: 'string' },
-      ops: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['op', 'args_json'], properties: { op: { type: 'string', enum: ['generate', 'set_style', 'set_aspect', 'update_scene', 'add_scene', 'remove_scene', 'duplicate_scene', 'move_scene', 'pacing', 'set_duration', 'captions', 'music', 'look', 'transitions', 'add_title', 'remove_titles', 'color', 'use_media', 'clip_ranges', 'rename', 'graphics', 'remove_graphics', 'fix_caption', 'brand', 'design_style', 'use_style', 'edit_title', 'adjust_style', 'cutaways', 'remove_cutaways', 'keywords', 'watermark'] }, args_json: { type: 'string' } } } },
+      ops: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['op', 'args_json'], properties: { op: { type: 'string', enum: ['generate', 'set_style', 'set_aspect', 'update_scene', 'add_scene', 'remove_scene', 'duplicate_scene', 'move_scene', 'pacing', 'set_duration', 'captions', 'music', 'look', 'transitions', 'add_title', 'remove_titles', 'color', 'use_media', 'clip_ranges', 'rename', 'graphics', 'remove_graphics', 'fix_caption', 'brand', 'design_style', 'use_style', 'edit_title', 'adjust_style', 'cutaways', 'remove_cutaways', 'headlines', 'frame', 'keywords', 'watermark'] }, args_json: { type: 'string' } } } },
     },
   };
   if (mode === 'server') {
     // the server picks the provider and model, enforces limits and returns {reply, ops}
     const r = await routed('edit', { system, messages: merged, effort: cfg.effort || 'medium' }, r => `ops: ${(r.ops || []).map(o => o.op).join(', ') || 'none'}`);
     let ops = keepBrand(p, r.ops || []), reply = r.reply;
+    const picked = p.settings.template && (p.chat || []).filter(m => m.role === 'user').length <= 1, inLook = list => (picked ? list.filter(o => !['use_style', 'design_style', 'set_style'].includes(o.op)) : list); // the first edit keeps the template the user picked
+    ops = inLook(ops);
+    if (ops.some(o => o.op === 'generate') && speaks(p) && !asksForPages(text)) {
+      // it was about to replace the user's footage with pages: once more, with that ruled out unless the topic is another one
+      const again = await routed('edit', { system, messages: [...merged.slice(0, -1), { role: 'user', content: [].concat(merged[merged.length - 1].content).map(b => (typeof b === 'string' ? b : b.text || '')).join('\n') + '\n\nYour first answer used generate, which throws the user\'s own footage away and leaves a slideshow. Edit the footage instead: clip_ranges from the transcript (keep the person on screen), then graphics about what is said, in the chosen look. Only if the request is about a subject that has nothing to do with what is said in the clip may you use generate.' }], effort: cfg.effort || 'medium' }, r2 => `ops: ${(r2.ops || []).map(o => o.op).join(', ') || 'none'}`).catch(e => { console.warn('second edit failed', e.message); return null; });
+      if (again?.ops?.length) { extra += again.credits?.charged || 0; ops = inLook(keepBrand(p, again.ops)); reply = again.reply || reply; }
+    }
     // a template chosen in AI settings wins over the editor's own style choice (a style picked with a brand look wins over both)
     const tpl = !p.brand?.style && cfg.template && (STYLES[cfg.template] || libraryKit(cfg.template)) ? cfg.template : null;
     if (tpl && ops.some(o => o.op === 'clip_ranges' || o.op === 'generate' || o.op === 'use_style' || o.op === 'design_style' || o.op === 'set_style'))
@@ -1401,7 +1468,7 @@ export async function plan(p, text, ctx) {
         error: error || undefined, reply: r?.reply, ops: (r?.ops || []).map(o => o.op),
         cut: cut ? { parts: cut.ranges.length, kept: +cut.ranges.reduce((n, x) => n + (x.end - x.start), 0).toFixed(1), ranges: cut.ranges.map(x => [+(+x.start).toFixed(1), +(+x.end).toFixed(1)]) } : null,
         style: style ? (style.op === 'use_style' ? 'used ' + style.id : 'designed ' + (style.kit?.name || '') + (style.base || style.kit?.base ? ' on ' + (style.base || style.kit.base) : '')) : null,
-        graphics: (gfx?.items || []).map(i => ({ kind: i.kind, at: i.src ?? i.at, duration: i.duration, layout: i.layout, text: i.headline || i.stat || i.quote || i.name || '', points: i.points, synced: !!i.points_src })),
+        graphics: (gfx?.items || []).map(i => ({ kind: i.kind, at: i.src ?? i.at, duration: i.duration, layout: i.layout, text: i.headline || i.stat || i.quote || i.name || '', points: i.points || i.draw?.items?.map(x => x?.label), draw: i.draw?.type, synced: !!i.points_src })),
         source: p.media.filter(m => m.type === 'video').map(m => ({ name: m.name, seconds: +(m.duration || 0).toFixed(1) })),
       });
       saveRun(run);

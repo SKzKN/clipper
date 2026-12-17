@@ -195,7 +195,7 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
         ${field('Format', sel('p.settings.aspect', ASPECTS, s.aspect))}
         ${field('Frame rate', `<select data-path="p.settings.fps" data-num>${[24, 25, 30, 60].map(f => `<option ${f === s.fps ? 'selected' : ''}>${f}</option>`).join('')}</select>`)}
         ${field('Duration', `<input type="text" disabled value="${tc(timelineDuration(p), s.fps)}">`)}`) +
-        sec('Style (AI scenes)', `${field('Style', sel('p.settings.style', Object.fromEntries(Object.entries(STYLES).filter(([k, v]) => v.kit || k === s.style)), s.style))}${field('Look', sel('p.settings.look', LOOKS, s.look))}${field('Transitions', sel('p.settings.transition', TRANSITIONS, s.transition))}`) +
+        sec('Style (AI scenes)', `${field('Style', sel('p.settings.style', Object.fromEntries(Object.entries(STYLES).filter(([k, v]) => v.kit || k === s.style)), s.style))}${field('Speaker', sel('p.settings.frame', { stage: 'In a frame, graphics below', full: 'Full screen' }, s.frame || 'stage'))}${field('Look', sel('p.settings.look', LOOKS, s.look))}${field('Transitions', sel('p.settings.transition', TRANSITIONS, s.transition))}`) +
         sec('Captions', `${field('Enabled', `<input type="checkbox" data-path="p.settings.captions.on" ${s.captions.on ? 'checked' : ''}>`)}${field('Style', sel('p.settings.captions.style', CAPTION_STYLES, s.captions.style))}`) +
         sec('Music', `${field('Enabled', `<input type="checkbox" data-path="p.settings.music.on" ${s.music.on ? 'checked' : ''}>`)}${field('Mood', sel('p.settings.music.mood', MOODS, s.music.mood))}${prop('Volume', 'p.settings.music.volume', s.music.volume ?? 0.6, { max: 1 })}`) +
         `<div class="insp empty">Select a clip in the timeline to edit its transform, text, speed, transitions and colour.</div>`;
@@ -232,7 +232,7 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
     if (c.type === 'graphic' && focus !== 'transform') {
       const g = c.graphic || {};
       h += sec('Motion graphic', `
-        ${field('Kind', sel('graphic.kind', { page: 'Footage page', statement: 'Statement', points: 'Key points', cards: 'Cards', stat: 'Big number', chart: 'Bar chart', quote: 'Quote', article: 'Article', chapter: 'Chapter', lower: 'Lower third', cta: 'End card' }, g.kind))}
+        ${field('Kind', sel('graphic.kind', { ...(g.draw ? { infographic: 'Infographic' } : {}), page: 'Footage page', statement: 'Statement', points: 'Key points', cards: 'Cards', stat: 'Big number', chart: 'Bar chart', quote: 'Quote', article: 'Article', chapter: 'Chapter', lower: 'Lower third', cta: 'End card' }, g.kind))}
         ${['page', 'cta', 'lower'].includes(g.kind) ? '' : field('Layout', sel('graphic.layout', { full: 'Full page', split: 'Split with speaker', overlay: 'Card over speaker' }, g.layout || 'full'))}
         ${field('Kicker', `<input type="text" data-path="graphic.kicker" value="${esc(g.kicker || '')}">`)}
         ${field('Headline', `<textarea data-path="graphic.headline" rows="2">${esc(g.headline || '')}</textarea>`)}
