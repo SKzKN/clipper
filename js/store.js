@@ -1,5 +1,5 @@
 // Project model, persistence (localStorage + IndexedDB for media), undo/redo
-import { uid, bus, snapFrame } from './util.js';
+import { uid, bus, snapFrame, toast } from './util.js';
 import { normalizeKit, kitStyle, loadFonts } from './graphics.js';
 import { CAPTION_THEMES } from './captions.js';
 import { LIBRARY } from './style-library.js';
@@ -221,14 +221,17 @@ function writeLocal(p) {
   } catch (e) {
     // storage full: drop old version snapshots and retry
     p.chat.forEach((m, i) => { if (i < p.chat.length - 6) delete m.version; });
-    try { localStorage.setItem(PKEY(p.id), JSON.stringify(p)); } catch { console.warn('save failed', e); }
+    try { localStorage.setItem(PKEY(p.id), JSON.stringify(p)); } catch {
+      console.warn('save failed', e);
+      if (!cloudHooks.uid() && !fullWarned++) toast('This browser’s storage is full, so the last changes couldn’t be saved. Export the project file or delete an old project.', 'error', 8000);
+    }
   }
   const list = readIndex().filter(x => x.id !== p.id);
   list.unshift(indexEntry(p));
   list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   writeIndex(list);
 }
-let saveTimer;
+let saveTimer, fullWarned = 0;
 export function saveProject(p) { dirty.add(p); clearTimeout(saveTimer); saveTimer = setTimeout(() => saveProjectNow(p), 300); }
 
 // keep: ids of clips whose files stay on this device (only with local: they are not in the account)
@@ -390,6 +393,17 @@ export function reflowMain(p) {
     }
     t = end(c);
   }
+}
+
+// Sets how long a clip plays. Footage can't run past the end of its file, and a clip's linked partner
+// (a video's own sound) gets the same length so picture and sound stay together. Returns the length used.
+export function setClipLength(p, c, d, fps = p.settings?.fps || 30) {
+  const m = c.mediaId && (c.type === 'video' || c.type === 'audio') ? mediaOf(p, c.mediaId) : null;
+  if (m?.duration) d = Math.min(d, (m.duration - (c.in || 0)) / (c.speed || 1));
+  d = snapFrame(Math.max(1 / fps, d), fps);
+  c.duration = d;
+  if (c.linkId) p.clips.forEach(o => { if (o !== c && o.linkId === c.linkId) o.duration = d; });
+  return d;
 }
 
 // Overwrite: carve [s,e) out of a track (used on drop / move)

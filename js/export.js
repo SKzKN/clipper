@@ -182,10 +182,11 @@ export function toEDL(p) {
     if (c.transition?.type && c.transition.type !== 'cut') lines.push(`* ZHORTS TRANSITION: ${c.transition.type.toUpperCase()} ${c.transition.duration}s`);
     lines.push('');
   };
+  const keep = new Set(exportable(p)); // like the other formats: no disabled clips, no music that is switched off
   const v1 = p.tracks.find(t => t.kind === 'video');
-  clipsOn(p, v1.id).forEach(c => ev(c, c.type === 'video' && c.linkId ? 'AA/V' : 'V'));
+  clipsOn(p, v1.id).filter(c => keep.has(c)).forEach(c => ev(c, c.type === 'video' && c.linkId ? 'AA/V' : 'V'));
   const a1 = p.tracks.find(t => t.kind === 'audio');
-  if (a1) clipsOn(p, a1.id).filter(c => !c.linkId).forEach(c => ev(c, 'AA'));
+  if (a1) clipsOn(p, a1.id).filter(c => !c.linkId && keep.has(c)).forEach(c => ev(c, 'AA'));
   return lines.join('\n');
 }
 

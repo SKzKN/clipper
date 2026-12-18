@@ -141,6 +141,8 @@ export function renderDialog({ scale = 1, bitrate = 12e6, name } = {}) {
     onMount(m) {
       job = renderVideo(engine, { scale, bitrate, onProgress: f => { m.querySelector('#bar').style.width = (f * 100).toFixed(1) + '%'; m.querySelector('#pct').textContent = Math.round(f * 100) + '%'; } });
       m.querySelector('#cancel').onclick = () => { job.cancel(); close(); };
+      // a click beside the dialog closes it: stop the render too, or it keeps playing and downloads out of sight
+      m.parentNode.addEventListener('mousedown', e => { if (e.target === m.parentNode) job.cancel(); });
       job.done.then(({ blob, ext }) => { download(`${name || slug(p.name)}.${ext}`, blob); toast('Render complete — downloaded'); close(); }).catch(() => {});
     },
   });

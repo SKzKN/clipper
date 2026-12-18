@@ -1,6 +1,6 @@
 // Zhorts Studio — the advanced, Resolve-style editor (Media · Cut · Edit · Fusion · Color · Fairlight · Deliver)
 import { LOGO_SVG, esc, tc, toast, $, $$, bus, clamp, snapFrame, uid, download, slug } from './util.js';
-import { S, commit, undo, redo, pushUndo, snapshotOf, end, clipsOn, timelineDuration, importFile, saveProject, mediaOf, mediaURL, makeClip, carve, splitClip, roleTrack, canvasSize, STYLES, adoptStyle, LOOKS, MOODS, TRANSITIONS, CAPTION_STYLES, ASPECTS, mediaStore } from './store.js';
+import { S, commit, undo, redo, pushUndo, setClipLength, snapshotOf, end, clipsOn, timelineDuration, importFile, saveProject, mediaOf, mediaURL, makeClip, carve, splitClip, roleTrack, canvasSize, STYLES, adoptStyle, LOOKS, MOODS, TRANSITIONS, CAPTION_STYLES, ASPECTS, mediaStore } from './store.js';
 import { engine, transformAt } from './engine.js';
 import { openCaptionGallery } from './caption-ui.js';
 import { createTimeline, TL, dropItem } from './timeline.js';
@@ -159,7 +159,7 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
         } else if (path === 'speed') {
           const old = c.speed || 1; v = clamp(v, 0.1, 8);
           [c, ...p.clips.filter(x => c.linkId && x.linkId === c.linkId && x !== c)].forEach(x => { x.duration = snapFrame(x.duration * old / v); x.speed = v; });
-        } else if (path === 'duration') c.duration = snapFrame(Math.max(1 / fps(), v));
+        } else if (path === 'duration') setClipLength(p, c, v, fps());
         else if (path.startsWith('scene.colors.')) {
           if (!c.scene.colors) c.scene.colors = [...(STYLES[p.settings.style].palettes[(c.scene.pi || 0) % 4])];
           c.scene.colors[+path.split('.')[2]] = v;
@@ -573,7 +573,7 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
     if (mod && k === '/') { e.preventDefault(); setAI(!aiOpen); return; }
     if (e.target.closest('input,textarea,select')) return;
     if (e.code === 'Space') { e.preventDefault(); engine.rate = 1; engine.toggle(); return; }
-    if (mod && k === 'z') { e.preventDefault(); act(e.shiftKey ? 'redo' : 'undo'); return; }
+    if (mod && (k === 'z' || k === 'y')) { e.preventDefault(); act(e.shiftKey || k === 'y' ? 'redo' : 'undo'); return; }
     if (mod && k === 'b') { e.preventDefault(); act('split'); return; }
     if (mod && k === 'a') { e.preventDefault(); p.clips.forEach(c => S.selection.add(c.id)); bus.emit('select'); return; }
     if (mod && k === 'c') { clipboard = p.clips.filter(c => S.selection.has(c.id)).map(c => JSON.parse(JSON.stringify(c))); if (clipboard.length) toast(`Copied ${clipboard.length} clip(s)`); return; }
@@ -641,7 +641,11 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
     off();
     let log = [];
     if (res.ops.length === 1 && res.ops[0].op === 'undo') { const l = undo(); log = l ? [`Reverted: ${l}`] : []; res.reply ||= l ? 'Undone.' : 'Nothing to undo.'; }
-    else if (res.ops.length) log = commit('AI: ' + text.slice(0, 40), pp => applyOps(pp, res.ops, {})) || [];
+    else if (res.ops.length) {
+      const was = snapshotOf(p);
+      log = commit('AI: ' + text.slice(0, 40), pp => applyOps(pp, res.ops, {})) || [];
+      if (log.length && snapshotOf(p) === was) { log = []; res.reply = 'That didn’t change anything on this timeline.'; } // understood, but nothing to change
+    }
     p.chat.push({ role: 'assistant', text: res.reply || (log.length ? 'Done.' : 'I couldn’t map that to an edit. Try “faster”, “cinematic”, “16:9” or “remove scene 2”.'), edits: log, version: log.length ? snapshotOf(p) : null, vlabel: text.slice(0, 38), time: Date.now() });
     saveProject(p);
     aiBusy = false; aiSend.disabled = false; aiRender();
