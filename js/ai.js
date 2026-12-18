@@ -4,7 +4,7 @@ import { CAPTION_THEMES } from './captions.js';
 import { serverAIAvailable, invokeAI } from './cloud.js';
 import { ensureSpeech } from './transcribe.js';
 import { EDITOR_MODELS, DEFAULT_EDITOR, routeFor } from './config.js';
-import { STYLES, LOOKS, MOODS, TRANSITIONS, CAPTION_STYLES, ASPECTS, makeClip, scenes, mainTrack, roleTrack, reflowMain, end, timelineDuration, clipsOn, mediaOf, mediaURL, listKits, kitById, saveKit, registerKit, adoptStyle } from './store.js';
+import { STYLES, LOOKS, MOODS, TRANSITIONS, CAPTION_STYLES, ASPECTS, makeClip, scenes, mainTrack, roleTrack, reflowMain, setClipLength, end, timelineDuration, clipsOn, mediaOf, mediaURL, listKits, kitById, saveKit, registerKit, adoptStyle } from './store.js';
 import { LIBRARY, libraryKit, fromLibrary } from './style-library.js';
 import { clamp, snapFrame, uid, bus } from './util.js';
 import { brandKit, brandForAI, keepBrand } from './brand.js';
@@ -327,7 +327,7 @@ export function localPlan(p, text, ctx = {}) {
   const exciting = /\b(more )?(exciting|excited|intense|dynamic|hype|hyped)\b/.test(lower);
   if (/\b(faster|snappier|quicker|speed (it )?up|more energy|tighter|punchier|punchy)\b/.test(lower) || (/\bshorter\b/.test(lower) && !secs && !scoped) || (exciting && !scoped)) ops.push({ op: 'pacing', factor: 0.75 });
   else if (/\b(slower|calmer|slow (it )?down|more breathing room|let it breathe)\b/.test(lower) || (/\blonger\b/.test(lower) && !secs && !scoped)) ops.push({ op: 'pacing', factor: 1.3 });
-  if (secs && !wantsNew && /\b(make it|total|long|length|duration|trim|cut (it )?(to|down))\b/.test(lower)) ops.push({ op: 'set_duration', seconds: secs });
+  if (secs && !wantsNew && !sceneNamed && /\b(make it|total|long|length|duration|trim|cut (it )?(to|down))\b/.test(lower)) ops.push({ op: 'set_duration', seconds: secs });
 
   // captions
   if (/\b(captions?|subtitles?|subs)\b/.test(lower)) {
@@ -540,11 +540,18 @@ export function applyOps(p, ops, ctx = {}) {
         }
         case 'set_style': if (STYLES[o.style]) { p.settings.style = o.style; adoptStyle(p); const st = STYLES[o.style]; p.settings.transition = st.transition; p.settings.captions.style = st.caption; p.settings.music.mood = st.mood; if (st.noMusic) p.settings.music.on = false; log.push(p.brand && p.kit?.brand ? `Switched to the ${st.name} style, kept in your ${p.brand.name} look` : `Restyled everything as ${st.name} (fonts, palette, transitions, captions${st.noMusic ? ', no music bed' : ', music'})`); } break;
         case 'set_aspect': if (ASPECTS[o.aspect]) { p.settings.aspect = o.aspect; log.push(`Reframed to ${ASPECTS[o.aspect].label}`); } break;
-        case 'pacing': list().forEach(c => { if (c.type === 'scene' || c.type === 'image') c.duration = snapFrame(clamp(c.duration * o.factor, 1, 12)); }); log.push(o.factor < 1 ? 'Tightened the pacing — every scene is shorter' : 'Slowed the pacing so each scene can breathe'); break;
+        case 'pacing': {
+          // only generated scenes and photos have a free length; footage keeps its cut
+          const free = list().filter(c => c.type === 'scene' || c.type === 'image');
+          free.forEach(c => { c.duration = snapFrame(clamp(c.duration * o.factor, 1, 12)); });
+          if (free.length) log.push(o.factor < 1 ? 'Tightened the pacing — every scene is shorter' : 'Slowed the pacing so each scene can breathe');
+          break;
+        }
         case 'set_duration': {
           const cur = list().reduce((s, c) => s + c.duration, 0) || 1; const f = o.seconds / cur;
-          list().forEach(c => { c.duration = snapFrame(clamp(c.duration * f, 0.8, 20)); });
-          log.push(`Retimed the edit to ~${o.seconds}s`); break;
+          list().forEach(c => setClipLength(p, c, clamp(c.duration * f, 0.8, 20)));
+          const got = list().reduce((s, c) => s + c.duration, 0);
+          log.push(got < o.seconds - 0.5 ? `Retimed the edit to ${got.toFixed(1)}s, as long as your footage allows` : `Retimed the edit to ~${o.seconds}s`); break;
         }
         case 'captions': p.settings.captions.on = o.on !== false; if (o.style && CAPTION_STYLES[o.style]) p.settings.captions.style = o.style; log.push(o.on === false ? 'Removed captions' : `Captions on · ${CAPTION_STYLES[p.settings.captions.style]} style`); break;
         case 'music': {
@@ -560,8 +567,8 @@ export function applyOps(p, ops, ctx = {}) {
               for (const k of ['headline', 'sub', 'kicker', 'voiceover', 'emoji', 'layout', 'motion', 'colors']) if (o[k] != null) c.scene[k] = o[k];
               if (o.headline) c.name = o.headline.replace(/\*/g, '').slice(0, 40);
             } else if (o.voiceover) c.caption = o.voiceover;
-            if (o.duration) c.duration = snapFrame(clamp(o.duration, 0.5, 30));
-            if (o.durationDelta) c.duration = snapFrame(clamp(c.duration + o.durationDelta, 0.5, 30));
+            if (o.duration) setClipLength(p, c, clamp(o.duration, 0.5, 30));
+            if (o.durationDelta) setClipLength(p, c, clamp(c.duration + o.durationDelta, 0.5, 30));
           }
           const what = Object.keys(o).filter(k => !['op', 'index'].includes(k)).map(k => (k === 'emoji' && !o.emoji ? 'removed the emoji' : k === 'layout' ? ({ big: 'bigger text', center: 'smaller text', top: 'text moved up', bottom: 'text moved down' }[o.layout] || 'layout') : { durationDelta: o.durationDelta < 0 ? 'shorter' : 'longer', colors: 'background colours', motion: 'more movement' }[k] || k)).join(', ');
           log.push(`Updated ${o.index === 'all' ? 'all scenes' : `scene ${o.index}`}: ${what}`); break;

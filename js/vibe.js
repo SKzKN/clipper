@@ -1,6 +1,6 @@
 // The Lovable-style workspace: chat on the left, live video preview on the right.
 import { LOGO_SVG, esc, fmt, toast, $, bus, clamp, modal } from './util.js';
-import { S, commit, undo, scenes, end, ASPECTS, STYLES, importFile, saveProject, snapshotOf, restoreSnapshot, mediaOf, canvasSize } from './store.js';
+import { S, commit, undo, redo, setClipLength, scenes, end, ASPECTS, STYLES, importFile, saveProject, snapshotOf, restoreSnapshot, mediaOf, canvasSize } from './store.js';
 import { engine, collectHits } from './engine.js';
 import { plan, applyOps, HELP, HELP_SHORT, SUGGESTIONS, aiSettings, finalize, claudeMode, aiName } from './ai.js';
 import { creditsNow, onCredits, fmtCredits } from './cloud.js';
@@ -15,6 +15,7 @@ const ARROW = SVG('<path d="M5 19L19 5"/><path d="M10 5h9v9"/>');
 const INK = ['#ff3b6b', '#ffd60a', '#22d3ee', '#ffffff'];
 const KIND_LABEL = { headline: 'headline', sub: 'subtitle', kicker: 'label', emoji: 'emoji', caption: 'caption', title: 'title overlay', media: 'clip', background: 'background' };
 
+const NO_CHANGE = 'That didn’t change anything in this video, so I left it as it is. Try saying exactly what to change, like “make it 15 seconds” or “scene 2 headline "…"”.';
 const INTROS = ['Done! Here’s what I changed:', 'Here you go — I updated your video:', 'All set. Changes:', 'Nice idea. I made these edits:'];
 const GEN_INTROS = ['Your first cut is ready. Hit play and tell me what to tweak.', 'Here’s a first version — press play, then ask for changes like “faster” or “cinematic”.'];
 
@@ -147,7 +148,10 @@ export function mountVibe(root, { home, studio }) {
     if (res.ops.length === 1 && res.ops[0].op === 'undo') {
       const l = undo(); log = l ? [`Reverted: ${l}`] : []; res.reply = l ? 'Undone.' : 'Nothing to undo.';
     } else if (res.ops.length) {
+      const was = snapshotOf(p);
       log = commit('AI: ' + text.slice(0, 40), pp => applyOps(pp, res.ops, ctx)) || [];
+      if (log.length && snapshotOf(p) === was) { log = []; res.reply = NO_CHANGE; } // understood, but there was nothing for it to change
+      else if (!log.length) res.reply ||= NO_CHANGE;
     }
     if (before && log.length) p.chat.splice(p.chat.length - 1, 0, { role: 'assistant', original: true, text: '', version: before, vlabel: 'Original', time: Date.now() });
     const thought = ((performance.now() - t0) / 1000).toFixed(0);
@@ -274,7 +278,7 @@ export function mountVibe(root, { home, studio }) {
     const i = +e.target.closest('[data-i]').dataset.i;
     commit('Edit scene', pp => {
       const c = scenes(pp)[i]; if (!c) return;
-      if (f === 'duration') c.duration = clamp(+e.target.value || 1, 0.5, 30);
+      if (f === 'duration') setClipLength(pp, c, clamp(+e.target.value || 1, 0.5, 30));
       else if (f === 'caption') c.caption = e.target.value;
       else { c.scene[f] = e.target.value; if (f === 'headline') c.name = e.target.value.replace(/\*/g, '').slice(0, 40); }
       finalize(pp);
@@ -491,7 +495,9 @@ export function mountVibe(root, { home, studio }) {
     }
     if (e.key.toLowerCase() === 'd' && !e.metaKey && !e.ctrlKey && view === 'preview') { e.preventDefault(); startDraw(); return; }
     if (e.code === 'Space') { e.preventDefault(); engine.toggle(); }
-    if ((e.metaKey || e.ctrlKey) && e.key === 'z') { e.preventDefault(); const l = undo(); toast(l ? 'Undid: ' + l : 'Nothing to undo'); }
+    const k = e.key.toLowerCase();
+    if ((e.metaKey || e.ctrlKey) && (k === 'y' || (k === 'z' && e.shiftKey))) { e.preventDefault(); const l = redo(); toast(l ? 'Redid: ' + l : 'Nothing to redo'); }
+    else if ((e.metaKey || e.ctrlKey) && k === 'z') { e.preventDefault(); const l = undo(); toast(l ? 'Undid: ' + l : 'Nothing to undo'); }
   };
   addEventListener('keydown', onKey);
 
