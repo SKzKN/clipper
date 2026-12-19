@@ -25,7 +25,7 @@ Two ways to edit the same project:
 python3 serve.py        # http://localhost:5178
 ```
 
-No build step and no dependencies. Projects are saved in localStorage and media in IndexedDB.
+No build step and no dependencies. Projects and media are saved in IndexedDB.
 
 ## AI
 

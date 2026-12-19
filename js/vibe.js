@@ -1,9 +1,9 @@
 // The Lovable-style workspace: chat on the left, live video preview on the right.
 import { LOGO_SVG, esc, fmt, toast, $, bus, clamp, modal } from './util.js';
-import { S, commit, undo, redo, setClipLength, scenes, end, ASPECTS, STYLES, importFile, saveProject, snapshotOf, restoreSnapshot, mediaOf, canvasSize } from './store.js';
+import { S, commit, undo, redo, setClipLength, scenes, end, ASPECTS, STYLES, importFile, saveProject, saveState, snapshotOf, restoreSnapshot, mediaOf, canvasSize } from './store.js';
 import { engine, collectHits } from './engine.js';
 import { plan, applyOps, HELP, HELP_SHORT, SUGGESTIONS, aiSettings, finalize, claudeMode, aiName } from './ai.js';
-import { creditsNow, onCredits, fmtCredits } from './cloud.js';
+import { creditsNow, onCredits, fmtCredits, user } from './cloud.js';
 import { ensureTranscripts, awaitTranscripts, txStatus, retranscribe, SPEECH_LANGS } from './transcribe.js';
 import { I, openSettings, exportMenu } from './ui.js';
 import { liveProgress } from './progress.js';
@@ -483,7 +483,10 @@ export function mountVibe(root, { home, studio }) {
   const offTx = bus.on('transcript', renderTx);
   renderTx();
   ensureTranscripts(p);
-  const offChange = bus.on('change', () => { renderAll(); renderQuick(); const s = $('#saved', root); s.textContent = 'Saving…'; setTimeout(() => (s.textContent = 'Auto-saved'), 600); });
+  const SAVED = { saving: 'Saving…', saved: 'Auto-saved', failed: user() ? 'Not saved on this device' : 'Not saved' };
+  const showSaved = () => { const s = $('#saved', root); if (s) s.textContent = SAVED[saveState(p)]; };
+  const offSaved = bus.on('saved', ({ id }) => { if (id === p.id) showSaved(); });
+  const offChange = bus.on('change', () => { renderAll(); renderQuick(); showSaved(); });
 
   const onKey = e => {
     if (e.target.closest('input,textarea,select')) return;
@@ -509,5 +512,5 @@ export function mountVibe(root, { home, studio }) {
   if (pend) { localStorage.removeItem('zhorts.pending.' + p.id); const { text, attachments } = JSON.parse(pend); setTimeout(() => doSend(text, attachments || []), 250); }
   else setTimeout(() => input.focus(), 50);
 
-  return () => { offT(); offS(); offChange(); offCredits(); offTx(); removeEventListener('keydown', onKey); removeEventListener('resize', onResize); engine.pause(); };
+  return () => { offT(); offS(); offChange(); offSaved(); offCredits(); offTx(); removeEventListener('keydown', onKey); removeEventListener('resize', onResize); engine.pause(); };
 }

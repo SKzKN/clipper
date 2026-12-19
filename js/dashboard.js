@@ -139,7 +139,8 @@ export function mountDashboard(root, { open }) {
   render();
 
   // ---- actions
-  const setFolder = (id, name) => { const p = loadProject(id); if (!p) return; if (name) p.folder = name; else delete p.folder; saveProjectNow(p); };
+  const change = async (id, fn) => { const p = await loadProject(id); if (p) { fn(p); saveProjectNow(p); } if (grid.isConnected) render(); }; // the list has it at once
+  const setFolder = (id, name) => change(id, p => { if (name) p.folder = name; else delete p.folder; });
   const ask = (title, label, value, ok, done) => modal(`<h3>${esc(title)}</h3>
       <label class="ho-field"><span>${esc(label)}</span><input type="text" id="dlg-in" maxlength="60" value="${esc(value)}"></label>
       <div class="ho-actions"><button class="btn" data-close type="button">Cancel</button><button class="btn primary" id="dlg-ok" type="button">${esc(ok)}</button></div>`, {
@@ -165,12 +166,12 @@ export function mountDashboard(root, { open }) {
       <div class="it" data-do="newf">New folder…</div>
       <div class="sep"></div><div class="it danger" data-do="del">Delete</div>`, {
       onMount(d, close) {
-        d.querySelectorAll('[data-move]').forEach(it => (it.onclick = () => { close(); setFolder(id, it.dataset.move); render(); }));
+        d.querySelectorAll('[data-move]').forEach(it => (it.onclick = () => { close(); setFolder(id, it.dataset.move); }));
         d.querySelectorAll('[data-do]').forEach(it => (it.onclick = () => {
           close();
           const a = it.dataset.do;
           if (a === 'open') open(id);
-          else if (a === 'rename') ask('Rename project', 'Name', x.name || '', 'Save', name => { const p = loadProject(id); if (!p) return; p.name = name; saveProjectNow(p); render(); });
+          else if (a === 'rename') ask('Rename project', 'Name', x.name || '', 'Save', name => change(id, p => { p.name = name; }));
           else if (a === 'newf') newFolder(name => setFolder(id, name));
           else if (a === 'del' && confirm(`Delete “${x.name}”? This cannot be undone.`)) { deleteProject(id); render(); }
         }));
