@@ -1,8 +1,8 @@
 // Accounts and cloud sync via Supabase.
-// Projects stay cached in localStorage (fast, works offline); when signed in, every save is
+// Projects are also kept on this device (fast, works offline); when signed in, every save is
 // also pushed to the `projects` table and imported clips to the private `media` bucket.
 import { SUPABASE_URL, SUPABASE_ANON_KEY, BILLING } from './config.js';
-import { S, cloudHooks, allLocalProjects, loadProject, putLocalProject, saveProjectNow, deleteProject, mediaStore } from './store.js';
+import { S, cloudHooks, allLocalProjects, loadProject, putLocalProject, saveProjectNow, flushProject, saveState, deleteProject, mediaStore } from './store.js';
 import { toast } from './util.js';
 
 export const cloudEnabled = !!(SUPABASE_URL && SUPABASE_ANON_KEY);
@@ -123,7 +123,7 @@ export async function signInWithGoogle() {
 // Returns how many projects keep something on this device because it isn't in the account.
 export async function signOut() {
   const uid = user()?.id;
-  if (S.project && (!S.project.owner || S.project.owner === uid)) saveProjectNow(S.project); // an edit still waiting to be saved
+  if (S.project && (!S.project.owner || S.project.owner === uid)) flushProject(S.project); // an edit still waiting to be saved
   const safe = uid ? await inAccount(uid) : null; // asked before the session ends: afterwards the account can't be read
   await sb?.auth.signOut();
   session = null;
@@ -134,11 +134,11 @@ export async function signOut() {
   let kept = 0;
   for (const x of allLocalProjects()) {
     if (!x.owner || x.owner !== uid) continue;
-    const p = loadProject(x.id); if (!p) continue;
+    const p = await loadProject(x.id); if (!p) continue;
     const saved = !!safe?.projects && (safe.projects.get(p.id) || 0) >= (p.updatedAt || 0) - 1000;
     const here = new Set();
     for (const m of p.media) if (!safe?.files?.has(m.id) && await mediaStore.get(m.id)) here.add(m.id);
-    if (saved) deleteProject(p.id, { local: true, keep: here });
+    if (saved) await deleteProject(p.id, { local: true, keep: here });
     if (!saved || here.size) kept++;
   }
   emit();
@@ -165,14 +165,15 @@ async function inAccount(uid) {
   } catch (e) { console.warn('could not read the clips in the account', e); }
   return out;
 }
-export function rememberAfterLogin(hash) { localStorage.setItem(AFTER_LOGIN, hash); }
+export function rememberAfterLogin(hash) { try { localStorage.setItem(AFTER_LOGIN, hash); } catch {} } // only a convenience: never stand in the way of the login page
 function takeAfterLogin() { const h = localStorage.getItem(AFTER_LOGIN); localStorage.removeItem(AFTER_LOGIN); return h; }
 
 // ---------------------------------------------------------------- sync
-let warned = false;
-const syncError = (what, e) => {
-  console.warn(what, e);
-  if (!warned) { warned = true; toast(`Couldn't sync to your account (${e.message || e}). Your work is saved on this device.`, 'error', 5000); }
+const warned = new Set();
+// Says what went wrong once per kind of problem; the details are for the console.
+const syncError = (kind, e, message) => {
+  console.warn(`sync: ${kind} failed`, e);
+  if (!warned.has(kind)) { warned.add(kind); toast(message, 'error', 7000); }
 };
 
 async function afterSignIn() {
@@ -181,7 +182,7 @@ async function afterSignIn() {
     // 1. Drafts made on this device before signing in become this person's projects.
     for (const x of allLocalProjects()) {
       if (x.owner) continue;
-      const p = loadProject(x.id); if (!p) continue;
+      const p = await loadProject(x.id); if (!p) continue;
       p.owner = uid; saveProjectNow(p);
       for (const m of p.media) uploadStoredMedia(p, m.id);
     }
@@ -189,19 +190,23 @@ async function afterSignIn() {
     const { data, error } = await sb.from('projects').select('id, data, updated_at');
     if (error) throw error;
     const cloudIds = new Set();
-    for (const row of data) {
+    const here = new Map(allLocalProjects().map(x => [x.id, x.updatedAt || 0]));
+    let noRoom = 0;
+    await Promise.all(data.map(async row => { // one project that can't be handled never stops the others
       cloudIds.add(row.id);
-      const local = loadProject(row.id);
-      const cloudTime = new Date(row.updated_at).getTime();
-      if (!local || cloudTime > (local.updatedAt || 0) + 1000) putLocalProject({ ...row.data, owner: uid, updatedAt: cloudTime });
-      else if ((local.updatedAt || 0) > cloudTime + 1000) push(local);
-    }
+      try {
+        const cloudTime = new Date(row.updated_at).getTime(), localTime = here.get(row.id);
+        if (localTime === undefined || cloudTime > localTime + 1000) { if (!await putLocalProject({ ...row.data, owner: uid, updatedAt: cloudTime })) noRoom++; }
+        else if (localTime > cloudTime + 1000) { const p = await loadProject(row.id); if (p) push(p); }
+      } catch (e) { syncError('project', e, 'One of your projects couldn’t be loaded from your account. Reload the page to try again.'); }
+    }));
+    if (noRoom) syncError('room', `${noRoom} not stored`, `This browser is out of storage, so ${noRoom === 1 ? 'one project is' : noRoom + ' projects are'} not kept on this device. You can still open ${noRoom === 1 ? 'it' : 'them'} from your account.`);
     // 3. Anything of theirs that never reached the cloud (edited offline) goes up.
-    for (const x of allLocalProjects()) if (x.owner === uid && !cloudIds.has(x.id)) { const p = loadProject(x.id); if (p) push(p); }
+    for (const x of allLocalProjects()) if (x.owner === uid && !cloudIds.has(x.id)) { const p = await loadProject(x.id); if (p) push(p); }
     emit();
     const next = takeAfterLogin();
     if (next && location.hash !== next) location.hash = next;
-  } catch (e) { syncError('sync on sign-in failed', e); }
+  } catch (e) { syncError('load', e, 'Couldn’t load your projects from your account. You may be seeing older versions here, so reload the page before you edit.'); }
 }
 
 const pushTimers = {}, pending = {}, deleted = new Set();
@@ -215,7 +220,8 @@ function push(p) {
 async function upload(p, uid) {
   delete pending[p.id];
   const { error } = await sb.from('projects').upsert({ id: p.id, user_id: uid, name: p.name, data: p, thumb: p.thumb || null, updated_at: new Date(p.updatedAt || Date.now()).toISOString() });
-  if (error) syncError('save failed', error);
+  if (error) syncError('save', error, saveState(p) === 'failed' ? 'Your last changes aren’t saved: this browser is out of storage and your account couldn’t be reached. Keep this tab open and export the project file.'
+    : 'Couldn’t save to your account just now. Your changes are saved on this device.');
 }
 
 const BRANDS_FILE = 'brands.json';
@@ -246,7 +252,7 @@ function installHooks() {
     clearTimeout(pushTimers[id]); deleted.add(id); // a save still queued must not bring it back
     const uid = user()?.id; if (!sb || !uid || (owner && owner !== uid)) return;
     const { error } = await sb.from('projects').delete().eq('id', id);
-    if (error) return syncError('delete failed', error);
+    if (error) return syncError('delete', error, 'Couldn’t delete that project from your account, so it may come back. Try again in a moment.');
     if (mediaIds.length) await sb.storage.from('media').remove(mediaIds.map(m => mediaPath(uid, m)));
   };
   // Brand looks are one small private file next to this person's clips.
@@ -281,7 +287,7 @@ function installHooks() {
 export async function createHandoff(projectIds, label = '') {
   const uid = user()?.id; if (!sb || !uid) throw new Error('Sign in first.');
   const { mediaStore } = await import('./store.js');
-  const ps = projectIds.map(id => loadProject(id)).filter(p => p && (!p.owner || p.owner === uid));
+  const ps = (await Promise.all(projectIds.map(id => loadProject(id)))).filter(p => p && (!p.owner || p.owner === uid));
   if (!ps.length) throw new Error('Pick at least one project.');
   // the link copies from the account, so everything has to be there first
   for (const p of ps) {

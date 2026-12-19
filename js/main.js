@@ -1,5 +1,5 @@
 // Router: #/ landing + projects · footer pages #/youtube #/editors #/pricing · #/p/:id vibe workspace · #/studio/:id[/page] pro editor
-import { S, loadProject, hydrateMedia, saveProjectNow, isDirty } from './store.js';
+import { S, openProjects, loadProject, hydrateMedia, flushProject, saveBeforeLeaving, hasChanges } from './store.js';
 import { engine } from './engine.js';
 import { mountLanding, mountTemplates, mountYouTube } from './landing.js';
 import { syncBrands } from './brand-ui.js';
@@ -7,7 +7,7 @@ import { mountCreators, mountEditors, mountPricing, isLoggedIn } from './marketi
 import { mountLegal } from './legal.js';
 import { mountVibe } from './vibe.js';
 import { mountStudio } from './studio.js';
-import { toast } from './util.js';
+import { toast, bus } from './util.js';
 import { initCloud, cloudEnabled, user, onAuthChange, rememberAfterLogin, passwordResetPending } from './cloud.js';
 import { mountLogin } from './login.js';
 import { mountImport, mountClaim } from './handoff.js';
@@ -28,14 +28,15 @@ function show(turn, mount) {
   setTimeout(put, 300); // a window that isn't being drawn would keep the old page
 }
 
-async function openProject(id) {
+async function openProject(id, turn) {
   if (S.project?.id === id) return S.project;
-  if (S.project) saveProjectNow(S.project);
-  const p = loadProject(id);
+  if (S.project) flushProject(S.project);
+  const p = await loadProject(id);
+  if (turn !== current) return null; // the visitor has already gone on
   if (!p || (p.owner && p.owner !== user()?.id)) return null; // someone else's project on a shared computer
   S.project = p; S.undo = []; S.redo = []; S.selection.clear();
   await hydrateMedia(p);
-  engine.setProject(p);
+  if (S.project === p) engine.setProject(p);
   return p;
 }
 
@@ -55,32 +56,32 @@ async function route() {
   // Editors need an account once accounts are switched on; come back here after signing in.
   if (cloudEnabled && !user() && /^\/(p|studio|import|claim|projects|templates)(\/|\?|$)/.test(h)) {
     rememberAfterLogin('#' + h);
-    if (S.project) { saveProjectNow(S.project); engine.pause(); S.project = null; }
+    if (S.project) { flushProject(S.project); engine.pause(); S.project = null; }
     location.replace('#/login');
     return;
   }
   // Came back from a password-reset email: choose the new password before anything else.
   if (passwordResetPending() && h !== '/login') { location.replace('#/login'); return; }
   if (h === '/login') {
-    if (S.project) { saveProjectNow(S.project); engine.pause(); }
+    if (S.project) { flushProject(S.project); engine.pause(); }
     document.title = 'Log in — Zhorts';
     show(turn, () => mountLogin(app, { home: nav.home }));
     return;
   }
   if ((m = h.match(/^\/p\/([\w-]+)/))) {
-    const p = await openProject(m[1]);
+    const p = await openProject(m[1], turn);
     if (turn !== current) return;
     if (!p) { toast('Project not found', 'error'); return nav.home(); }
     document.title = `${p.name} — Zhorts`;
     show(turn, () => mountVibe(app, { home: nav.home, studio: () => nav.studio() }));
   } else if ((m = h.match(/^\/studio\/([\w-]+)(?:\/(\w+))?/))) {
-    const p = await openProject(m[1]);
+    const p = await openProject(m[1], turn);
     if (turn !== current) return;
     if (!p) { toast('Project not found', 'error'); return nav.home(); }
     document.title = `${p.name} — Zhorts Studio`;
     show(turn, () => mountStudio(app, { home: nav.home, vibe: nav.vibe, page: m[2] || 'edit' }));
   } else {
-    if (S.project) { saveProjectNow(S.project); engine.pause(); }
+    if (S.project) { flushProject(S.project); engine.pause(); }
     const page = h.split(/[?#]/)[0];
     if ((m = page.match(/^\/claim\/([\w-]+)$/))) {
       document.title = 'Your videos — Zhorts';
@@ -114,7 +115,7 @@ async function route() {
 }
 
 addEventListener('hashchange', route);
-addEventListener('beforeunload', () => S.project && saveProjectNow(S.project));
+for (const leaving of ['beforeunload', 'pagehide']) addEventListener(leaving, () => saveBeforeLeaving(S.project));
 // Signing in or out changes the header, the project list and who may open an editor.
 onAuthChange(u => {
   const h = location.hash.replace(/^#/, '') || '/';
@@ -123,11 +124,11 @@ onAuthChange(u => {
   if (/^\/(p|studio)\//.test(h) && u) return; // keep editing undisturbed
   route();
 });
-initCloud().finally(() => { route(); syncBrands(); });
+openProjects().then(initCloud).finally(() => { route(); syncBrands(); });
 
 // Another tab saved the open project: pick up its copy instead of keeping a stale one (unless this tab has unsaved edits).
-addEventListener('storage', e => {
+bus.on('saved-elsewhere', ({ id }) => {
   const p = S.project;
-  if (!p || e.key !== 'zhorts.p.' + p.id || !e.newValue || isDirty(p)) return;
+  if (p?.id !== id || hasChanges(p)) return;
   engine.pause(); S.project = null; route();
 });

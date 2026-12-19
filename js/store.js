@@ -1,5 +1,6 @@
-// Project model, persistence (localStorage + IndexedDB for media), undo/redo
+// Project model, persistence (IndexedDB, for projects and media), undo/redo
 import { uid, bus, snapFrame, toast } from './util.js';
+import * as disk from './project-db.js';
 import { normalizeKit, kitStyle, loadFonts } from './graphics.js';
 import { CAPTION_THEMES } from './captions.js';
 import { LIBRARY } from './style-library.js';
@@ -104,6 +105,8 @@ export function makeClip(type, trackId, start, duration, extra = {}) {
 }
 
 // ---------- persistence ----------
+// Projects live in IndexedDB (project-db.js). localStorage is too small for them: it is only the old place they are
+// moved out of, and the spare place for an edit made in the last moment before the page closes.
 const IDX = 'zhorts.index.v1';
 const PKEY = id => 'zhorts.p.' + id;
 
@@ -177,24 +180,69 @@ export const cloudHooks = {
   fetchMedia: null,     // (project, media) -> Blob | null, for clips not on this device
 };
 
-function readIndex() {
-  try { return JSON.parse(localStorage.getItem(IDX) || '[]'); } catch { return []; }
+const indexEntry = p => ({ id: p.id, name: p.name, updatedAt: p.updatedAt, aspect: p.settings.aspect, thumb: p.thumb || null, owner: p.owner || null, folder: p.folder || null });
+let index = [];               // one small entry per project on this device, newest first
+const unsaved = new Map();    // id -> { json, edited }: the newest copy while it isn't in IndexedDB (still being written, or it didn't fit)
+const failed = new Set();     // ids whose newest copy could not be stored on this device at all
+const gone = new Set();       // deleted in this tab: a save still queued must not bring them back
+const setEntry = e => { index = [e, ...index.filter(x => x.id !== e.id)].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)); };
+const dropEntry = id => { index = index.filter(x => x.id !== id); };
+
+// Other tabs hear about every save and delete, so their lists and their idea of "the newest copy" stay right.
+const tabs = globalThis.BroadcastChannel ? new BroadcastChannel('zhorts.projects') : null;
+if (tabs) tabs.onmessage = ({ data: { saved, deleted } }) => {
+  if (deleted) dropEntry(deleted);
+  if (!saved || saved.updatedAt <= (index.find(x => x.id === saved.id)?.updatedAt || 0)) return;
+  setEntry(saved); bus.emit('saved-elsewhere', { id: saved.id });
+};
+
+// Call once, before anything lists or opens projects. Never fails: without IndexedDB it works from what localStorage has.
+let opened;
+export function openProjects() {
+  return (opened ||= (async () => {
+    const newer = e => (e.updatedAt || 0) >= (index.find(x => x.id === e.id)?.updatedAt || 0);
+    try { (await disk.entries()).forEach(e => newer(e) && setEntry(e)); } catch (e) { console.warn('project storage not available', e); }
+    // Move in what is in localStorage. Each one is removed there only after it is safely in its new place.
+    const keys = Object.keys(localStorage).filter(k => k.startsWith(PKEY('')));
+    await Promise.all(keys.map(async k => {
+      const json = localStorage.getItem(k); let entry;
+      try { entry = indexEntry(JSON.parse(json)); } catch { return; }
+      if (PKEY(entry.id) !== k) return;
+      try {
+        setEntry(await disk.write(entry, json, { unlessNewer: true }));
+        if (localStorage.getItem(k) === json) localStorage.removeItem(k);
+      } catch (e) {
+        console.warn('project stays in localStorage', entry.id, e);
+        if (newer(entry)) { setEntry(entry); unsaved.set(entry.id, { json, edited: false }); }
+      }
+    }));
+    localStorage.removeItem(IDX); // the list now comes from the projects themselves
+  })().catch(e => console.warn('opening projects failed', e)));
 }
+
 // Projects the current person may see: their own, plus drafts nobody owns yet.
 export function listProjects() {
   const uid = cloudHooks.uid();
-  return readIndex().filter(x => !x.owner || x.owner === uid);
+  return index.filter(x => !x.owner || x.owner === uid);
 }
-export function allLocalProjects() { return readIndex(); }
-function writeIndex(list) { localStorage.setItem(IDX, JSON.stringify(list)); }
-const indexEntry = p => ({ id: p.id, name: p.name, updatedAt: p.updatedAt, aspect: p.settings.aspect, thumb: p.thumb || null, owner: p.owner || null, folder: p.folder || null });
+export function allLocalProjects() { return [...index]; }
 
 // Several tabs can hold the same project. A tab only writes when it has changes of its own, so an
 // old tab left open can never put its stale copy over newer work saved elsewhere.
-const seenAt = new WeakMap(), dirty = new WeakSet();
-export const isDirty = p => dirty.has(p);
-export function loadProject(id) {
-  try { const p = JSON.parse(localStorage.getItem(PKEY(id))); if (!p) return null; migrate(p); seenAt.set(p, p.updatedAt || 0); return p; } catch { return null; }
+const seenAt = new WeakMap(), lastJson = new WeakMap(), dirty = new WeakSet();
+const changed = p => dirty.has(p) || JSON.stringify(p) !== lastJson.get(p);
+export const hasChanges = changed;
+export async function loadProject(id) {
+  let json = unsaved.get(id)?.json;
+  if (!json) {
+    try { json = await disk.read(id); } catch (e) { console.warn('could not read project', id, e); }
+    json = unsaved.get(id)?.json || json; // saved again while it was being read
+  }
+  try {
+    const p = migrate(JSON.parse(json));
+    seenAt.set(p, p.updatedAt || 0); lastJson.set(p, JSON.stringify(p));
+    return p;
+  } catch { return null; }
 }
 function migrate(p) {
   p.markers ||= []; p.chat ||= []; p.media ||= [];
@@ -203,44 +251,64 @@ function migrate(p) {
   return p;
 }
 
-export function saveProjectNow(p) {
-  const stored = readIndex().find(x => x.id === p.id)?.updatedAt || 0;
-  if (!dirty.has(p) && seenAt.has(p) && stored > seenAt.get(p)) return; // newer copy saved by another tab; we changed nothing
+// Resolves with whether the project is stored on this device. The list and loadProject() have the new copy at once.
+export async function saveProjectNow(p) {
+  if (gone.has(p.id)) return false;
+  const stored = index.find(x => x.id === p.id)?.updatedAt || 0;
+  if (seenAt.has(p) && stored > seenAt.get(p) && !dirty.has(p)) return true; // newer copy saved by another tab; we changed nothing
   p.updatedAt = Date.now();
   seenAt.set(p, p.updatedAt); dirty.delete(p);
   p.owner ||= cloudHooks.uid() || null;
-  writeLocal(p);
+  const stores = writeLocal(p, true);
   cloudHooks.onSave?.(p);
+  const ok = await stores;
+  if (!ok && !fullWarned++) toast(cloudHooks.uid() ? 'This browser couldn’t save your project here (its storage may be full), so your changes are only being saved to your account.'
+    : 'This browser couldn’t save your last changes (its storage may be full). Export the project file or delete an old project.', 'error', 8000);
+  return ok;
 }
-// Write a project to this device only (used when pulling from the cloud).
-export function putLocalProject(p) { writeLocal(p); }
-function writeLocal(p) {
-  const data = JSON.stringify(p);
-  try {
-    localStorage.setItem(PKEY(p.id), data);
-  } catch (e) {
-    // storage full: drop old version snapshots and retry
-    p.chat.forEach((m, i) => { if (i < p.chat.length - 6) delete m.version; });
-    try { localStorage.setItem(PKEY(p.id), JSON.stringify(p)); } catch {
-      console.warn('save failed', e);
-      if (!cloudHooks.uid() && !fullWarned++) toast('This browser’s storage is full, so the last changes couldn’t be saved. Export the project file or delete an old project.', 'error', 8000);
-    }
+// Leaving a project: save it only if something changed. An untouched copy must never get a new time stamp,
+// or an old copy that was only looked at would win over newer work in the account.
+export async function flushProject(p) { if (changed(p)) return saveProjectNow(p); }
+// The page is closing: the browser may stop a write to IndexedDB halfway, so what isn't stored yet also goes to
+// localStorage, which is immediate. openProjects() picks it up next time.
+export function saveBeforeLeaving(p) {
+  if (p) flushProject(p);
+  for (const [id, { json, edited }] of unsaved) if (edited) try { localStorage.setItem(PKEY(id), json); } catch (e) { console.warn('could not keep the last edit', id, e); }
+}
+// Keep a project from the account on this device. Resolves with whether it fitted; it opens either way until the page is reloaded.
+export function putLocalProject(p) { gone.delete(p.id); return writeLocal(p, false); }
+async function writeLocal(p, edited) {
+  const { id } = p, json = JSON.stringify(p), entry = indexEntry(p), mine = { json, edited };
+  lastJson.set(p, json);
+  setEntry(entry); unsaved.set(id, mine);
+  let ok = true, kept = null;
+  try { kept = await disk.write(entry, json, { unlessNewer: !edited }); }
+  catch (e) {
+    console.warn('project not stored in IndexedDB', id, e);
+    try { if (unsaved.get(id) === mine) localStorage.setItem(PKEY(id), json); } catch { ok = false; }
   }
-  const list = readIndex().filter(x => x.id !== p.id);
-  list.unshift(indexEntry(p));
-  list.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-  writeIndex(list);
+  if (unsaved.get(id) !== mine) return ok; // saved again or deleted meanwhile
+  if (kept) { unsaved.delete(id); localStorage.removeItem(PKEY(id)); setEntry(kept); tabs?.postMessage({ saved: kept }); }
+  if (ok) failed.delete(id); else failed.add(id);
+  bus.emit('saved', { id, ok });
+  return ok;
 }
-let saveTimer, fullWarned = 0;
-export function saveProject(p) { dirty.add(p); clearTimeout(saveTimer); saveTimer = setTimeout(() => saveProjectNow(p), 300); }
+// 'saving' · 'saved' (on this device) · 'failed' (it could not be stored on this device)
+export const saveState = p => failed.has(p.id) ? 'failed' : dirty.has(p) || (unsaved.get(p.id)?.edited && !localStorage.getItem(PKEY(p.id))) ? 'saving' : 'saved';
+const saveTimers = new WeakMap(); let fullWarned = 0;
+export function saveProject(p) { dirty.add(p); clearTimeout(saveTimers.get(p)); saveTimers.set(p, setTimeout(() => { if (dirty.has(p)) saveProjectNow(p); }, 300)); }
 
 // keep: ids of clips whose files stay on this device (only with local: they are not in the account)
-export function deleteProject(id, { local = false, keep = null } = {}) {
-  const p = loadProject(id);
+// The project is out of the lists at once; the promise is for when its files are gone too.
+export async function deleteProject(id, { local = false, keep = null } = {}) {
+  const reading = loadProject(id), owner = index.find(x => x.id === id)?.owner || null;
+  gone.add(id); dropEntry(id);
+  const p = await reading;
+  unsaved.delete(id); failed.delete(id); localStorage.removeItem(PKEY(id));
   p?.media.forEach(m => { if (!keep?.has(m.id)) mediaStore.del(m.id); });
-  localStorage.removeItem(PKEY(id));
-  writeIndex(readIndex().filter(x => x.id !== id));
-  if (!local) cloudHooks.onDelete?.(id, p?.media.map(m => m.id) || [], p?.owner || null);
+  if (!local) cloudHooks.onDelete?.(id, p?.media.map(m => m.id) || [], p?.owner || owner);
+  try { await disk.remove(id); } catch (e) { console.warn('project not removed', id, e); }
+  tabs?.postMessage({ deleted: id });
 }
 
 // ---------- IndexedDB media blobs ----------
@@ -254,7 +322,7 @@ function db() {
   }));
 }
 export const mediaStore = {
-  async put(id, blob) { const d = await db(); return new Promise((res, rej) => { const tx = d.transaction('media', 'readwrite'); tx.objectStore('media').put(blob, id); tx.oncomplete = res; tx.onerror = () => rej(tx.error); }); },
+  async put(id, blob) { const d = await db(); return new Promise((res, rej) => { const tx = d.transaction('media', 'readwrite'); tx.objectStore('media').put(blob, id); tx.oncomplete = res; tx.onabort = () => rej(tx.error || new Error('The clip could not be stored on this device.')); }); }, // abort, not error: a full disk only aborts
   async get(id) { const d = await db(); return new Promise(res => { const r = d.transaction('media').objectStore('media').get(id); r.onsuccess = () => res(r.result || null); r.onerror = () => res(null); }); },
   async del(id) { const d = await db(); d.transaction('media', 'readwrite').objectStore('media').delete(id); },
 };
