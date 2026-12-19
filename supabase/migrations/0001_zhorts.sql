@@ -26,7 +26,7 @@ create policy "projects: owner deletes" on public.projects for delete to authent
 
 -- ---------------------------------------------------------------- media (private bucket, one folder per user)
 insert into storage.buckets (id, name, public, file_size_limit)
-values ('media', 'media', false, 52428800) -- 50 MB per file (the free plan's maximum)
+values ('media', 'media', false, 1073741824) -- 1 GB per file (the project's global limit in Storage settings must allow it too)
 on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit;
 
 drop policy if exists "media: owner reads"   on storage.objects;

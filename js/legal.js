@@ -18,7 +18,7 @@ const PRIVACY = () => `
   <ul>
     <li><b>Your account.</b> Your email address and a password. The password is stored only as a hash by our login provider; we never see it.</li>
     <li><b>Your projects.</b> Project names, scripts, captions, edit history and settings, so you can open them on any device.</li>
-    <li><b>Your media.</b> Video, photo and audio files you add to a project are uploaded to private storage that only your account can read. Files over 50 MB stay on your device only.</li>
+    <li><b>Your media.</b> Video, photo and audio files you add to a project are uploaded to private storage that only your account can read. Files over 1 GB stay on your device only.</li>
     <li><b>AI usage.</b> For each AI request we record when it happened, which model handled it, how many tokens or seconds it used, what it cost and how many credits it took. We use this to bill credits and to spot problems.</li>
     <li><b>In your browser.</b> Projects and media are also kept in your browser's local storage and IndexedDB so the editor is fast and works offline. If you add your own Claude API key, it is stored only in your browser.</li>
   </ul>
