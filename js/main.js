@@ -4,6 +4,7 @@ import { engine } from './engine.js';
 import { mountLanding, mountTemplates, mountYouTube } from './landing.js';
 import { syncBrands } from './brand-ui.js';
 import { mountCreators, mountEditors, mountPricing, isLoggedIn } from './marketing.js';
+import { mountGallery } from './gallery.js';
 import { mountLegal } from './legal.js';
 import { mountVibe } from './vibe.js';
 import { mountStudio } from './studio.js';
@@ -89,6 +90,9 @@ async function route() {
     } else if (page === '/templates') {
       document.title = 'Templates — Zhorts';
       show(turn, () => mountTemplates(app));
+    } else if (page === '/styles') {
+      document.title = 'Video styles — Zhorts';
+      show(turn, () => mountGallery(app));
     } else if (page === '/projects') {
       document.title = 'Projects — Zhorts';
       show(turn, () => mountDashboard(app, { open: nav.open }));

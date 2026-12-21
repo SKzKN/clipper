@@ -79,6 +79,15 @@ export function scheduleRange(ctx, out, ctxT0, from, to, settings) {
   }
 }
 
+// How loud the bed is at a moment, 0–1: settings.quiet lists the parts [from, to, level] where it steps back, with soft edges.
+const EDGE = 0.6;
+export function musicLevel(settings, t) {
+  return (settings.quiet || []).reduce((v, [from, to, level]) => {
+    const inside = Math.min(1, Math.max(0, (t - from) / EDGE), Math.max(0, (to - t) / EDGE));
+    return Math.min(v, 1 - inside * (1 - level));
+  }, 1);
+}
+
 export class MusicPlayer {
   start(ctx, dest, fromMusicTime, settings, maxTime) {
     this.stop();
@@ -108,7 +117,9 @@ export class MusicPlayer {
 export async function renderMusicWav(settings, duration) {
   const sr = 44100;
   const ctx = new OfflineAudioContext(2, Math.ceil(sr * (duration + 0.5)), sr);
-  const g = ctx.createGain(); g.gain.value = settings.volume ?? 0.6; g.connect(ctx.destination);
+  const g = ctx.createGain(); g.gain.value = settings.volume ?? 0.6;
+  const q = ctx.createGain(); g.connect(q); q.connect(ctx.destination);
+  if (settings.quiet?.length) for (let t = 0; t <= duration; t += 0.05) q.gain.setValueAtTime(musicLevel(settings, t), t);
   // fade out
   g.gain.setValueAtTime(settings.volume ?? 0.6, Math.max(0, duration - 1.5));
   g.gain.linearRampToValueAtTime(0, duration);

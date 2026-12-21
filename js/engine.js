@@ -1,7 +1,7 @@
 // Canvas compositor + playback engine. Draws any frame of the timeline, plays media/music in sync.
 import { STYLES, canvasSize, clipsOn, end, timelineDuration, mediaURL, mediaOf, roleTrack } from './store.js';
 import { clamp, lerp, easeInOut, easeOut, bus } from './util.js';
-import { MusicPlayer } from './music.js';
+import { MusicPlayer, musicLevel } from './music.js';
 import { cover, drawGraphic, drawBlockCaption, drawGlowCaption, themeFor, fontsReady, drawProgress, paperGrid, hexOf, contrast } from './graphics.js';
 import { CAPTION_THEMES, drawThemedCaption } from './captions.js';
 import { boardFits, boardAt, modeOf, drawBoardGround, drawBoardFootage, drawBoardEdge, drawBoardTitle, drawBoardGraphic, boardClip } from './board.js';
@@ -509,7 +509,7 @@ export class Engine {
     const mc = this.musicClip(); if (!mc || !this.musicGain) return;
     const lt = this.t - mc.start;
     const fade = clamp(lt / 0.8, 0, 1) * clamp((mc.duration - lt) / 1.5, 0, 1);
-    this.musicGain.gain.setTargetAtTime((this.p.settings.music.volume ?? 0.6) * (mc.volume ?? 1) * fade, this.ac.currentTime, 0.03);
+    this.musicGain.gain.setTargetAtTime((this.p.settings.music.volume ?? 0.6) * (mc.volume ?? 1) * fade * musicLevel(this.p.settings.music, this.t), this.ac.currentTime, 0.03);
   }
 
   // ---------- transport ----------

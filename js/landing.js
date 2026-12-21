@@ -6,8 +6,10 @@ import { LIBRARY, libraryKit } from './style-library.js';
 import { Engine } from './engine.js';
 import { loadFonts } from './graphics.js';
 import { localPlan, applyOps } from './ai.js';
-import { headerHTML, bindHeader, footerHTML, bindAspect, isLoggedIn, IMPORT_IC, ytBoxHTML, bindYtBox, youtubeId, YT_LINK } from './marketing.js';
+import { headerHTML, bindHeader, footerHTML, bindAspect, isLoggedIn, IMPORT_IC, ytBoxHTML, bindYtBox, youtubeId, YT_LINK, faqHTML } from './marketing.js';
 import { brandPillHTML, bindBrandPill, pickedBrand } from './brand-ui.js';
+import { PICK_STYLE } from './gallery.js';
+import { beforeAfterHTML, bindBeforeAfter } from './before-after.js';
 import { sideHTML, fillSide, sideCredits, sideJumps, firstName, projectCard } from './dashboard.js';
 import { PIC_DESCRIBE, PIC_CUT, PIC_ASK, PIC_EXPORT, PIC_YOUTUBE, PIC_EDITOR } from './site-art.js';
 
@@ -60,6 +62,14 @@ const howHTML = () => `<section class="z-wrap z-how" id="how">
         <a class="z-which-card z-sweep" href="#/editors" style="animation-delay:-5s"><div aria-hidden="true" class="z-num" style="display:flex;flex-direction:column;justify-content:center;gap:6px;min-height:108px;font-size:10px">${PIC_EDITOR}</div><div><h3>I’m a video editor</h3><p>Describe the cut and get a real timeline. Finish it in Studio, or send it to DaVinci Resolve or Premiere Pro.</p><span class="more">See Zhorts for editors</span></div></a>
       </div>
     </section>`;
+const FAQ = [
+  ['Do I need to know how to edit?', 'No. You describe what you want in plain words, like “shorter” or “bigger captions”, and Zhorts makes the change. If you want more control, Studio has a full timeline.'],
+  ['Does it make up footage of me?', 'No. When you add your own clips, those clips are the video: Zhorts cuts them and puts captions, titles, graphics and music on top. Without clips it builds the Short from text and motion graphics.'],
+  ['What can I upload?', 'Video, photos and audio, in any shape. Files up to 1 GB are saved to your account. Larger ones stay on the device you added them from.'],
+  ['What if I don’t like the result?', 'Say so. You can comment on a moment in the video, draw on the frame or just type. Every change is saved as a version, so you can go back to any earlier one.'],
+  ['What does it cost?', 'You can start for free, with AI credits that refill every month. <a href="#/pricing">See the plans</a> if you need more.'],
+  ['Can I finish the video somewhere else?', 'Yes. Download an MP4 for Shorts, TikTok and Reels, or send the timeline to DaVinci Resolve or Premiere Pro.'],
+];
 const homeHTML = () => `<section id="projects"></section>
     <section id="templates">
       <div class="z-sec-head" style="align-items:center"><h2>Start from a template</h2><a class="zb text" href="#/templates">All templates <span aria-hidden="true">→</span></a></div>
@@ -129,7 +139,9 @@ ${signedIn ? '' : '<div class="z-glow" aria-hidden="true"></div>'}
       <p class="z-lead">Describe a Short or drop in your clips. Zhorts cuts it, captions it and adds the music. Then you change anything by asking.</p>
       ${boxHTML}
     </header>
+    ${beforeAfterHTML()}
     ${howHTML()}
+    <section class="z-wrap">${faqHTML('Questions people ask', FAQ)}</section>
     ${footerHTML()}
   </div>`;
 
@@ -185,8 +197,11 @@ ${signedIn ? '' : '<div class="z-glow" aria-hidden="true"></div>'}
   bindHeader(root, { onStart: () => ta.focus() });
 
   bindAspect(root);
+  // a style chosen in the gallery
+  const look = libraryKit(sessionStorage.getItem(PICK_STYLE)); sessionStorage.removeItem(PICK_STYLE);
+  if (look) { $('#style', root).value = look.id; ta.placeholder = `What should your ${look.name} video be about? Or attach your clips with +`; }
   const offBrand = bindBrandPill(root);
-  if (!signedIn) return offBrand;
+  if (!signedIn) { const offDemo = bindBeforeAfter(root); return () => { offBrand?.(); offDemo(); }; }
 
   // projects: a slim strip when there are none, cards like the templates otherwise
   const mine = $('#projects', root);

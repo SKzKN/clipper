@@ -4,8 +4,9 @@ import { CAPTION_THEMES } from './captions.js';
 import { serverAIAvailable, invokeAI } from './cloud.js';
 import { ensureSpeech } from './transcribe.js';
 import { EDITOR_MODELS, DEFAULT_EDITOR, routeFor } from './config.js';
-import { STYLES, LOOKS, MOODS, TRANSITIONS, CAPTION_STYLES, ASPECTS, makeClip, scenes, mainTrack, roleTrack, reflowMain, setClipLength, end, timelineDuration, clipsOn, mediaOf, mediaURL, listKits, kitById, saveKit, registerKit, adoptStyle } from './store.js';
+import { STYLES, LOOKS, MOODS, TRANSITIONS, CAPTION_STYLES, ASPECTS, makeClip, scenes, mainTrack, roleTrack, reflowMain, setClipLength, splitClip, end, timelineDuration, clipsOn, mediaOf, mediaURL, listKits, kitById, saveKit, registerKit, adoptStyle } from './store.js';
 import { LIBRARY, libraryKit, fromLibrary } from './style-library.js';
+import { transformAt } from './engine.js';
 import { clamp, snapFrame, uid, bus } from './util.js';
 import { brandKit, brandForAI, keepBrand } from './brand.js';
 import { normalizeDraw, pictureOf, ICON_NAMES } from './infographic.js';
@@ -434,6 +435,78 @@ function shiftScene(p, c, dt) {
   if (c.linkId) p.clips.forEach(x => { if (x !== c && x.linkId === c.linkId) x.start += dt; });
 }
 
+// ---------------------------------------------------------------- moments: changes to a stretch of the timeline
+const mmss = s => `${Math.floor(s / 60)}:${(Math.floor(s * 10) / 10 % 60).toFixed(1).padStart(4, '0')}`;
+// the parts of the picture between two timeline seconds, as [seconds into the clip]
+function momentsOf(p, from, to) {
+  if (!(to > from)) return [];
+  const ids = [mainTrack(p).id, roleTrack(p, 'broll')?.id];
+  return p.clips.filter(c => ids.includes(c.trackId) && c.start < to - 0.03 && end(c) > from + 0.03).map(c => ({ id: c.id, main: c.trackId === ids[0], a: Math.max(0, from - c.start), b: Math.min(c.duration, to - c.start) }));
+}
+// Punches in on one part of a clip: quick in, hold, quick out. x, y = the point to go to, as fractions of the frame.
+function zoomClip(p, m, scale, x, y) {
+  const c = p.clips.find(k => k.id === m.id); if (!c || m.b - m.a < 0.1) return false;
+  const a = m.a, b = Math.min(m.b, c.duration), d = b - a, ramp = Math.min(0.35, d / 3);
+  const was = transformAt(c, a), then = transformAt(c, b), room = (scale - 1) / 2; // room: how far it can move without showing an edge
+  const go = v => clamp((0.5 - clamp(v ?? 0.5, 0, 1)) * scale, -room, room);
+  const to = { scale: c.transform.scale * scale, x: c.transform.x + go(x == null ? null : +x), y: c.transform.y + go(y == null ? null : +y) };
+  for (const k of ['scale', 'x', 'y']) {
+    const rest = (c.keyframes[k] || []).filter(f => f.t < a - 1e-3 || f.t > b + 1e-3);
+    // it continues from the clip before, or into the next one: no ramp at that end
+    const inn = a > 0.05 ? [{ t: a, v: was[k] }, { t: a + ramp, v: to[k] }] : [{ t: 0, v: to[k] }];
+    const out = b < c.duration - 0.05 ? [{ t: b - ramp, v: to[k] }, { t: b, v: then[k] }] : [{ t: c.duration, v: to[k] }];
+    c.keyframes[k] = [...rest, ...inn, ...out].sort((f, g) => f.t - g.t);
+  }
+  return true;
+}
+// Takes stretches out of the video and closes the gap on every track. Returns the seconds removed.
+function cutMoments(p, list) {
+  reflowMain(p);
+  const spans = list.filter(m => m.main).map(m => { const c = p.clips.find(k => k.id === m.id); return c && [c.start + m.a, c.start + Math.min(m.b, c.duration)]; }).filter(Boolean).sort((q, r) => q[0] - r[0]);
+  const parts = [];
+  for (const [s, e] of spans) { const l = parts[parts.length - 1]; if (l && s <= l[1] + 0.02) l[1] = Math.max(l[1], e); else parts.push([s, e]); }
+  const total = parts.reduce((n, [s, e]) => n + e - s, 0);
+  if (total < 0.05 || mainEnd(p) - total < 0.5) return 0; // never the whole video
+  const back = (t, s, e) => (t <= s ? t : Math.max(s, t - (e - s)));
+  for (const [s, e] of parts.reverse()) {
+    for (const c of [...p.clips]) {
+      if (c.type === 'music' || c.auto || end(c) <= s + 1e-3 || c.start >= e - 1e-3) continue;
+      if (c.type === 'video' || c.type === 'audio') { const r = splitClip(p, c, s) || c; splitClip(p, r, e); } // footage loses exactly those seconds
+      else { const from = c.start, to = end(c); c.start = back(from, s, e); c.duration = back(to, s, e) - c.start; } // titles, graphics and pages just get shorter
+    }
+    p.clips = p.clips.filter(c => {
+      if (c.type === 'music' || c.auto) return true;
+      if ((c.type === 'video' || c.type === 'audio') && c.start >= s - 0.03 && end(c) <= e + 0.03) return false;
+      if (c.start >= e - 0.03) c.start -= e - s;
+      return c.duration > 0.1;
+    });
+    p.markers?.forEach(k => { k.t = back(k.t, s, e); });
+    const m = p.settings.music; if (m?.quiet) m.quiet = m.quiet.map(([f, t, v]) => [back(f, s, e), t > 9e3 ? t : back(t, s, e), v]).filter(q => q[1] - q[0] > 0.1);
+  }
+  return total;
+}
+
+// ---------------------------------------------------------------- comments on the video, without an AI model
+// What a comment asks for when it points at a moment. null = nothing special about the moment, so read it like any request.
+function momentOps(p, c) {
+  const s = c.text.toLowerCase(), to = c.to ?? null, clip = scenes(p)[c.scene];
+  const about = /\b(captions?|subtitles?|text|titles?|headline|graphics?|logo|emoji|music|sound|colou?r|word)\b/.test(s);
+  if (/\b(music|beat|soundtrack|song)\b/.test(s) && /\b(fade|quiet(er)?|mute|lower|softer|off|no|stop|remove|cut|duck|down|out)\b/.test(s)) return [{ op: 'music_range', from: c.from, to, volume: /\b(quiet(er)?|lower|softer|duck|down)\b/.test(s) ? 0.3 : 0 }];
+  if (/\bzoom(ed|ing)? out\b|\b(no|remove|without|stop) (the )?zoom/.test(s)) return [{ op: 'zoom', from: c.from, to: to ?? (clip ? end(clip) : c.from + 2.5), scale: 1 }];
+  if (/\b(zoom|punch)(ed|ing)?[ -]?in\b|\bzoom\b|\bcloser\b|\bclose[ -]?up\b/.test(s)) return [{ op: 'zoom', from: c.from, to: to ?? Math.min(c.from + 2.5, clip ? end(clip) : 1e9), scale: /\b(slight|little|bit|subtle)/.test(s) ? 1.18 : 1.4, x: c.point?.x, y: c.point?.y }];
+  if (to != null && !about && /\b(cut|remove|delete|trim|drop|skip|take out|get rid of|lose)\b/.test(s)) return [{ op: 'cut_range', from: c.from, to }];
+  return null;
+}
+function commentsPlan(p, comments, text) {
+  const ops = [], lost = [];
+  for (const c of comments) {
+    const r = momentOps(p, c) || localPlan(p, c.text, { selected: c.scene, ...(c.point ? { markup: { scene: c.scene, targets: c.targets || [] } } : {}) }).ops.filter(o => o.op !== 'generate' && o.op !== 'undo');
+    if (r.length) ops.push(...r); else lost.push(c);
+  }
+  if (text) ops.push(...localPlan(p, text, {}).ops.filter(o => o.op !== 'generate' && o.op !== 'undo'));
+  return { ops, reply: lost.length ? `${ops.length ? 'I made the other changes, but I' : 'I'} couldn’t turn ${lost.map(c => `“${c.text.slice(0, 60)}”`).join(' and ')} into an edit. Try naming the change, for example: zoom in here, cut this part, fade the music out, make this bigger.` : '' };
+}
+
 // ---------------------------------------------------------------- apply operations
 const wordRe = w => new RegExp(`(^|[^\\p{L}\\p{N}])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[^\\p{L}\\p{N}])`, 'giu');
 export function applyOps(p, ops, ctx = {}) {
@@ -443,6 +516,9 @@ export function applyOps(p, ops, ctx = {}) {
   const targets = i => (i === 'all' || i == null ? list() : [at(i)].filter(Boolean));
   // a client style chosen in this reply wins over a generic set_style in the same reply
   const styled = ops.some(o => o.op === 'design_style' || o.op === 'use_style');
+  // Times in zoom and cut_range are the ones the user saw, so they are tied to their clips before anything moves.
+  const moments = new Map(ops.filter(o => o.op === 'zoom' || o.op === 'cut_range').map(o => [o, momentsOf(p, +o.from, +o.to)]));
+  const cuts = [];
   for (const o of ops) {
     if (styled && o.op === 'set_style') continue;
     if (styled && o.op === 'generate') delete o.style;
@@ -558,6 +634,18 @@ export function applyOps(p, ops, ctx = {}) {
           const m = p.settings.music; m.on = o.on !== false; if (o.mood && MOODS[o.mood]) m.mood = o.mood; if (o.volume != null) m.volume = clamp(o.volume, 0, 1); if (o.bpm) m.bpm = clamp(o.bpm, 60, 180); else if (o.mood) m.bpm = null;
           log.push(m.on ? `Music: ${MOODS[m.mood]} bed at ${Math.round(m.volume * 100)}% volume` : 'Removed the music'); break;
         }
+        case 'music_range': {
+          const m = p.settings.music, dur = timelineDuration(p), from = clamp(+o.from || 0, 0, dur), to = o.to == null ? dur : clamp(+o.to, 0, dur), level = clamp(+o.volume || 0, 0, 1);
+          if (!m.on || to - from < 0.1) break;
+          // up to the very end it stays down: no fade back in for the last half second
+          m.quiet = [...(m.quiet || []).filter(q => q[1] <= from || q[0] >= to), ...(level < 1 ? [[+from.toFixed(2), +(to >= dur - 0.7 ? 1e4 : to).toFixed(2), level]] : [])];
+          log.push(level >= 1 ? `Music back to full from ${mmss(from)} to ${mmss(to)}` : `${level ? `Music down to ${Math.round(level * 100)}%` : 'Faded the music out'} ${to >= dur - 0.7 ? `from ${mmss(from)}` : `from ${mmss(from)} to ${mmss(to)}`}`); break;
+        }
+        case 'zoom': {
+          const n = moments.get(o).filter(m => zoomClip(p, m, clamp(+o.scale || 1.35, 1, 3), o.x, o.y)).length;
+          if (n) log.push(+o.scale === 1 ? `Took the zoom out from ${mmss(+o.from)} to ${mmss(+o.to)}` : `Zoomed in from ${mmss(+o.from)} to ${mmss(+o.to)}`); break;
+        }
+        case 'cut_range': cuts.push(o); break; // last, so it can't move what the other changes point at
         case 'look': if (LOOKS[o.look]) { p.settings.look = o.look; log.push(o.look === 'none' ? 'Removed the colour grade' : `Graded with the ${LOOKS[o.look]} look`); } break;
         case 'transitions': if (TRANSITIONS[o.type]) { p.settings.transition = o.type; log.push(`Transitions set to ${TRANSITIONS[o.type]}`); } break;
         case 'update_scene': {
@@ -748,6 +836,7 @@ export function applyOps(p, ops, ctx = {}) {
       }
     } catch (e) { console.warn('op failed', o, e); }
   }
+  if (cuts.length) { const s = cutMoments(p, cuts.flatMap(o => moments.get(o))); if (s) log.push(`Cut out ${s.toFixed(1)}s (${cuts.map(o => `${mmss(+o.from)} to ${mmss(+o.to)}`).join(', ')})`); }
   finalize(p);
   // a name corrected in the captions is corrected in the graphics and titles too
   for (const o of ops) if (o.op === 'fix_caption' && String(o.from || '').trim() && o.to) {
@@ -773,6 +862,9 @@ const OPS_DOC = `Operations (each item: {"op": name, "args_json": "<JSON object 
 - pacing {factor (0.5–1.6, <1 faster)} · set_duration {seconds}
 - captions {on: bool, style?} — subtitle styles: block (the template's or client style's own subtitles, the normal choice), bold, karaoke, minimal, neon, ${Object.entries(CAPTION_THEMES).map(([k, t]) => `${k} (${t.use})`).join(', ')}. Change the style only when the user asks about the subtitles; pick the closest one to what they describe and name it in your reply
 - music {on: bool, mood?: ${Object.keys(MOODS).join('|')}, volume?: 0–1, bpm?}
+- music_range {from, to? (timeline seconds; no to = until the end), volume: 0–1} — the music steps back for part of the video, with soft fades; 0 = silent there, 1 = back to normal
+- zoom {from, to (timeline seconds), scale: 1.1–2, x?, y?} — the picture punches in on that stretch and comes back; x, y = the spot to go to, as fractions of the frame (0.5, 0.35 is usually a face); scale 1 takes a zoom out again. Only when the user asks for a zoom
+- cut_range {from, to} — take out exactly those timeline seconds and close the gap, keeping everything else. For "cut this pause", "remove this part". Times in zoom and cut_range are those of the current timeline, before any of your changes
 - look {look: ${Object.keys(LOOKS).join('|')}}
 - transitions {type: ${Object.keys(TRANSITIONS).join('|')}}
 - add_title {text, position: top|center|bottom|lower, index? (scene to sit over), start?, duration?} · remove_titles {}
@@ -858,6 +950,7 @@ function projectSummary(p, ctx) {
     saved_styles: [...Object.values(HOUSE), ...listKits().slice(0, 20).map(k => ({ id: k.id, name: k.name, client: k.client, keywords: k.keywords }))],
     just_attached: ctx.attachments || [],
     selected_scene: ctx.selected != null ? ctx.selected + 1 : null,
+    ...(ctx.comments?.length ? { comments: ctx.comments.map((c, i) => ({ n: i + 1, at: c.from, ...(c.to != null ? { until: c.to } : {}), scene: c.scene + 1, ...(c.point ? { point: c.point, on_elements: c.targets } : {}), text: c.text })) } : {}),
     ...(ctx.markup ? { markup: { scene: ctx.markup.scene + 1, time_s: ctx.markup.t, marked_elements: ctx.markup.targets, region: ctx.markup.region } } : {}),
   });
 }
@@ -1400,6 +1493,12 @@ export async function claudePlan(p, text, ctx = {}) {
     ];
   }
 
+  const shots = (ctx.comments || []).map((c, i) => ({ n: i + 1, img: c.img })).filter(c => c.img).slice(0, 6);
+  if (shots.length && mode === 'browser') { // the server's editor reads text only
+    const last = merged[merged.length - 1];
+    last.content = [...shots.flatMap(c => [{ type: 'text', text: `The frame of comment ${c.n}, with its pin:` }, { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: c.img.split(',')[1] } }]), ...[].concat(last.content).map(b => (typeof b === 'string' ? { type: 'text', text: b } : b))];
+  }
+
   const system = `You are the editor inside Zhorts, a "vibe editing" video app. The user describes what they want and you change their video by returning operations. Short-form video craft matters: strong 1–2s hook, one idea per scene, punchy on-screen text, a clear call to action. Write real, specific, accurate copy about the user's topic (not generic filler).
 
 ${OPS_DOC}
@@ -1410,13 +1509,15 @@ ${PLAYBOOK}
 
 If the project has a "markup" entry, the user drew on the frame shown in the attached image (the scene number is markup.scene). Their strokes mark what "this", "here" or "that" refers to; "marked_elements" lists what the app found under the strokes, best match first, and "region" is the marked area as fractions of the frame. Apply the change to that element of that scene only, unless they ask for more.
 
+If the project has "comments", the user pinned notes to moments of the video. Carry out EVERY comment, each one only where it points: "at" (and "until" for a stretch) are timeline seconds, "point" is the spot on the frame as fractions, "on_elements" what is drawn there, best match first. Zooming on a moment = zoom, taking a stretch out = cut_range, music at a moment = music_range. Leave the rest of the video as it is. If you can't do one of them, say which one and why.
+
 Reply with: "reply" — one or two friendly sentences to the user describing what you changed (or a question if the request is unclear, with no ops); "ops" — the operations to apply, in order. Only use operations listed above.`;
 
   const schema = {
     type: 'object', additionalProperties: false, required: ['reply', 'ops'],
     properties: {
       reply: { type: 'string' },
-      ops: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['op', 'args_json'], properties: { op: { type: 'string', enum: ['generate', 'set_style', 'set_aspect', 'update_scene', 'add_scene', 'remove_scene', 'duplicate_scene', 'move_scene', 'pacing', 'set_duration', 'captions', 'music', 'look', 'transitions', 'add_title', 'remove_titles', 'color', 'use_media', 'clip_ranges', 'rename', 'graphics', 'remove_graphics', 'fix_caption', 'brand', 'design_style', 'use_style', 'edit_title', 'adjust_style', 'cutaways', 'remove_cutaways', 'headlines', 'frame', 'keywords', 'watermark'] }, args_json: { type: 'string' } } } },
+      ops: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['op', 'args_json'], properties: { op: { type: 'string', enum: ['generate', 'set_style', 'set_aspect', 'update_scene', 'add_scene', 'remove_scene', 'duplicate_scene', 'move_scene', 'pacing', 'set_duration', 'captions', 'music', 'look', 'transitions', 'add_title', 'remove_titles', 'color', 'use_media', 'clip_ranges', 'rename', 'graphics', 'remove_graphics', 'fix_caption', 'brand', 'design_style', 'use_style', 'edit_title', 'adjust_style', 'cutaways', 'remove_cutaways', 'headlines', 'frame', 'keywords', 'watermark', 'zoom', 'cut_range', 'music_range'] }, args_json: { type: 'string' } } } },
     },
   };
   if (mode === 'server') {
@@ -1466,6 +1567,7 @@ Reply with: "reply" — one or two friendly sentences to the user describing wha
 }
 
 export async function plan(p, text, ctx) {
+  const local = () => (ctx.comments?.length ? commentsPlan(p, ctx.comments, ctx.typed) : localPlan(p, text, ctx));
   if (claudeMode()) {
     RUN = { id: 'run_' + Date.now().toString(36), at: Date.now(), projectId: p.id, project: p.name, request: text, editor: aiName(), steps: [] };
     const done = (r, error) => {
@@ -1485,12 +1587,12 @@ export async function plan(p, text, ctx) {
     catch (e) {
       done(null, e.message);
       console.warn(e);
-      const r = localPlan(p, text, ctx); r.ops = keepBrand(p, r.ops); r.engine = 'local';
+      const r = local(); r.ops = keepBrand(p, r.ops); r.engine = 'local';
       r.warning = e.code === 'no_credits' ? `${e.message} Used the built-in engine instead.` : `${aiName()} request failed (${e.message}) — used the built-in engine instead.`;
       return r;
     }
   }
-  const r = localPlan(p, text, ctx); r.ops = keepBrand(p, r.ops); r.engine = 'local'; return r;
+  const r = local(); r.ops = keepBrand(p, r.ops); r.engine = 'local'; return r;
 }
 
 export const SUGGESTIONS = [

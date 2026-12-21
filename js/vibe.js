@@ -12,6 +12,7 @@ const SVG = d => `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="curr
 const PEN = SVG('<path d="M4 20l4.5-1L19 8.5 15.5 5 5 15.5z"/><path d="M13.5 7l3.5 3.5"/>');
 const BOX = SVG('<rect x="4" y="5" width="16" height="14" rx="2"/>');
 const ARROW = SVG('<path d="M5 19L19 5"/><path d="M10 5h9v9"/>');
+const NOTE = SVG('<path d="M5 5h14a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5h-7l-4.5 3.5V17H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 5z"/>');
 const INK = ['#ff3b6b', '#ffd60a', '#22d3ee', '#ffffff'];
 const KIND_LABEL = { headline: 'headline', sub: 'subtitle', kicker: 'label', emoji: 'emoji', caption: 'caption', title: 'title overlay', media: 'clip', background: 'background' };
 
@@ -46,6 +47,7 @@ export function mountVibe(root, { home, studio }) {
           <div class="tx" id="tx"></div>
           <div class="quick" id="quick"></div>
           <div class="composer" id="composer">
+            <div class="cm-list" id="cmlist"></div>
             <div class="attach-list" id="atts"></div>
             <textarea id="input" rows="2" placeholder="Ask Zhorts…"></textarea>
             <div class="bar">
@@ -62,6 +64,9 @@ export function mountVibe(root, { home, studio }) {
       <main class="preview">
         <div class="stage" id="stage"><div class="frame" id="frame"></div><div class="bigplay paused" id="bigplay"><div>${I.play}</div></div>
           <canvas class="draw-layer" id="drawlayer"></canvas>
+          <div class="cm-layer" id="cmlayer"></div>
+          <button class="draw-btn cm-btn" id="cmbtn" title="Pin a comment to a moment (C)" aria-pressed="false">${NOTE} <span>Comment</span></button>
+          <div class="cm-hint" id="cmhint">Click the frame, or drag along the timeline below</div>
           <button class="draw-btn" id="drawbtn" title="Draw on the frame to show what to change (D)">${PEN} Draw</button>
           <div class="draw-bar" id="drawbar">
             <button data-dt="pen" title="Pen">${PEN}</button><button data-dt="box" title="Box">${BOX}</button><button data-dt="arrow" title="Arrow">${ARROW}</button>
@@ -74,7 +79,7 @@ export function mountVibe(root, { home, studio }) {
         <div class="transport">
           <button class="round" id="play" style="border:0;background:var(--panel2);color:var(--text)">${I.play}</button>
           <span class="tc" id="tc">0:00 / 0:00</span>
-          <div class="scrub" id="scrub"><div class="track"><div class="fill" id="fill"></div></div><div class="knob" id="knob"></div></div>
+          <div class="scrub" id="scrub"><div class="track"><div class="fill" id="fill"></div></div><div class="cm-marks" id="cmmarks"></div><div class="knob" id="knob"></div></div>
           <button class="btn ghost sm" id="loop" title="Loop">${I.loop}</button>
         </div>
         <div class="strip" id="strip"></div>
@@ -102,7 +107,7 @@ export function mountVibe(root, { home, studio }) {
       if (m.role === 'user') {
         const atts = (m.atts || []).map(id => mediaOf(p, id)).filter(Boolean);
         const mk = m.markup ? `<div class="mk-shot"><img src="${m.markup.img}" alt="Markup"><span>${PEN} Scene ${m.markup.scene + 1}${m.markup.targets?.[0] ? ' · ' + KIND_LABEL[m.markup.targets[0].kind] : ''}</span></div>` : '';
-        return `<div class="msg-user">${mk}${esc(m.text)}${atts.length ? `<div class="atts">${atts.map(a => a.thumb ? `<img src="${a.thumb}" title="${esc(a.name)}">` : `<span class="chip">${esc(a.name)}</span>`).join('')}</div>` : ''}</div>`;
+        return `<div class="msg-user">${mk}${m.comments ? `${m.typed ? `<div>${esc(m.typed)}</div>` : ''}<ul class="cm-sent">${m.comments.map(c => `<li><span>${esc(c.when)}</span>${esc(c.text)}</li>`).join('')}</ul>` : esc(m.text)}${atts.length ? `<div class="atts">${atts.map(a => a.thumb ? `<img src="${a.thumb}" title="${esc(a.name)}">` : `<span class="chip">${esc(a.name)}</span>`).join('')}</div>` : ''}</div>`;
       }
       if (m.original) return `<div class="msg-ai"><div class="version"><span class="vbadge">v0</span><b>Original</b><div class="spacer"></div><button class="btn sm" data-restore="${i}">Restore</button></div></div>`;
       if (m.version) v++;
@@ -118,21 +123,26 @@ export function mountVibe(root, { home, studio }) {
     if (live) msgs.append(live.el);
     msgs.scrollTop = msgs.scrollHeight;
   }
+  const short = s => (s.length > 38 ? s.slice(0, 38) + '…' : s);
   const lastVersionIdx = () => { for (let i = p.chat.length - 1; i >= 0; i--) if (p.chat[i].version) return i; return -1; };
 
-  async function doSend(text, attachments = [...pendingAtts]) {
+  // notes: the pinned comments go along (only from the composer; suggestion chips send just themselves)
+  async function doSend(text, attachments = [...pendingAtts], notes = false) {
     text = text.trim();
-    if ((!text && !attachments.length) || busy) return;
-    if (!text) text = 'Make a short from my clips';
+    const sent = notes ? comments() : [], at = sent.map(moment), typed = text;
+    if ((!text && !attachments.length && !sent.length) || busy) return;
+    if (sent.length) text = `${text ? text + '\n\n' : ''}My comments on the video:\n${sent.map((c, i) => `${i + 1}. [${when(at[i])}] ${c.text}`).join('\n')}`;
+    else if (!text) text = 'Make a short from my clips';
     busy = true; send.disabled = true;
+    if (sent.length) { p.comments = []; closeNote(); setNoting(false); renderNotes(); }
     const mk = markup; markup = null;
     pendingAtts.length = 0; renderAtts();
     input.value = ''; autosize();
-    p.chat.push({ role: 'user', text, atts: attachments, ...(mk ? { markup: { img: mk.img, scene: mk.scene, targets: mk.targets } } : {}), time: Date.now() });
+    p.chat.push({ role: 'user', text, atts: attachments, ...(sent.length ? { typed, comments: sent.map((c, i) => ({ text: c.text, when: when(at[i]) })) } : {}), ...(mk ? { markup: { img: mk.img, scene: mk.scene, targets: mk.targets } } : {}), time: Date.now() });
     renderMsgs(); live = liveProgress(p, { msgs, stage });
     engine.pause();
     const t0 = performance.now();
-    const ctx = { selected: mk ? mk.scene : selected, attachments, markup: mk };
+    const ctx = { selected: mk ? mk.scene : selected, attachments, markup: mk, ...(sent.length ? { typed, comments: sent.map((c, i) => ({ text: c.text, ...at[i], ...(c.point ? { point: c.point, targets: c.targets, img: c.img } : {}) })) } : {}) };
     // let the AI hear the clips: wait for any transcription still running
     const listening = p.media.filter(m => txStatus(m.id)).map(m => m.id);
     if (listening.length) await awaitTranscripts(p, listening, t => live.step('listen', t));
@@ -153,12 +163,13 @@ export function mountVibe(root, { home, studio }) {
       if (log.length && snapshotOf(p) === was) { log = []; res.reply = NO_CHANGE; } // understood, but there was nothing for it to change
       else if (!log.length) res.reply ||= NO_CHANGE;
     }
+    if (sent.length && !log.length) p.comments = [...sent, ...comments()]; // nothing was changed: keep them, to reword and send again
     if (before && log.length) p.chat.splice(p.chat.length - 1, 0, { role: 'assistant', original: true, text: '', version: before, vlabel: 'Original', time: Date.now() });
     const thought = ((performance.now() - t0) / 1000).toFixed(0);
     const generated = res.ops.some(o => o.op === 'generate' || o.op === 'use_media');
     const helpedBefore = p.chat.some(m => m.role === 'assistant' && m.text === HELP);
     const reply = res.reply || (!log.length ? (helpedBefore ? HELP_SHORT : HELP) : generated ? GEN_INTROS[Math.floor(Math.random() * GEN_INTROS.length)] : INTROS[Math.floor(Math.random() * INTROS.length)]);
-    p.chat.push({ role: 'assistant', text: reply, edits: log, thought: Math.max(1, +thought), engine: res.engine, engineName: res.engineName, cost: res.charged, warning: res.warning, version: log.length ? snapshotOf(p) : null, vlabel: text.length > 38 ? text.slice(0, 38) + '…' : text, time: Date.now() });
+    p.chat.push({ role: 'assistant', text: reply, edits: log, thought: Math.max(1, +thought), engine: res.engine, engineName: res.engineName, cost: res.charged, warning: res.warning, version: log.length ? snapshotOf(p) : null, vlabel: short(sent.length ? (sent.length > 1 ? `${sent.length} comments` : sent[0].text) : text), time: Date.now() });
     live.stop(); live = null;
     if (log.length) updateThumb();
     saveProject(p);
@@ -173,10 +184,10 @@ export function mountVibe(root, { home, studio }) {
 
   // ---------- composer ----------
   const autosize = () => { input.style.height = 'auto'; input.style.height = Math.min(200, input.scrollHeight) + 'px'; };
-  const updSend = () => { send.disabled = busy || (!input.value.trim() && !pendingAtts.length); };
+  const updSend = () => { send.disabled = busy || (!input.value.trim() && !pendingAtts.length && !comments().length); };
   input.addEventListener('input', () => { autosize(); updSend(); });
-  input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); doSend(input.value); } });
-  send.onclick = () => doSend(input.value);
+  input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); doSend(input.value, undefined, true); } });
+  send.onclick = () => doSend(input.value, undefined, true);
   // A finished video (footage with titles or graphics on it) gets small, safe suggestions that only fill the box;
   // the "make me a video" ones would restyle or recut it in one click.
   const finished = () => p.clips.some(c => c.type === 'video') && p.clips.some(c => c.type === 'title' || c.type === 'graphic');
@@ -213,7 +224,7 @@ export function mountVibe(root, { home, studio }) {
   comp.addEventListener('drop', e => { e.preventDefault(); comp.classList.remove('drag'); addFiles([...e.dataTransfer.files]); });
   function renderSel() {
     $('#selpill', root).innerHTML = selected != null && scenes(p)[selected] ? `<span class="selpill">${I.cursor} Scene ${selected + 1}<button data-unsel>${I.x}</button></span>` : '';
-    input.placeholder = markup ? `What should change in the marked ${KIND_LABEL[markup.targets[0]?.kind] || 'area'}? e.g. “make this bigger”` : selected != null ? `Ask for a change to scene ${selected + 1}…` : 'Ask Zhorts…';
+    input.placeholder = comments().length ? 'Anything else? Or just send your comments.' : markup ? `What should change in the marked ${KIND_LABEL[markup.targets[0]?.kind] || 'area'}? e.g. “make this bigger”` : selected != null ? `Ask for a change to scene ${selected + 1}…` : 'Ask Zhorts…';
   }
   $('#selpill', root).onclick = e => { if (e.target.closest('[data-unsel]')) { selected = null; renderSel(); renderStrip(); renderBoard(); } };
 
@@ -287,7 +298,7 @@ export function mountVibe(root, { home, studio }) {
   $('#board', root).addEventListener('click', e => { const s = e.target.closest('[data-seek]'); if (s) { const c = scenes(p)[+s.dataset.seek]; engine.seek(c.start + 0.8); setView('preview'); } });
 
   function setView(v) {
-    view = v;
+    view = v; if (v !== 'preview') setNoting(false);
     root.querySelectorAll('#views button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
     stage.style.display = v === 'preview' ? '' : 'none';
     $('#board', root).style.display = v === 'board' ? '' : 'none';
@@ -304,18 +315,27 @@ export function mountVibe(root, { home, studio }) {
     $('#tc', root).textContent = `${fmt(t)} / ${fmt(d)}`;
     const f = d ? (t / d) * 100 : 0;
     $('#fill', root).style.width = f + '%'; $('#knob', root).style.left = f + '%';
-    highlightPlaying();
+    highlightPlaying(); renderPins();
   };
   const onState = pl => { playBtn.innerHTML = pl ? I.pause : I.play; $('#bigplay', root).classList.toggle('paused', !pl); };
   const offT = engine.onTime(onTime), offS = engine.onState(onState);
   playBtn.onclick = () => engine.toggle();
-  stage.onclick = e => { if (drawing || e.target.closest('.gen-overlay, .draw-btn, .draw-bar')) return; engine.toggle(); };
+  stage.onclick = e => { if (drawing || noting || e.target.closest('.gen-overlay, .draw-btn, .draw-bar, .cm-pin, .cm-pop')) return; engine.toggle(); };
   $('#loop', root).onclick = e => { engine.loop = !engine.loop; e.currentTarget.classList.toggle('on', engine.loop); e.currentTarget.style.color = engine.loop ? 'var(--text)' : ''; };
   const scrub = $('#scrub', root);
   scrub.onpointerdown = e => {
+    const dot = e.target.closest('[data-cm]');
+    if (dot && !noting) return showNote(dot.dataset.cm);
     scrub.setPointerCapture(e.pointerId);
-    const go = ev => { const r = scrub.getBoundingClientRect(); engine.seek(clamp((ev.clientX - r.left) / r.width, 0, 1) * engine.duration()); };
-    go(e); scrub.onpointermove = go; scrub.onpointerup = () => { scrub.onpointermove = null; };
+    const tAt = ev => { const r = scrub.getBoundingClientRect(); return clamp((ev.clientX - r.left) / r.width, 0, 1) * engine.duration(); };
+    const from = tAt(e), go = ev => { const t = tAt(ev); engine.seek(t); if (noting) { closeNote(); range = [Math.min(from, t), Math.max(from, t)]; renderMarks(); } };
+    go(e); scrub.onpointermove = go;
+    scrub.onpointerup = scrub.onpointercancel = () => {
+      scrub.onpointermove = scrub.onpointerup = scrub.onpointercancel = null;
+      if (!noting || !range) return;
+      const [a, b] = range; range = null;
+      openNote(b - a >= 0.2 ? { from: a, to: b } : { from: b });
+    };
   };
 
   // top bar
@@ -364,6 +384,7 @@ export function mountVibe(root, { home, studio }) {
   }
   function startDraw() {
     if (drawing || busy || !scenes(p).length) return;
+    setNoting(false);
     engine.pause(); drawing = true; shapes = []; cur = null;
     stage.classList.remove('marked'); stage.classList.add('drawing'); placeLayer(); refreshBar();
   }
@@ -407,21 +428,25 @@ export function mountVibe(root, { home, studio }) {
     const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
     return w > 0 && h > 0 ? w * h : 0;
   }
+  // what the engine draws at t, with the still it was drawn on
+  function boxesAt(t) {
+    let cv; const raw = collectHits(() => { cv = engine.still(t, 480); });
+    return { cv, boxes: raw.map(h => ({ kind: h.kind, text: String(h.text || '').replace(/\*/g, ''), box: { x: h.x / cv.width, y: h.y / cv.height, w: h.w / cv.width, h: h.h / cv.height } })) };
+  }
+  function rank(boxes, regions) {
+    const scored = boxes.map(({ kind, text, box }) => {
+      const area = Math.max(1e-4, box.w * box.h), s = Math.max(...regions.map(r => overlap(box, r) / Math.min(area, Math.max(1e-4, r.w * r.h))));
+      return { kind, text, score: kind === 'background' || kind === 'media' ? s * 0.3 : s };
+    }).filter(h => h.score > 0.08).sort((a, b) => b.score - a.score);
+    const seen = new Set();
+    return scored.filter(h => !seen.has(h.kind + h.text) && seen.add(h.kind + h.text)).slice(0, 3).map(({ kind, text }) => ({ kind, text }));
+  }
   function finishDraw() {
     if (!shapes.length) { toast('Draw on the frame first — circle, box or point at something', 'error', 2600); return; }
     const t = engine.t;
-    let cv;
-    const raw = collectHits(() => { cv = engine.still(t, 480); });
-    const W = cv.width, H = cv.height;
-    drawShapes(cv.getContext('2d'), W, H, shapes);
-    const regions = shapes.map(shapeBox);
-    const scored = raw.map(h => {
-      const box = { x: h.x / W, y: h.y / H, w: h.w / W, h: h.h / H };
-      const area = Math.max(1e-4, box.w * box.h);
-      const s = Math.max(...regions.map(r => overlap(box, r) / Math.min(area, Math.max(1e-4, r.w * r.h))));
-      return { kind: h.kind, text: String(h.text || '').replace(/\*/g, ''), clipId: h.clipId, score: h.kind === 'background' || h.kind === 'media' ? s * 0.3 : s };
-    }).filter(h => h.score > 0.08).sort((a, b) => b.score - a.score);
-    const seen = new Set(), targets = scored.filter(h => !seen.has(h.kind + h.text) && seen.add(h.kind + h.text)).slice(0, 3).map(({ kind, text }) => ({ kind, text }));
+    const { cv, boxes } = boxesAt(t);
+    drawShapes(cv.getContext('2d'), cv.width, cv.height, shapes);
+    const regions = shapes.map(shapeBox), targets = rank(boxes, regions);
     const all = regions.reduce((u, r) => ({ x0: Math.min(u.x0, r.x), y0: Math.min(u.y0, r.y), x1: Math.max(u.x1, r.x + r.w), y1: Math.max(u.y1, r.y + r.h) }), { x0: 1, y0: 1, x1: 0, y1: 0 });
     const list = scenes(p);
     const scene = Math.max(0, list.findIndex(c => t >= c.start && t < end(c)));
@@ -431,7 +456,104 @@ export function mountVibe(root, { home, studio }) {
     renderAtts(); renderSel(); renderStrip();
     input.focus();
   }
-  const onResize = () => { if (drawing) placeLayer(); };
+
+  // ---------- comments pinned to a moment ----------
+  // A comment is tied to a clip and a second inside it, so it stays on its moment when the edit around it changes.
+  // They wait in the composer and are sent together: one round of changes, one new version.
+  let noting = false, range = null, draft = null; // draft: the comment being written, { from, to?, point?, id? when editing }
+  const comments = () => p.comments || [];
+  const tie = t => { const list = scenes(p), c = list.find(k => t < end(k)) || list[list.length - 1]; return c ? { id: c.id, off: +clamp(t - c.start, 0, c.duration).toFixed(3) } : { id: null, off: t }; };
+  const untie = a => { const c = p.clips.find(k => k.id === a.id); return clamp(c ? c.start + Math.min(a.off, c.duration) : a.t, 0, engine.duration()); };
+  function moment(c) {
+    const from = +untie(c.a).toFixed(2), to = c.b ? +untie(c.b).toFixed(2) : null, list = scenes(p);
+    return { from, ...(to != null && to - from >= 0.1 ? { to } : {}), scene: Math.max(0, list.findIndex(k => from >= k.start - 1e-3 && from < end(k))) };
+  }
+  const tc = t => `${Math.floor(t / 60)}:${(Math.floor(t * 10) / 10 % 60).toFixed(1).padStart(4, '0')}`;
+  const when = m => (m.to != null ? `${tc(m.from)}–${tc(m.to)}` : tc(m.from));
+  const cmLayer = $('#cmlayer', root), cmBtn = $('#cmbtn', root);
+
+  function setNoting(on) {
+    if (on && (busy || drawing || view !== 'preview' || !scenes(p).length)) return;
+    noting = on; range = null;
+    if (on) engine.pause(); else closeNote();
+    stage.classList.toggle('noting', on); root.querySelector('.transport').classList.toggle('noting', on);
+    cmBtn.setAttribute('aria-pressed', String(on)); cmBtn.querySelector('span').textContent = on ? 'Done' : 'Comment';
+    renderPins(); renderMarks();
+  }
+  // the pins sit over the frame, wherever the stage puts it
+  function placePins() {
+    const r = engine.canvas.getBoundingClientRect(), s = stage.getBoundingClientRect();
+    Object.assign(cmLayer.style, { left: r.left - s.left + 'px', top: r.top - s.top + 'px', width: r.width + 'px', height: r.height + 'px' });
+  }
+  function renderPins() {
+    const t = engine.t, live = comments().map((c, i) => ({ c, i, m: moment(c) })).filter(({ c, m }) => c.point && draft?.id !== c.id && Math.abs(t - m.from) < 0.35);
+    const html = live.map(({ c, i }) => `<button class="cm-pin" data-cm="${c.id}" style="left:${c.point.x * 100}%;top:${c.point.y * 100}%" title="${esc(c.text)}">${i + 1}</button>`).join('') + (draft?.point ? `<span class="cm-pin new" style="left:${draft.point.x * 100}%;top:${draft.point.y * 100}%"></span>` : '');
+    if (html === renderPins.html) return; renderPins.html = html;
+    placePins(); cmLayer.innerHTML = html;
+  }
+  function renderMarks() {
+    const d = engine.duration() || 1, bar = (a, b, cls, attr = '', n = '') => `<i class="${cls}" ${attr} style="left:${a / d * 100}%;${b != null ? `width:${Math.max(0.4, (b - a) / d * 100)}%` : ''}">${n}</i>`;
+    const sel = range || (draft && draft.to != null ? [draft.from, draft.to] : null);
+    $('#cmmarks', root).innerHTML = comments().map((c, i) => { const m = moment(c); return bar(m.from, m.to, m.to != null ? 'span' : 'dot', `data-cm="${c.id}" title="${esc(`${i + 1}. ${c.text}`)}"`); }).join('') + (sel ? bar(sel[0], sel[1], 'span new') : '');
+  }
+  function renderNotes() {
+    const list = comments();
+    $('#cmlist', root).innerHTML = list.length ? `<div class="cm-head">${NOTE} ${list.length} comment${list.length > 1 ? 's' : ''}<div class="spacer"></div><button type="button" data-cmclear>Clear</button></div>${list.map((c, i) => `<div class="cm-row"><button type="button" class="go" data-cm="${c.id}" title="Show and edit"><b>${i + 1}</b><span class="t">${when(moment(c))}</span><span class="x">${esc(c.text)}</span></button><button type="button" class="rm" data-cmrm="${c.id}" aria-label="Remove comment ${i + 1}">${I.x}</button></div>`).join('')}` : '';
+    renderPins(); renderMarks(); updSend(); renderSel();
+  }
+  function closeNote() { root.querySelector('.cm-pop')?.remove(); draft = null; renderPins(); renderMarks(); }
+  function openNote(d, text = '') {
+    closeNote(); draft = d; engine.pause(); engine.seek(d.from);
+    const pop = document.createElement('form'); pop.className = 'cm-pop';
+    pop.innerHTML = `<div class="cm-when">${when(d)}</div><textarea rows="2" aria-label="Your comment" placeholder="${d.to != null ? 'What should happen here? e.g. “cut this pause”' : d.point ? 'What should change here? e.g. “zoom in here”' : 'What should change at this moment?'}"></textarea>
+      <div class="cm-acts"><button type="button" class="btn ghost sm" data-no>Cancel</button><button class="btn primary sm">${d.id ? 'Save' : 'Add comment'}</button></div>`;
+    stage.append(pop);
+    const s = stage.getBoundingClientRect(), f = engine.canvas.getBoundingClientRect(), b = scrub.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
+    // next to the pin, or low over the stretch of the timeline it is about
+    const x = d.point ? f.left - s.left + d.point.x * f.width + 22 : b.left - s.left + ((d.from + (d.to ?? d.from)) / 2) / (engine.duration() || 1) * b.width - w / 2;
+    const y = d.point ? f.top - s.top + d.point.y * f.height - 20 : s.height - h - 12;
+    pop.style.left = clamp(x, 10, Math.max(10, s.width - w - 10)) + 'px'; pop.style.top = clamp(y, 10, Math.max(10, s.height - h - 10)) + 'px';
+    const ta = pop.querySelector('textarea'); ta.value = text; ta.focus();
+    pop.onsubmit = e => { e.preventDefault(); saveNote(ta.value.trim()); };
+    ta.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); saveNote(ta.value.trim()); } else if (e.key === 'Escape') { e.preventDefault(); closeNote(); } };
+    pop.querySelector('[data-no]').onclick = () => closeNote();
+    renderPins(); renderMarks();
+  }
+  function saveNote(text) {
+    if (!text || !draft) return;
+    const d = draft, old = comments().find(c => c.id === d.id);
+    if (old) old.text = text;
+    else {
+      const c = { id: 'cm_' + Math.random().toString(36).slice(2, 9), text, a: { ...tie(d.from), t: d.from }, ...(d.to != null ? { b: { ...tie(d.to - 0.001), t: d.to } } : {}) };
+      if (d.point) {
+        const { cv, boxes } = boxesAt(d.from), g = cv.getContext('2d'), r = cv.width * 0.045;
+        c.point = d.point; c.targets = rank(boxes, [{ x: d.point.x - 0.03, y: d.point.y - 0.02, w: 0.06, h: 0.04 }]);
+        g.beginPath(); g.arc(d.point.x * cv.width, d.point.y * cv.height, r, 0, 7); g.lineWidth = r * 0.35; g.strokeStyle = '#fff'; g.stroke(); g.fillStyle = 'rgba(232,100,60,.75)'; g.fill();
+        c.img = cv.toDataURL('image/jpeg', 0.7);
+      }
+      p.comments = [...comments(), c].sort((q, r) => moment(q).from - moment(r).from);
+    }
+    saveProject(p); closeNote(); renderNotes();
+  }
+  function showNote(id) {
+    const c = comments().find(k => k.id === id); if (!c || busy) return;
+    if (view !== 'preview') setView('preview');
+    openNote({ ...moment(c), point: c.point, id }, c.text);
+  }
+  cmBtn.onclick = e => { e.stopPropagation(); setNoting(!noting); };
+  cmLayer.onclick = e => {
+    e.stopPropagation();
+    const pin = e.target.closest('[data-cm]'); if (pin) return showNote(pin.dataset.cm);
+    if (!noting) return;
+    const r = cmLayer.getBoundingClientRect();
+    openNote({ from: engine.t, point: { x: +clamp((e.clientX - r.left) / r.width, 0, 1).toFixed(3), y: +clamp((e.clientY - r.top) / r.height, 0, 1).toFixed(3) } });
+  };
+  $('#cmlist', root).onclick = e => {
+    const rm = e.target.closest('[data-cmrm]'), go = e.target.closest('[data-cm]');
+    if (rm) p.comments = comments().filter(c => c.id !== rm.dataset.cmrm); else if (e.target.closest('[data-cmclear]')) p.comments = []; else return go && showNote(go.dataset.cm);
+    closeNote(); saveProject(p); renderNotes();
+  };
+  const onResize = () => { if (drawing) placeLayer(); placePins(); };
   addEventListener('resize', onResize);
 
   function renderAll() {
@@ -439,7 +561,7 @@ export function mountVibe(root, { home, studio }) {
     root.querySelectorAll('#aspects button').forEach(b => b.classList.toggle('on', b.dataset.a === p.settings.aspect));
     renderEngineTag();
     if (document.activeElement !== pname) pname.value = p.name;
-    renderStrip(); renderBoard(); renderSel(); onTime(engine.t);
+    renderStrip(); renderBoard(); renderNotes(); onTime(engine.t);
   }
   function renderEngineTag() {
     const c = claudeMode() === 'server' ? creditsNow() : null;
@@ -496,6 +618,8 @@ export function mountVibe(root, { home, studio }) {
       else if (e.key === 'Enter') { e.preventDefault(); finishDraw(); }
       return;
     }
+    if (noting && e.key === 'Escape') { e.preventDefault(); draft ? closeNote() : setNoting(false); return; }
+    if (e.key.toLowerCase() === 'c' && !e.metaKey && !e.ctrlKey && view === 'preview') { e.preventDefault(); setNoting(!noting); return; }
     if (e.key.toLowerCase() === 'd' && !e.metaKey && !e.ctrlKey && view === 'preview') { e.preventDefault(); startDraw(); return; }
     if (e.code === 'Space') { e.preventDefault(); engine.toggle(); }
     const k = e.key.toLowerCase();
