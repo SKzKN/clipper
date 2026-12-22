@@ -4,7 +4,7 @@ import { esc } from './util.js';
 import { CONTACT_EMAIL, BILLING } from './config.js';
 import { headerHTML, footerHTML, bindHeader } from './marketing.js';
 
-const UPDATED = '17 December 2026';
+const UPDATED = '22 December 2026';
 const contact = () => CONTACT_EMAIL
   ? `email <a href="mailto:${esc(CONTACT_EMAIL)}">${esc(CONTACT_EMAIL)}</a>`
   : 'contact us (a contact address will be listed here)';
@@ -28,6 +28,7 @@ const PRIVACY = () => `
   <ul>
     <li><b>Supabase</b> hosts accounts, the project database, media storage and the server that runs AI requests.</li>
     <li><b>DeepSeek</b> receives the text of an AI edit (your prompt, scripts, captions and project details) and, for transcription, short audio segments from your clips.</li>
+    <li><b>RunPod</b> runs our Estonian speech server. It receives the speech from your clips when you choose Estonian as the spoken language.</li>
     <li><b>OpenRouter</b> passes some AI steps to other model providers (such as OpenAI, Alibaba Qwen, Google and Meta), depending on the model chosen. For the step that looks at your footage, a few still frames from your clips are sent.</li>
     <li><b>Anthropic</b> receives your project details only if you add your own Claude API key, and then directly from your browser.</li>
     ${BILLING ? `<li><b>Stripe</b> and its company <b>Link</b> sell our paid plans and process the payments. They receive your email address and the payment and billing details you enter at checkout. We see your plan and payment status, never your card number.</li>
