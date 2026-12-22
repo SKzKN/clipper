@@ -13,12 +13,12 @@ const check = `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="current
 export const IMPORT_IC = `<svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>`;
 // The one switch between the visitor pages and the signed-in home. Without accounts (running locally) projects live in this browser, so that counts as signed in.
 export const isLoggedIn = () => (cloudEnabled ? !!user() : true);
-// Header shared by every public page. `active` is the current page: youtube | editors | pricing.
+// Header shared by every public page. `active` is the current page: styles | youtube | editors | pricing.
 export function headerHTML(active = '') {
   const on = k => (k === active ? ' class="on"' : '');
   const links = isLoggedIn()
-    ? `<a href="#/templates"${on('templates')}>Templates</a><a href="#/projects"${on('projects')}>Projects</a><a href="#/pricing"${on('pricing')}>Pricing</a>`
-    : `<a href="#/" data-scroll="how">How it works</a><a href="#/youtube"${on('youtube')}>For YouTubers</a><a href="#/editors"${on('editors')}>For editors</a><a href="#/pricing"${on('pricing')}>Pricing</a>`;
+    ? `<a href="#/templates"${on('templates')}>Templates</a><a href="#/styles"${on('styles')}>Styles</a><a href="#/projects"${on('projects')}>Projects</a><a href="#/pricing"${on('pricing')}>Pricing</a>`
+    : `<a href="#/" data-scroll="how">How it works</a><a href="#/styles"${on('styles')}>Styles</a><a href="#/youtube"${on('youtube')}>For YouTubers</a><a href="#/editors"${on('editors')}>For editors</a><a href="#/pricing"${on('pricing')}>Pricing</a>`;
   // Phones hide the links and Log in from the bar, so they live in a menu instead.
   const login = cloudEnabled && !user() ? `<a href="#/login" class="z-mnav-login">Log in</a>` : '';
   return `<nav class="z-nav">
@@ -93,7 +93,7 @@ export function footerHTML() {
   return `<footer class="z-foot">
     <div class="z-foot-in">
       <div><a class="z-brand" href="#/" aria-label="Zhorts home">${LOGO_SVG(26)}${WORDMARK}</a><p>Vibe editing for short-form video.<br>Chat in, Shorts out.</p></div>
-      <div><h4>Product</h4><a href="#/youtube">For YouTubers</a><a href="#/editors">For video editors</a><a href="#/pricing">Pricing</a><a href="#/" data-scroll="projects">Your projects</a></div>
+      <div><h4>Product</h4><a href="#/styles">Styles</a><a href="#/youtube">For YouTubers</a><a href="#/editors">For video editors</a><a href="#/pricing">Pricing</a><a href="#/" data-scroll="projects">Your projects</a></div>
       <div><h4>Exports</h4><a href="#/editors">DaVinci Resolve (.fcpxml)</a><a href="#/editors">Premiere Pro (.xml)</a><a href="#/editors">EDL and OpenTimelineIO</a><a href="#/youtube">MP4 for Shorts, TikTok, Reels</a></div>
     </div>
     <div class="z-foot-bot"><span>© 2026 Zhorts</span><span class="z-foot-legal"><a href="#/privacy">Privacy</a><a href="#/terms">Terms</a></span></div>
@@ -107,7 +107,7 @@ export function bindAspect(root) {
   const upd = () => { const [w, h] = AR_BOX[sel.value] || AR_BOX['9:16']; box.style.width = w + 'px'; box.style.height = h + 'px'; };
   sel.addEventListener('change', upd); upd();
 }
-const faqHTML = (title, items) => `<div class="z-faq"><h2 class="z-h2">${title}</h2><div class="z-faq-list">${items.map(([q, a], i) => `<details${i ? '' : ' open'}><summary><span>${q}</span><span class="plus" aria-hidden="true">+</span></summary><p>${a}</p></details>`).join('')}</div></div>`;
+export const faqHTML = (title, items) => `<div class="z-faq"><h2 class="z-h2">${title}</h2><div class="z-faq-list">${items.map(([q, a], i) => `<details${i ? '' : ' open'}><summary><span>${q}</span><span class="plus" aria-hidden="true">+</span></summary><p>${a}</p></details>`).join('')}</div></div>`;
 const rowsHTML = items => `<div class="z-rows">${items.map(([h, p, extra]) => `<div><h3>${h}</h3><p>${p}${extra || ''}</p></div>`).join('')}</div>`;
 const LINK_IC = `<svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/></svg>`;
 

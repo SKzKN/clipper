@@ -157,3 +157,52 @@ export function fromLibrary(baseId, changes = {}) {
     music: 'music' in changes ? changes.music : base.music,
     direction: changes.direction || base.direction };
 }
+
+// ---------- the public style gallery (#/styles) ----------
+// The niches it can be filtered by. A style can be in more than one.
+export const NICHES = [
+  ['business', 'Business & tech', ['clean_slate', 'blueprint', 'terminal', 'counsel', 'keynote', 'momentum', 'receipt']],
+  ['coaches', 'Coaches & experts', ['keynote', 'momentum', 'counsel', 'chalkboard', 'clinic', 'iron']],
+  ['creators', 'Podcasts & vlogs', ['booth', 'daily', 'momentum', 'broadsheet', 'comic_pop', 'arcade']],
+  ['health', 'Health & fitness', ['iron', 'clinic', 'matchday', 'tidewater', 'atelier']],
+  ['travel', 'Travel & outdoors', ['field_notes', 'boarding_pass', 'metro_line', 'tidewater', 'greenhouse']],
+  ['local', 'Local business', ['kitchen_table', 'hard_hat', 'night_drive', 'atelier', 'receipt', 'maison', 'seventies', 'heatwave']],
+  ['learning', 'Learning & how-to', ['chalkboard', 'blueprint', 'bauhaus', 'metro_line', 'broadsheet', 'playroom']],
+  ['culture', 'Design, music & events', ['swiss_red', 'riso_print', 'zine', 'seventies', 'heatwave', 'bauhaus', 'maison', 'arcade', 'matchday', 'comic_pop', 'playroom']],
+];
+// What each style's preview says: an opening headline, then a second page (headline, line under it).
+export const STYLE_DEMOS = {
+  broadsheet: ['The vote that *changed* the city', 'What happens *next*', 'Three dates to put in your calendar.'],
+  terminal: ['Read a chart in *20 seconds*', 'Start with the *trend*', 'Then the level. Then the volume.'],
+  blueprint: ['How a battery *really* works', 'Ions move, *power* flows', 'Charge pushes them one way, use brings them back.'],
+  clean_slate: ['Meet your new *inbox*', 'Sorted before you *open* it', 'The five emails that matter, on top.'],
+  iron: ['Stop skipping *leg day*', 'Three lifts. *No excuses*', 'Squat, hinge, lunge.'],
+  matchday: ['The pass that *won* it', 'Watch the *left side*', 'Two runners, one gap.'],
+  atelier: ['A *softer* evening routine', 'Cleanse, then *wait*', 'Give each layer a minute.'],
+  maison: ['A house built around *light*', 'Every room faces the *garden*', 'Oak, stone and tall windows.'],
+  playroom: ['Teach your dog to *stay*', 'Start with *two* seconds', 'Then three. Then the treat.'],
+  chalkboard: ['Fractions in *one* minute', 'Same bottom? Just *add*', 'If not, make them match first.'],
+  field_notes: ['Two days on the *ridge*', 'Water at *every* hut', 'So pack light and start early.'],
+  kitchen_table: ['Ramen in *ten* minutes', 'Toast the *garlic* first', 'It does most of the work.'],
+  clinic: ['Why your back *hurts*', 'It starts with your *hips*', 'Two stretches to try today.'],
+  counsel: ['Read this *before* you sign', 'Check the *exit* clause', 'How long, how much, who pays.'],
+  arcade: ['The level nobody could *beat*', 'The trick is the *jump*', 'Let go one tile early.'],
+  zine: ['Loud, cheap and *ours*', 'One night, *four* bands', 'Doors at eight. Bring a friend.'],
+  booth: ['She quit, *then* it worked', '“I stopped *asking*”', 'The part everyone replayed.'],
+  greenhouse: ['Grow tomatoes on a *balcony*', 'Deep pot, *morning* sun', 'Water low, never the leaves.'],
+  keynote: ['Your team needs *less*', 'Pick *one* priority', 'Say it until they can say it back.'],
+  momentum: ['He bet it *all* twice', 'The second time, he had a *plan*', 'Same risk. Different question.'],
+  daily: ['A day in my *studio*', 'Coffee, then *chaos*', 'Packing orders until noon.'],
+  swiss_red: ['Four rules for *better* type', 'Fewer *sizes*', 'Two are enough for most pages.'],
+  bauhaus: ['The school that *changed* design', 'Form follows *function*', 'A chair is a tool for sitting.'],
+  metro_line: ['Lisbon in *four* stops', 'First stop, *Alfama*', 'Go early, before the trams fill up.'],
+  boarding_pass: ['48 hours in *Copenhagen*', 'Rent a *bike* first', 'Everything else gets easier.'],
+  seventies: ['Why vinyl came *back*', 'You have to *sit down*', 'No skipping. That is the point.'],
+  comic_pop: ['Sharks are *older* than trees', 'By about *50 million* years', 'And they are still here.'],
+  tidewater: ['Sleep *better* tonight', 'Dim the lights at *nine*', 'Your body takes the hint.'],
+  heatwave: ['The beach is *calling*', 'Three stages, *one* sunset', 'See you on the sand.'],
+  receipt: ['What your coffee *really* costs', 'Add up *one* month', 'Then decide if it is worth it.'],
+  night_drive: ['Check this *before* you buy', 'Start it *cold*', 'A warm engine hides things.'],
+  hard_hat: ['Fix a *leaking* tap', 'Water off *first*', 'Then the handle, then the washer.'],
+  riso_print: ['How a book gets *made*', 'One colour at a *time*', 'Every page goes through twice.'],
+};

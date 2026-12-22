@@ -5,6 +5,7 @@
 | Route | What it is |
 |---|---|
 | `#/` | Home: prompt box, your projects and community templates (original header) |
+| `#/styles` | Style gallery (`js/gallery.js`): every library style drawn by the engine, filtered by niche. Choosing one selects it in the home prompt |
 | `#/youtube` | Footer page for YouTube creators: paste a YouTube link, add the original file, get a Short |
 | `#/editors` | Footer page for video editors: prompt box, live Studio mock-up, NLE exports |
 | `#/pricing` | Free, Creator, Pro, Teams. Plans differ only by AI credits; paid plans say "Coming soon" until billing exists |
@@ -16,7 +17,7 @@ The YouTube, editors and pricing pages are linked only from the footer and share
 
 Two ways to edit the same project:
 
-1. **Vibe mode** (`#/p/<id>`): Lovable-style. Chat on the left, live video on the right. Describe the video, attach clips with **+**, and refine by chatting ("faster", "cinematic", "teal and orange", "scene 2 headline "…"", "16:9", "remove scene 3"). Every AI turn is a version you can restore. Click a scene thumbnail to aim the next prompt at that scene. The Storyboard view lets you edit text directly.
+1. **Vibe mode** (`#/p/<id>`): Lovable-style. Chat on the left, live video on the right. Describe the video, attach clips with **+**, and refine by chatting ("faster", "cinematic", "teal and orange", "scene 2 headline "…"", "16:9", "remove scene 3"). Every AI turn is a version you can restore. Click a scene thumbnail to aim the next prompt at that scene. The Storyboard view lets you edit text directly. **Comment** (C) pins notes to a spot on the frame or a stretch of the timeline; they are sent together and become one new version.
 2. **Studio** (`#/studio/<id>/<page>`): Resolve-style pro editor with Media, Edit and Deliver pages (Fusion and Fairlight exist in code but are hidden). A hideable **Ask Zhorts** chat panel on the left (⌘/) edits the timeline from prompts. It has a multi-track timeline (select/trim/blade, snapping, linked clips, markers, keyframes), an inspector and a render queue.
 
 ## Run
@@ -119,4 +120,4 @@ Uploaded video and audio clips are transcribed automatically (`js/transcribe.js`
 
 ## Style library
 
-`js/style-library.js` holds 20 ready-made styles as plain data (colours, fonts, corners, texture, captions, progress icon, music, plus a `direction` that says how to edit in that style). Any model can read them: they are sent to the AI as `style_library`. For a new client the AI builds on the one that fits (`design_style {base, kit}`) and changes what makes it theirs; `use_style {id}` applies one unchanged. Open `styles.html` on the local server to see all 20.
+`js/style-library.js` holds 20 ready-made styles as plain data (colours, fonts, corners, texture, captions, progress icon, music, plus a `direction` that says how to edit in that style). Any model can read them: they are sent to the AI as `style_library`. For a new client the AI builds on the one that fits (`design_style {base, kit}`) and changes what makes it theirs; `use_style {id}` applies one unchanged. The public gallery is `#/styles`; its niches and preview texts are `NICHES` and `STYLE_DEMOS` in the same file, so add a new style there too.
