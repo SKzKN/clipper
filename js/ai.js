@@ -911,7 +911,7 @@ F. Look. Every client has their own style (see J); never put one client's look o
 
 G. Endings. A short may end on a ~4.5 s cta card for the creator's product/site when it fits (kicker, a 3–6 word headline, one grey line, url). Don't add one to plain cuts or when the user said no CTA.
 
-H. Spelling. Fix transcript mishearings of names, brands and numbers with fix_caption (e.g. "Pioneer Lands"/"Pioneer Lens" → "Pioneerlands", "Jens Nhuang" → "Jensen Huang", "cyber cap" → "Cybercab", "Anthropik" → "Anthropic", "Grog" → "Grok", "Starling" → "Starlink", "Vera Ruben" → "Vera Rubin", "Nestle" → "Nasdaq" when talking stocks). Use digits for money and numbers.
+H. Spelling. Fix transcript mishearings of names, brands and numbers with fix_caption and nothing else: never respell or join ordinary words (e.g. "Pioneer Lands"/"Pioneer Lens" → "Pioneerlands", "Jens Nhuang" → "Jensen Huang", "cyber cap" → "Cybercab", "Anthropik" → "Anthropic", "Grog" → "Grok", "Starling" → "Starlink", "Vera Ruben" → "Vera Rubin", "Nestle" → "Nasdaq" when talking stocks). Use digits for money and numbers.
 
 J. A style per client. Every client gets their OWN house style, designed the first time they bring a video — never a generic template, never Pioneerlands' look for someone else. When current_style is null and the project has footage: if a saved_styles entry clearly belongs to this same creator/brand (name, brand or topic matches the transcript or project), use_style it; otherwise start with design_style, then cut and add graphics in the same reply. Also design a new one when the user asks for a new look. Design like a brand designer, from evidence: the creator's name/brand/site/product said in the transcript or the request; footage_colors (the main colours sampled from their video, and from any logo or screenshot they attached — reuse their real brand colours, e.g. the colour of their logo, set, shirt or lighting, as accent/ink when they are strong); and their niche and tone. Think of how their audience's world looks: finance/news → editorial paper or a sober terminal; tech/AI → clean grid, mono labels, one electric accent; fitness/sport → bold condensed caps, high contrast; beauty/lifestyle → soft paper, serif or rounded sans, muted warm palette; kids/pets/fun → rounded corners, friendly rounded fonts, a playful progress icon (e.g. 🐕 for a dog trainer); luxury/real estate → dark bg, thin serif, gold/stone accent; education → calm, clear sans, numbered pages. Rules: ONE strong accent (+ an optional second), text colours with strong contrast, a heading font with character and a plain readable body font, a label font (mono or small caps sans), corners/texture that suit the brand. Captions must contrast with their footage. "why" = one sentence on the brand cues you used. Name the style after the client ("Mara Fit — Bold Court"). In your reply, tell the user in one line what the new style is based on. style_library lists 20 proven starting points (id, who it is for, the look): when one fits the client's niche, build on it — design_style {base:id, kit:{…}} — and make it theirs: their name, their real brand colour as accent (from footage_colors or a logo), and a font or progress icon change when it suits them; two clients must never end up with the same look. Design from scratch (no base) when none fits. media_library[].on_screen holds what a vision model saw in frames of the clip (who is on screen, where the face sits, free space, visible text/logos/colours, shot changes): use it to keep graphics and captions off faces (choose the layout and side with free space), to take the brand's real colours or logo colour for the style, and to place cutaways on shot changes; never claim to have seen more than it says. Once a project has a style, current_style.direction tells you how to edit in it (pace, which graphics to prefer, caption habits) — follow it for every later edit, whichever model you are.
 
@@ -933,7 +933,7 @@ function wordsNote(p, text) {
   const langs = [...new Set(p.media.filter(m => m.transcript?.segments?.length).map(m => m.transcript.lang))];
   if (!langs.length || (langs.length === 1 && langs[0] === 'en')) return '';
   const known = langs.length === 1 && langs[0] !== 'auto' && SPEECH_LANGS[langs[0]];
-  return `\n\nLanguage: every word on screen is in ${known || 'the language spoken in the video'}: headlines, lines, the end card, and the small labels in caps too (label, kicker, system, words inside draw). The examples in your instructions are in English only because the instructions are; a label like “02 · THE SHIFT” must be translated. Names of people, brands and products stay as they are, and so do words the client dictates. Only if the client asks for on-screen text in another language, use that one. The client wrote: ${JSON.stringify(String(text).slice(0, 400))}. This is not about "reply", which is in the client's language.`;
+  return `\n\nLanguage: every word on screen is in ${known || 'the language spoken in the video'}: headlines, lines, the end card, and the small labels in caps too (label, kicker, system, words inside draw). The examples in your instructions are in English only because the instructions are; a label like “02 · THE SHIFT” must be translated. Names of people, brands and products stay as they are, and so do words the client dictates. Only if the client asks for on-screen text in another language, use that one. The client wrote: ${JSON.stringify(String(text).slice(0, 400))}. All this is about the words on screen only. "reply" and "reply_to_client" are a chat message to the client: write them in the language the client writes in, as quoted here, whatever the language of the video is.`;
 }
 function transcriptOf(m) {
   const t = m.transcript;
@@ -1529,6 +1529,25 @@ async function chooseShort(p, text, ctx) {
   m.shorts = { list, max, request: text, tx: m.transcript.at };
   return offer(m.shorts, charged, false);
 }
+// The transcript was corrected before the edit, so a "correction" that respells an ordinary word is more likely to break it
+// ("raha uskumuste" → "rahaustkumuste"). Names, numbers, other words and words that are only joined or split go through.
+export function badRespelling(from, to) {
+  from = String(from || '').trim(); to = String(to || '').trim();
+  const flat = s => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''), a = flat(from), b = flat(to);
+  if (!a || !b || a === b || /\d/.test(from + to)) return false;
+  if (/\p{Lu}/u.test(to) && !/^\p{Lu}/u.test(from)) return false; // it becomes a name
+  if (/\p{Lu}/u.test(to.slice(1))) return false;
+  if (/^\p{Lu}/u.test(from) && /^\p{Lu}/u.test(to)) return false; // a name spelled wrong, or the start of a sentence
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) { const next = [i]; for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); row = next; }
+  return row[b.length] <= Math.max(1, Math.max(a.length, b.length) * 0.35);
+}
+const SPELLING = /\b(spell\w*|misspel\w*|typos?|misheard|mishear\w*|wrong words?|correct\w* (the )?(words?|captions?|subtitles?|transcript)|fix\w* (a |the )?(captions?|subtitles?|words?|transcript)|kirjavi\w*|õigekir\w*|valesti)/i;
+function safeFixes(ops, text, ctx) {
+  const said = [text, ...(ctx.comments || []).map(c => c.text || '')].join(' ');
+  if (SPELLING.test(said)) return ops;
+  return ops.filter(o => o.op !== 'fix_caption' || !badRespelling(o.from, o.to) || said.toLowerCase().includes(String(o.to).trim().toLowerCase()));
+}
 // Which part of the long clips this edit is about.
 function focusOf(p, ctx) {
   if (ctx.short) return { [ctx.short.media]: ctx.short.ranges, short: true };
@@ -1566,7 +1585,7 @@ function maxOf(p, text, ctx) {
 const MUSIC_WORDS = /mus[ií]|muz|muus|mús|муз|音|음악|موسيق|संगीत|\b(beat|song|sound ?track|tune|track|melod|jingle|laul|lugu|taust)/i;
 
 export async function claudePlan(p, text, ctx = {}) {
-  FOCUS = focusOf(p, ctx); ROOM = ctx.whole ? 40000 : 9000; WORDS = wordsNote(p, [ctx.short?.request, text].filter(Boolean).join(' / '));
+  FOCUS = focusOf(p, ctx); ROOM = ctx.whole ? 40000 : 9000; WORDS = wordsNote(p, [ctx.short?.request, ctx.short ? text.replace(ctx.short.title, '…') : text].filter(Boolean).join(' / ')); // without the short's title: it is in the video's language
   try { return await planEdit(p, text, ctx); } finally { FOCUS = null; ROOM = 9000; WORDS = ''; }
 }
 async function planEdit(p, text, ctx) {
@@ -1624,7 +1643,7 @@ Reply with: "reply" — one or two friendly sentences to the user describing wha
   if (mode === 'server') {
     // the server picks the provider and model, enforces limits and returns {reply, ops}
     const r = await routed('edit', { system, messages: merged, effort: cfg.effort || 'medium' }, r => `ops: ${(r.ops || []).map(o => o.op).join(', ') || 'none'}`);
-    let ops = keepBrand(p, r.ops || []), reply = r.reply;
+    let ops = safeFixes(keepBrand(p, r.ops || []), text, ctx), reply = r.reply;
     const picked = p.settings.template && (ctx.short || (p.chat || []).filter(m => m.role === 'user').length <= 1), inLook = list => (picked ? list.filter(o => !['use_style', 'design_style', 'set_style'].includes(o.op)) : list); // the first edit keeps the template the user picked
     ops = inLook(ops);
     // music only when they ask for it, whatever the editor thinks would suit
@@ -1639,14 +1658,14 @@ Reply with: "reply" — one or two friendly sentences to the user describing wha
     if (ops.some(o => o.op === 'generate') && speaks(p) && !asksForPages(text)) {
       // it was about to replace the user's footage with pages: once more, with that ruled out unless the topic is another one
       const again = await routed('edit', { system, messages: [...merged.slice(0, -1), { role: 'user', content: [].concat(merged[merged.length - 1].content).map(b => (typeof b === 'string' ? b : b.text || '')).join('\n') + '\n\nYour first answer used generate, which throws the user\'s own footage away and leaves a slideshow. Edit the footage instead: clip_ranges from the transcript (keep the person on screen), then graphics about what is said, in the chosen look. Only if the request is about a subject that has nothing to do with what is said in the clip may you use generate.' }], effort: cfg.effort || 'medium' }, r2 => `ops: ${(r2.ops || []).map(o => o.op).join(', ') || 'none'}`).catch(e => { console.warn('second edit failed', e.message); return null; });
-      if (again?.ops?.length) { extra += again.credits?.charged || 0; ops = inLook(keepBrand(p, again.ops)); reply = again.reply || reply; }
+      if (again?.ops?.length) { extra += again.credits?.charged || 0; ops = inLook(safeFixes(keepBrand(p, again.ops), text, ctx)); reply = again.reply || reply; }
     }
     let missing = leftOut(p, ops, text), whole = !!long;
     if (missing.length) {
       // captions and graphics, but the clip itself was never placed: once more, and if it is still missing the whole clip goes in
       const again = await routed('edit', { system, messages: [...merged.slice(0, -1), { role: 'user', content: [].concat(merged[merged.length - 1].content).map(b => (typeof b === 'string' ? b : b.text || '')).join('\n') + '\n\nYour first answer never put the user\'s clip on the timeline, which is empty, so there would be nothing to watch. Answer again and include clip_ranges: the parts that fit the request, or the whole clip (tighten:false) if they only asked for captions, graphics or other additions.' }], effort: cfg.effort || 'medium' }, r2 => `ops: ${(r2.ops || []).map(o => o.op).join(', ') || 'none'}`).catch(e => { console.warn('second edit failed', e.message); return null; });
       extra += again?.credits?.charged || 0;
-      if (again?.ops?.some(o => o.op === 'clip_ranges' || o.op === 'use_media')) { ops = inLook(keepBrand(p, again.ops)); reply = again.reply || reply; }
+      if (again?.ops?.some(o => o.op === 'clip_ranges' || o.op === 'use_media')) { ops = inLook(safeFixes(keepBrand(p, again.ops), text, ctx)); reply = again.reply || reply; }
       missing = leftOut(p, ops, text);
       if (missing.length) { ops = placeWhole(missing, ops); whole = true; stepNote('edit', 'left the clip out; placed whole'); }
     }
@@ -1683,7 +1702,7 @@ Reply with: "reply" — one or two friendly sentences to the user describing wha
   const parsed = JSON.parse(txt);
   const ops = parsed.ops.map(o => { let a = {}; try { a = JSON.parse(o.args_json || '{}'); } catch {} return { ...a, op: o.op }; });
   bus.emit('ai', { step: 'edit', state: 'done', result: { ops } });
-  return { reply: parsed.reply, ops: fitCut(p, keepBrand(p, ops), text, ctx) };
+  return { reply: parsed.reply, ops: fitCut(p, safeFixes(keepBrand(p, ops), text, ctx), text, ctx) };
 }
 
 export async function plan(p, text, ctx) {
