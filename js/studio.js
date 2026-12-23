@@ -621,7 +621,7 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
     const msgs = p.chat.filter(m => !m.original).slice(-40);
     aiMsgs.innerHTML = msgs.length ? msgs.map(m => m.role === 'user'
       ? `<div class="ai-u">${esc(m.text)}</div>`
-      : `<div class="ai-a"><p>${esc(m.text)}</p>${m.edits?.length ? `<ul>${m.edits.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>`).join('')
+      : `<div class="ai-a"><p>${esc(m.text)}</p>${m.shorts ? `<ol>${m.shorts.list.map(s => `<li>${esc(s.title)} (${s.secs} s)</li>`).join('')}</ol><p>Write “make short 1” to choose one.</p>` : ''}${m.edits?.length ? `<ul>${m.edits.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>`).join('')
       : `<div class="ai-empty">Tell Zhorts what to change and it edits this timeline.<div class="ai-sugs">${['Make it faster', 'Teal and orange grade', 'Add karaoke captions', 'Upbeat music'].map(t => `<button class="ai-sug" data-sug="${esc(t)}">${t}</button>`).join('')}</div></div>`;
     if (aiBusy) aiMsgs.insertAdjacentHTML('beforeend', `<div class="ai-a ai-typing shimmer" role="status">${aiLabel}…</div>`);
     aiMsgs.scrollTop = aiMsgs.scrollHeight;
@@ -646,7 +646,7 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
       log = commit('AI: ' + text.slice(0, 40), pp => applyOps(pp, res.ops, {})) || [];
       if (log.length && snapshotOf(p) === was) { log = []; res.reply = 'That didn’t change anything on this timeline.'; } // understood, but nothing to change
     }
-    p.chat.push({ role: 'assistant', text: res.reply || (log.length ? 'Done.' : 'I couldn’t map that to an edit. Try “faster”, “cinematic”, “16:9” or “remove scene 2”.'), edits: log, version: log.length ? snapshotOf(p) : null, vlabel: text.slice(0, 38), time: Date.now() });
+    p.chat.push({ role: 'assistant', ...(res.shorts ? { shorts: res.shorts } : {}), text: res.reply || (log.length ? 'Done.' : 'I couldn’t map that to an edit. Try “faster”, “cinematic”, “16:9” or “remove scene 2”.'), edits: log, version: log.length ? snapshotOf(p) : null, vlabel: text.slice(0, 38), time: Date.now() });
     saveProject(p);
     aiBusy = false; aiSend.disabled = false; aiRender();
   }

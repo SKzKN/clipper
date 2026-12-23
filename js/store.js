@@ -78,7 +78,7 @@ export function newProject(name = 'Untitled short') {
     settings: {
       aspect: '9:16', fps: 30, style: 'lib_clean_slate', look: 'none',
       captions: { on: true, style: 'bold' },
-      music: { on: true, mood: 'chill', bpm: null, volume: 0.55 },
+      music: { on: false, mood: 'chill', bpm: null, volume: 0.55 }, // music only comes in when the user asks for it
       transition: 'cross',
     },
     media: [],
@@ -163,7 +163,7 @@ export function useBrand(p, b, style = '') {
   if (k) {
     registerKit(k); p.brand.style = k.id; Object.assign(p.settings, { transition: 'cut' });
     Object.assign(p.settings.captions, { on: true, style: 'block' });
-    if (k.music) Object.assign(p.settings.music, { on: true, mood: k.music, volume: Math.min(p.settings.music.volume ?? 0.3, 0.18) }); else p.settings.music.on = false;
+    if (k.music) p.settings.music.mood = k.music; // the mood it gets if the user asks for music
   }
   if (STYLES[p.brand.style]) p.settings.style = p.brand.style; else p.brand.style = '';
   adoptStyle(p);

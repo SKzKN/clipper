@@ -43,7 +43,7 @@ const CARD_H = 276; // every thumbnail is shown whole, in its true aspect ratio,
 const cardBox = aspect => { const [w, h] = String(aspect || '9:16').split(':').map(Number); return `width:${Math.round(CARD_H * w / h)}px;--ar:${w}/${h}`; };
 const HOW = [
   ['Describe the video', 'Type what you want, paste a YouTube link, or attach your own clips, photos and audio.', PIC_DESCRIBE, -3],
-  ['Get a finished cut', 'Zhorts builds it with a hook, captions and a music bed, in the aspect ratio you picked.', PIC_CUT, -8],
+  ['Get a finished cut', 'Zhorts builds it with a hook, captions and graphics, in the aspect ratio you picked.', PIC_CUT, -8],
   ['Change anything by asking', 'Ask like you’d text an editor. Every change is saved as a version, so you can always go back.', PIC_ASK, -12],
   ['Post it, or finish in your editor', 'Download an MP4 for Shorts, TikTok and Reels, or send the timeline to DaVinci Resolve or Premiere Pro.', PIC_EXPORT, -6],
 ];
@@ -64,7 +64,7 @@ const howHTML = () => `<section class="z-wrap z-how" id="how">
     </section>`;
 const FAQ = [
   ['Do I need to know how to edit?', 'No. You describe what you want in plain words, like “shorter” or “bigger captions”, and Zhorts makes the change. If you want more control, Studio has a full timeline.'],
-  ['Does it make up footage of me?', 'No. When you add your own clips, those clips are the video: Zhorts cuts them and puts captions, titles, graphics and music on top. Without clips it builds the Short from text and motion graphics.'],
+  ['Does it make up footage of me?', 'No. When you add your own clips, those clips are the video: Zhorts cuts them and puts captions, titles and graphics on top. Music only comes in if you ask for it. Without clips it builds the Short from text and motion graphics.'],
   ['What can I upload?', 'Video, photos and audio, in any shape. Files up to 1 GB are saved to your account. Larger ones stay on the device you added them from.'],
   ['What if I don’t like the result?', 'Say so. You can comment on a moment in the video, draw on the frame or just type. Every change is saved as a version, so you can go back to any earlier one.'],
   ['What does it cost?', 'You can start for free, with AI credits that refill every month. <a href="#/pricing">See the plans</a> if you need more.'],
@@ -136,7 +136,7 @@ ${signedIn ? '' : '<div class="z-glow" aria-hidden="true"></div>'}
     ${headerHTML()}
     <header class="z-hero">
       <h1 class="z-h1">Vibe edit your <span style="white-space:nowrap"><img class="zmark" src="assets/zhorts-mark.svg" alt="Z">horts</span></h1>
-      <p class="z-lead">Describe a Short or drop in your clips. Zhorts cuts it, captions it and adds the music. Then you change anything by asking.</p>
+      <p class="z-lead">Describe a Short or drop in your clips. Zhorts cuts it, captions it and adds the graphics. Then you change anything by asking.</p>
       ${boxHTML}
     </header>
     ${beforeAfterHTML()}

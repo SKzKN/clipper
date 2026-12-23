@@ -10,6 +10,6 @@ on a RunPod serverless GPU. It sleeps between clips and is paid for by the secon
 4. Supabase → Edge Functions → Secrets: `RUNPOD_API_KEY` (the key) and `RUNPOD_ESTONIAN_ENDPOINT` (the endpoint's id). Then deploy `supabase/functions/ai`.
 
 Until step 4 is done, Estonian is transcribed by the small Whisper model in the user's browser.
-RunPod builds a new version when a GitHub release is made, not on every push.
+RunPod may build a new version when `main` changes (its page says so) or when a GitHub release is made.
 The function logs how long each request waited and worked, which is what RunPod charges for. What users pay is
-`ESTONIAN_ASR_USD_PER_HOUR` (default: the same as other languages) × `CREDIT_MARGIN`.
+`ESTONIAN_ASR_USD_PER_HOUR` (default: the same as other languages) × `SPEECH_CREDIT_MARGIN`.

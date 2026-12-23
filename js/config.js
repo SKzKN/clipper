@@ -28,6 +28,7 @@ export const PIPELINES = [
     steps: {
       polish: [''],
       vision: ['openai/gpt-6-luna', 'qwen/qwen3-vl-30b-a3b-instruct'],
+      find: ['', 'openai/gpt-6-luna'],       // reads the whole of a long clip and picks the moments worth a short
       edit: [''],
       director: ['openai/gpt-6-luna', ''],   // creative director: writes the direction for the graphics, beat by beat
       graphics: ['openai/gpt-6-luna', ''],   // designer: builds the graphics the director asked for

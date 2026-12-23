@@ -1,11 +1,13 @@
 // Zhorts AI editor, server side. API keys never reach the browser.
 // Every request is billed in credits: real API cost × CREDIT_MARGIN, where 1 credit = $0.01 to the user
 // (so at 30× one credit covers $0.00033 of API cost). See supabase/migrations/0002_credits.sql.
+// Speech to text has its own, lower margin (SPEECH_CREDIT_MARGIN), and an answer that can't be used costs the user nothing.
 //
 // Secrets (Supabase → Edge Functions → Secrets):
 //   DEEPSEEK_API_KEY    — DeepSeek (default provider)
 //   DEEPSEEK_MODEL      — default "deepseek-flash"
 //   CREDIT_MARGIN       — default 30
+//   SPEECH_CREDIT_MARGIN — for transcribing, default 5 (js/transcribe.js estimates with the same number)
 //   DEEPSEEK_ASR_USD_PER_HOUR — speech-to-text price, default 0.116 (list price)
 //   RUNPOD_API_KEY, RUNPOD_ESTONIAN_ENDPOINT — Estonian speech to text on our own server (server/estonian-speech).
 //                         Without them Estonian is transcribed in the user's browser.
@@ -51,12 +53,13 @@ function deepseekRates(model: string, d = new Date()) {
   const f = deepseekPeak(d) ? 1 : 0.5;
   return { hit: p.hit * f, miss: p.miss * f, out: p.out * f };
 }
-const toCredits = (usd: number) => Math.round(usd * MARGIN * CREDITS_PER_USD * 10000) / 10000;
+const toCredits = (usd: number, margin = MARGIN) => Math.round(usd * margin * CREDITS_PER_USD * 10000) / 10000;
 
 type Block = { type: string; text?: string; source?: { data?: string; media_type?: string } };
 type Msg = { role: 'user' | 'assistant'; content: string | Block[] };
 type Op = { op: string; [k: string]: unknown };
-type Usage = { model: string; input: number; cached: number; output: number; costUSD: number };
+// costUSD: everything the API billed us; goodUSD: the part that gave a usable answer, which is all the user pays for
+type Usage = { model: string; input: number; cached: number; output: number; costUSD: number; goodUSD: number };
 type Plan = { reply: string; ops: Op[]; usage: Usage; text?: string };
 
 // Accepts {op, args_json:"{...}"}, {op, args:{...}} or {op, ...fields}; keeps only known ops.
@@ -96,7 +99,7 @@ async function deepseek(system: string, messages: Msg[], think = false): Promise
       body: JSON.stringify(body),
     });
   };
-  const total: Usage = { model: DEEPSEEK_MODEL, input: 0, cached: 0, output: 0, costUSD: 0 };
+  const total: Usage = { model: DEEPSEEK_MODEL, input: 0, cached: 0, output: 0, costUSD: 0, goodUSD: 0 };
   for (let attempt = 0; attempt < 2; attempt++) {
     let res = await call(!think);
     if (res.status === 400) res = await call(false); // in case `thinking` isn't accepted
@@ -106,7 +109,7 @@ async function deepseek(system: string, messages: Msg[], think = false): Promise
       throw Object.assign(new Error(res.status === 401 ? 'The DeepSeek API key was rejected.' : res.status === 402 ? 'The DeepSeek account is out of credit.' : res.status === 429 || res.status === 503 ? 'DeepSeek is busy right now. Try again in a moment.' : 'DeepSeek request failed.'), { status: res.status === 401 ? 502 : res.status, usage: total });
     }
     const data = await res.json();
-    // bill exactly what DeepSeek reports, including a blank answer we have to retry
+    // the cost is what DeepSeek reports; a blank or broken answer we have to retry is on us
     const u = data.usage || {};
     const cached = u.prompt_cache_hit_tokens ?? 0;
     const input = u.prompt_tokens ?? (cached + (u.prompt_cache_miss_tokens ?? 0));
@@ -114,10 +117,11 @@ async function deepseek(system: string, messages: Msg[], think = false): Promise
     const r = deepseekRates(data.model || DEEPSEEK_MODEL);
     total.model = data.model || DEEPSEEK_MODEL;
     total.input += input; total.cached += cached; total.output += output;
-    total.costUSD += (cached * r.hit + (input - cached) * r.miss + output * r.out) / 1e6;
+    const cost = (cached * r.hit + (input - cached) * r.miss + output * r.out) / 1e6;
+    total.costUSD += cost;
     const text: string = data.choices?.[0]?.message?.content || '';
     if (text.trim()) {
-      try { return { ...normalize(JSON.parse(text)), usage: total }; } catch { console.error('deepseek returned non-JSON', text.slice(0, 300)); }
+      try { return { ...normalize(JSON.parse(text)), usage: { ...total, goodUSD: cost } }; } catch { console.error('deepseek returned non-JSON', text.slice(0, 300)); }
     }
     // JSON mode can return blank content now and then: ask once more
   }
@@ -156,7 +160,7 @@ async function openrouter(model: string, system: string, messages: Msg[], task: 
       : { type: 'text', text: b.text || '' }),
   }))];
   const rate = await openrouterRate(model);
-  const total: Usage = { model, input: 0, cached: 0, output: 0, costUSD: 0 };
+  const total: Usage = { model, input: 0, cached: 0, output: 0, costUSD: 0, goodUSD: 0 };
   for (let attempt = 0; attempt < (edit ? 2 : 1); attempt++) {
     const body: Record<string, unknown> = { model, messages: chat, max_tokens: edit ? MAX_OUTPUT : DESCRIBE_OUTPUT, usage: { include: true } };
     if (edit) body.response_format = { type: 'json_object' };
@@ -177,17 +181,18 @@ async function openrouter(model: string, system: string, messages: Msg[], task: 
     const input = u.prompt_tokens ?? 0, output = u.completion_tokens ?? 0, cached = u.prompt_tokens_details?.cached_tokens ?? 0;
     total.model = data.model || model;
     total.input += input; total.cached += cached; total.output += output;
-    total.costUSD += typeof u.cost === 'number' ? u.cost : (input * rate.in + output * rate.out) / 1e6;
+    const cost = typeof u.cost === 'number' ? u.cost : (input * rate.in + output * rate.out) / 1e6;
+    total.costUSD += cost;
     const text: string = data.choices?.[0]?.message?.content || '';
     if (!text.trim()) console.error('openrouter empty answer', model, data.choices?.[0]?.finish_reason, output);
     if (!edit) {
-      if (text.trim()) return { reply: '', ops: [], text: text.trim().slice(0, 4000), usage: total };
+      if (text.trim()) return { reply: '', ops: [], text: text.trim().slice(0, 4000), usage: { ...total, goodUSD: cost } };
       break;
     }
     if (text.trim()) {
       // some models wrap the JSON in a code fence
       const cleaned = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/```$/, '');
-      try { return { ...normalize(JSON.parse(cleaned)), usage: total }; } catch { console.error('openrouter returned non-JSON', model, text.slice(0, 300)); }
+      try { return { ...normalize(JSON.parse(cleaned)), usage: { ...total, goodUSD: cost } }; } catch { console.error('openrouter returned non-JSON', model, text.slice(0, 300)); }
     }
   }
   throw Object.assign(new Error('The model returned an empty answer. Try again.'), { status: 502, usage: total });
@@ -238,9 +243,9 @@ async function anthropic(system: string, messages: Msg[], effort: string): Promi
     messages,
   } as never) as { model: string; stop_reason: string; content: Block[]; usage: { input_tokens: number; output_tokens: number; cache_read_input_tokens?: number } };
   const u = res.usage;
-  const usage: Usage = { model: res.model, input: u.input_tokens, cached: u.cache_read_input_tokens || 0, output: u.output_tokens, costUSD: (u.input_tokens * inRate + u.output_tokens * outRate) / 1e6 };
+  const usage: Usage = { model: res.model, input: u.input_tokens, cached: u.cache_read_input_tokens || 0, output: u.output_tokens, costUSD: (u.input_tokens * inRate + u.output_tokens * outRate) / 1e6, goodUSD: 0 };
   if (res.stop_reason === 'refusal') throw Object.assign(new Error('Claude declined this request.'), { status: 422, usage });
-  return { ...normalize(JSON.parse(res.content.filter(b => b.type === 'text').map(b => b.text).join(''))), usage };
+  return { ...normalize(JSON.parse(res.content.filter(b => b.type === 'text').map(b => b.text).join(''))), usage: { ...usage, goodUSD: usage.costUSD } };
 }
 
 // ---------------------------------------------------------------- speech to text
@@ -307,6 +312,7 @@ const ESTONIAN_ASR: Engine = {
   },
 };
 
+const SPEECH_MARGIN = Number(Deno.env.get('SPEECH_CREDIT_MARGIN') || 5);
 async function transcribe(admin: ReturnType<typeof createClient>, userId: string, req: Request, engine: Engine) {
   if (!engine.ready) return json({ error: engine.notReady, code: 'not_ready' }, 503);
   const audio = new Uint8Array(await req.arrayBuffer());
@@ -314,12 +320,12 @@ async function transcribe(admin: ReturnType<typeof createClient>, userId: string
   const secs = wavSeconds(audio);
   if (!secs || secs > 120) return json({ error: 'Send a 16-bit WAV segment up to 2 minutes long.' }, 400);
   const costOf = (s: number) => Math.ceil(s) * engine.usdPerHour / 3600;
-  const estimate = toCredits(costOf(secs));
+  const estimate = toCredits(costOf(secs), SPEECH_MARGIN);
   const { data: hold, error: holdError } = await admin.rpc('hold_credits', { p_user: userId, p_estimate: estimate, p_min: estimate });
   if (holdError) { console.error('hold failed', holdError); return json({ error: 'Billing check failed.' }, 500); }
   if (!hold) return json({ error: "You're out of AI credits.", code: 'no_credits' }, 402);
   const settle = async (s: number | null) => {
-    const usd = s ? costOf(s) : 0, credits = s ? toCredits(usd) : 0;
+    const usd = s ? costOf(s) : 0, credits = s ? toCredits(usd, SPEECH_MARGIN) : 0;
     const { data, error } = await admin.rpc('settle_credits', {
       p_hold: hold.hold_id, p_credits: credits, p_provider: s ? engine.provider : null, p_model: s ? engine.model : null,
       p_input: s ? Math.ceil(s) : null, p_cached: null, p_output: null, p_cost: s ? usd : null, // input = seconds of audio
@@ -392,7 +398,7 @@ Deno.serve(async req => {
   // call the AI, then charge what it really cost
   const provider = model ? 'openrouter' : PROVIDER;
   const settle = async (u: Usage | undefined, provider: string | null) => {
-    const credits = u ? toCredits(u.costUSD) : 0;
+    const credits = u ? toCredits(u.goodUSD) : 0;
     const { data, error } = await admin.rpc('settle_credits', {
       p_hold: hold.hold_id, p_credits: credits, p_provider: u ? provider : null, p_model: u?.model ?? null,
       p_input: u?.input ?? null, p_cached: u?.cached ?? null, p_output: u?.output ?? null, p_cost: u?.costUSD ?? null,
@@ -406,7 +412,7 @@ Deno.serve(async req => {
     return json({ reply: plan.reply, ops: plan.ops, ...(plan.text ? { text: plan.text } : {}), provider, model: plan.usage.model, credits });
   } catch (e) {
     const err = e as Error & { status?: number; usage?: Usage };
-    // tokens the API already billed us for are charged; a call that never ran is free
+    // free for the user; what the API billed us for it still goes in the ledger, with 0 credits
     const credits = await settle(err.usage && err.usage.costUSD > 0 ? err.usage : undefined, provider);
     const status = err.status || 502;
     console.error('ai error', status, err.message);
