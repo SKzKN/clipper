@@ -38,7 +38,85 @@ export function pickedShort(text, list, placed) {
   return list.find(s => s.title.length > 8 && t.includes(s.title.toLowerCase())) || null;
 }
 
+// ---------------------------------------------------------------- when each word is said
+// Measured by the recogniser (seg.at), or estimated: words share the voiced part of the phrase by their length, and the
+// end of a sentence or clause is put on the pause that is really there. runs: the voiced parts of the clip (media.speech)
+// → { at: when each word starts, to: when it ends }
+export function wordTimes(seg, words, runs) {
+  const on = (runs || []).map(([a, b]) => [Math.max(a, seg.start), Math.min(b, seg.end)]).filter(([a, b]) => b - a > 0.05);
+  if (!on.length) on.push([seg.start, seg.end]);
+  if (seg.at?.length === words.length) return { at: seg.at, to: words.map((_, i) => { const t = seg.at[i], next = seg.at[i + 1] ?? seg.end, run = on.find(q => q[1] > t + 0.1); return run ? Math.min(next, Math.max(run[1], t)) : next; }) };
+  const ends = []; let v = 0; for (const [a, b] of on) ends.push(v += b - a); // voiced time up to the end of each run
+  const total = words.reduce((n, w) => n + w.length + 1, 0), edge = [0]; for (const w of words) edge.push(edge[edge.length - 1] + (w.length + 1) / total * v);
+  const pins = [[0, 0]]; // [word, voiced time]
+  for (let i = 1; i < words.length; i++) {
+    if (!/[.,!?;:…]["'”’)]*$/.test(words[i - 1])) continue;
+    const near = ends.slice(0, -1).filter((e, k) => on[k + 1][0] - on[k][1] >= 0.2 && Math.abs(e - edge[i]) < 0.8 && e > pins[pins.length - 1][1] + 0.1).sort((a, b) => Math.abs(a - edge[i]) - Math.abs(b - edge[i]))[0];
+    if (near != null) pins.push([i, near]);
+  }
+  pins.push([words.length, v]);
+  const voiced = i => { const k = pins.findIndex(p => p[0] >= i), b = pins[k], a = pins[k - 1]; return !a || b[0] === i ? b[1] : a[1] + (edge[i] - edge[a[0]]) / (edge[b[0]] - edge[a[0]] || 1) * (b[1] - a[1]); };
+  const real = (x, start) => { let k = ends.findIndex(e => (start ? x < e - 1e-6 : x <= e + 1e-6)); if (k < 0) k = on.length - 1; return on[k][1] - (ends[k] - x); };
+  return { at: words.map((_, i) => real(voiced(i), true)), to: words.map((_, i) => real(voiced(i + 1), false)) };
+}
+const plain = w => w.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+// Everything said in a clip, word by word, and its sentences: { start, end, from, to } (from, to: places in `words`)
+export function sentencesOf(m) {
+  const words = [], list = []; let from = 0;
+  for (const s of spoken(m)) { const ws = String(s.text).split(/\s+/).filter(Boolean), t = wordTimes(s, ws, m.speech); ws.forEach((w, i) => words.push({ w, start: t.at[i], end: t.to[i] })); }
+  words.forEach((x, i) => {
+    if (i < words.length - 1 && !(/[.!?…]["'”’)]*$/.test(x.w) && !/^\d+\.$/.test(x.w))) return; // "12." is a date, not an end
+    list.push({ start: words[from].start, end: x.end, from, to: i + 1 }); from = i + 1;
+  });
+  return { words, list };
+}
+
 // ---------------------------------------------------------------- cutting
+// A cut that starts or stops in the middle of a sentence gets the whole sentence. What stays out: a word or two of
+// lead-in, and a false start (words that are said again right after, or were said just before).
+export function wholeSentences(ranges, mediaOf, max = 0) {
+  const talk = new Map(), of = id => { if (!talk.has(id)) talk.set(id, sentencesOf(mediaOf(id))); return talk.get(id); };
+  const more = ranges.map(() => 0), fit = grown => { // grown: which ranges may get longer; the others lose their broken sentence instead
+    const out = [], used = [];
+    ranges.forEach((r, n) => {
+      const grow = grown[n];
+      const { words, list } = of(r.id); if (!list.length) { out.push({ ...r }); return; }
+      const inside = t => list.find(s => s.start < t - 0.3 && s.end > t + 0.3), idx = t => { const i = words.findIndex(w => (w.start + w.end) / 2 >= t); return i < 0 ? words.length : i; };
+      const again = (a, b) => { // the words between a and b may go
+        const gone = words.slice(a, b).map(x => plain(x.w)).filter(Boolean); if (gone.length <= 2) return true;
+        const near = new Set([...words.slice(Math.max(0, a - 12), a), ...words.slice(b, b + 12)].map(x => plain(x.w)));
+        return words[b - 1].end - words[a].start <= 4 && gone.filter(w => near.has(w)).length >= gone.length / 2;
+      };
+      let { start, end } = r; const prev = ranges[n - 1], next = ranges[n + 1];
+      const s = inside(start), e = inside(end);
+      if (s) {
+        const i = idx(start), joins = prev?.id === r.id && prev.end > s.start && prev.end <= start + 0.05;
+        if (joins ? !again(idx(prev.end), i) : !again(s.from, i)) start = grow || s === e ? Math.max(s.start - 0.08, words[s.from - 1]?.end ?? 0) : s.end + 0.02;
+      }
+      if (e) {
+        const i = idx(end), joins = next?.id === r.id && next.start < e.end && next.start >= end - 0.05;
+        if (!(joins && again(i, idx(next.start))) && !(i >= e.to)) end = grow && i - e.from > 2 || s === e ? Math.min(e.end + 0.12, words[e.to]?.start ?? 1e9) : e.start - 0.05;
+      }
+      more[n] = end - start - len(r);
+      // nothing is heard twice
+      let parts = [{ ...r, start: Math.max(0, start), end }];
+      for (const u of used.filter(u => u.id === r.id)) parts = parts.flatMap(q => (u.end <= q.start || u.start >= q.end ? [q] : [{ ...q, end: u.start }, { ...q, start: u.end }]));
+      parts = parts.filter(q => len(q) > 0.3 || len(q) >= len(r));
+      for (const q of parts) { used.push(q); const l = out[out.length - 1]; if (l && l.id === q.id && q.start >= l.start && q.start <= l.end + 0.05) l.end = Math.max(l.end, q.end); else out.push({ ...q }); }
+    });
+    return out;
+  };
+  const grown = ranges.map(() => true); let out = fit(grown);
+  while (max && lasts(out, mediaOf) > max + 0.5 && grown.includes(true)) { const n = more.reduce((b, x, i) => (grown[i] && (b < 0 || x > more[b]) ? i : b), -1); grown[n] = false; out = fit(grown); }
+  return out.length && lasts(out, mediaOf) >= Math.min(max || 1e9, lasts(ranges, mediaOf)) * 0.6 ? out : ranges; // no room for whole sentences
+}
+// A clip that is short already is the user's own take: if the cut dropped a lot of it, it comes back, except for short
+// stretches in between (a repeat, a false start). Ranges that change the order are a choice, and stay.
+export function wholeTake(ranges, m, mediaOf) {
+  const { words } = sentencesOf(m); if (!words.length || ranges.some((r, i) => r.id !== m.id || (i && r.start < ranges[i - 1].start))) return ranges;
+  const all = [{ ...ranges[0], start: Math.max(0, words[0].start - 0.1), end: Math.min(m.duration, words[words.length - 1].end + 0.15) }];
+  return lasts(ranges, mediaOf) >= lasts(all, mediaOf) * 0.75 ? ranges : wholeMoment(all, ranges);
+}
 // The parts of a range that hold speech: pauses over ~0.45 s go, with a short breath kept around the words.
 export function tightened(r, runs) {
   const said = (runs || []).filter(([a, b]) => b > r.start && a < r.end);

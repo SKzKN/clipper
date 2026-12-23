@@ -212,12 +212,13 @@ export function packSpeech(x, segs, max = 28, gap = 0.6) {
 }
 // words: [[start, end, text], …] in seconds of the piece
 export function unpackWords(pack, words) {
-  const said = pack.parts.map(() => []);
+  const said = pack.parts.map(() => []), at = pack.parts.map(() => []);
   for (const [a, b, text] of words) {
     const mid = (a + b) / 2, off = pack.parts.map(({ seg, at }) => Math.max(at - mid, mid - at - (seg.end - seg.start), 0));
-    said[off.indexOf(Math.min(...off))].push(text);
+    const i = off.indexOf(Math.min(...off)), { seg, at: from } = pack.parts[i], ws = String(text).split(/\s+/).filter(Boolean);
+    said[i].push(...ws); ws.forEach((_, k) => at[i].push(+Math.min(seg.end, Math.max(seg.start, at[i][at[i].length - 1] || 0, seg.start + a - from + (b - a) * k / ws.length)).toFixed(2)));
   }
-  return pack.parts.map(({ seg }, i) => ({ start: seg.start, end: seg.end, text: said[i].join(' ').trim() })).filter(s => s.text);
+  return pack.parts.map(({ seg }, i) => ({ start: seg.start, end: seg.end, text: said[i].join(' '), at: at[i] })).filter(s => s.text); // at: when each word is said
 }
 // → false when our server isn't set up or has no free machine, so the browser does it instead. The browser's small
 // model is slow and weak in Estonian: a clip with a lot of speech gets a clear "try again" rather than an hour of that.

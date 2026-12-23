@@ -77,12 +77,13 @@ const HINTS = [
   [/corporat|company|compan|business|office|firm/, 'building'], [/\bai\b|artificial|intelligen|model|think/, 'brain'], [/robot|automat/, 'robot'], [/tech|chip|comput|hardware|semicond|data/, 'chip'],
   [/innovat|idea|insight/, 'bulb'], [/leader|expert|founder|speaker|person|guest|man|woman/, 'person'], [/world|global|international|europe|america|states|asia/, 'globe'],
   [/industr|factor|manufact|product/, 'factory'], [/school|universit|learn|course|teach/, 'graduate'], [/date|day|week|month|event|calendar/, 'calendar'], [/place|location|city|where/, 'pin'],
-  [/talk|speak|voice|podcast|mic/, 'mic'], [/discuss|conversation|question|chat|message/, 'speech'], [/strateg|goal|aim|target/, 'target'], [/law|legal|rule|balance|fair/, 'scale'],
+  [/talk|speak|voice|podcast|mic/, 'mic'], [/discuss|conversation|question|chat|message|comment|bubble/, 'speech'], [/strateg|goal|aim|target/, 'target'], [/law|legal|rule|balance|fair/, 'scale'],
   [/secur|safe|protect|defen/, 'shield'], [/time|hour|minute|year|fast|speed/, 'clock'], [/home|house|real estate|property/, 'house'], [/energ|power|electric/, 'bolt'], [/mechanic|process|system|engine/, 'gear'],
   [/boat|ship|sail|hull/, 'ship'], [/tree|forest|climb/, 'tree'], [/drill|repair|tool|fix|sand/, 'tool'], [/health|love|care/, 'heart'], [/food|eat|meal|cook/, 'food'], [/fit|gym|train|muscle/, 'dumbbell'],
   [/news|article|media/, 'news'], [/risk|danger|warn|avoid|mistake|don.t/, 'warning'], [/win|best|award|success/, 'trophy'], [/video|film|youtube/, 'play'], [/connect|network|partner/, 'network'], [/start|launch|future/, 'rocket'],
 ];
-export const iconFor = (text, name) => (ICONS[name] ? name : (HINTS.find(([re]) => re.test(String(text || '').toLowerCase())) || [0, 'star'])[1]);
+const hinted = text => HINTS.find(([re]) => re.test(String(text || '').toLowerCase()))?.[1];
+export const iconFor = (text, name) => (ICONS[name] ? name : hinted(name) || hinted(text) || 'star'); // the name says it in any language of the label
 
 // ---------------------------------------------------------------- checking what the AI sent
 const str = (v, n = 40) => String(v ?? '').replace(/\*/g, '').trim().slice(0, n);
