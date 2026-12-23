@@ -394,10 +394,13 @@ export const S = {
 
 // A snapshot carries the client style too: the style travels with the project (p.kit), so a version without it
 // would come back pointing at a style that is gone after a reload.
-const snap = p => JSON.stringify({ name: p.name, settings: p.settings, tracks: p.tracks, clips: p.clips, markers: p.markers, kit: p.kit || null });
+const snap = p => JSON.stringify({ name: p.name, settings: p.settings, tracks: p.tracks, clips: p.clips, markers: p.markers, kit: p.kit || null, own: p.own?.made ? p.own : null });
 export function restoreSnapshot(p, json) {
   const s = JSON.parse(json), hasKit = 'kit' in s, kit = s.kit;
   delete s.kit;
+  // the video's own style goes and comes back with its version; the button itself stays as the user left it
+  if ('own' in s) { if (s.own) p.own = s.own; else if (p.own) p.own = { on: !!p.own.on }; }
+  delete s.own;
   Object.assign(p, s);
   if (hasKit) { if (kit) { p.kit = kit; registerKit(kit); } else delete p.kit; }
   else { const k = STYLES[p.settings.style]?.kit; if (k) p.kit = k; } // a version saved before styles were kept in it

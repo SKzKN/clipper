@@ -508,6 +508,12 @@ function commentsPlan(p, comments, text) {
 }
 
 // ---------------------------------------------------------------- apply operations
+// A style of the video's own says itself where the speaker goes, so the steady frame (js/board.js) steps aside for it.
+// Any other style chosen after it ends that, and switches the button off.
+function ownFrame(p, made) {
+  if (made) { p.own = { on: true, made }; p.settings.frame = 'full'; }
+  else if (p.own?.made) { if (p.settings.frame === 'full') delete p.settings.frame; p.own = { on: false }; }
+}
 const wordRe = w => new RegExp(`(^|[^\\p{L}\\p{N}])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[^\\p{L}\\p{N}])`, 'giu');
 export function applyOps(p, ops, ctx = {}) {
   const log = [];
@@ -611,7 +617,7 @@ export function applyOps(p, ops, ctx = {}) {
           if (o.topic && (!p.name || /^untitled/i.test(p.name))) p.name = cap(o.topic).slice(0, 48);
           break;
         }
-        case 'set_style': if (STYLES[o.style]) { p.settings.style = o.style; adoptStyle(p); const st = STYLES[o.style]; p.settings.transition = st.transition; p.settings.captions.style = st.caption; p.settings.music.mood = st.mood; if (st.noMusic) p.settings.music.on = false; log.push(p.brand && p.kit?.brand ? `Switched to the ${st.name} style, kept in your ${p.brand.name} look` : `Restyled everything as ${st.name} (fonts, palette, transitions, captions)`); } break;
+        case 'set_style': if (STYLES[o.style]) { ownFrame(p, null); p.settings.style = o.style; adoptStyle(p); const st = STYLES[o.style]; p.settings.transition = st.transition; p.settings.captions.style = st.caption; p.settings.music.mood = st.mood; if (st.noMusic) p.settings.music.on = false; log.push(p.brand && p.kit?.brand ? `Switched to the ${st.name} style, kept in your ${p.brand.name} look` : `Restyled everything as ${st.name} (fonts, palette, transitions, captions)`); } break;
         case 'set_aspect': if (ASPECTS[o.aspect]) { p.settings.aspect = o.aspect; log.push(`Reframed to ${ASPECTS[o.aspect].label}`); } break;
         case 'pacing': {
           // only generated scenes and photos have a free length; footage keeps its cut
@@ -792,14 +798,15 @@ export function applyOps(p, ops, ctx = {}) {
           const src = o.op === 'use_style' ? kitById(o.id) || libraryKit(o.id) : libraryKit(baseId) ? fromLibrary(baseId, o.kit || {}) : o.kit || o;
           if (!src) break;
           // in a brand look the style is only the base, so it is dressed in the brand and not saved as a client style of its own
-          const k = p.brand ? brandKit(p.brand, o.op === 'use_style' ? src : normalizeKit(src)) : o.op === 'use_style' ? src : saveKit({ ...src, id: undefined });
+          const k = o.own && p.brand ? normalizeKit(src) : p.brand ? brandKit(p.brand, o.op === 'use_style' ? src : normalizeKit(src)) : o.op === 'use_style' ? src : saveKit({ ...src, id: undefined });
           registerKit(k);
           p.kit = k; p.settings.style = k.id; delete p.settings.brandColor;
+          ownFrame(p, o.own ? k.id : null);
           const st = STYLES[k.id];
           p.settings.transition = 'cut'; p.settings.captions.on = true; p.settings.captions.style = 'block';
           if (k.music) p.settings.music.mood = k.music; // a style never switches music on, it only says which kind would fit
           if (k.look && LOOKS[k.look]) p.settings.look = k.look;
-          log.push(o.op === 'use_style'
+          log.push(o.own ? `Designed a style for this video: “${k.name}”` : o.op === 'use_style'
             ? `Used ${k.library ? 'the library' : k.client ? k.client + '\'s' : 'the saved'} style “${k.name}”`
             : `Designed a new style for ${k.client || 'this creator'}: “${k.name}”${libraryKit(k.base) ? ` (built on ${libraryKit(k.base).name})` : ''} — ${k.fonts.head} + ${k.fonts.body}, ${k.colors.bg} / ${k.colors.ink} / ${k.colors.accent}, ${k.texture} ${k.corners ? 'rounded' : 'square'} surfaces, ${k.caption.shape} captions${k.progress.on ? ', progress bar' + (k.progress.icon ? ' ' + k.progress.icon : '') : ''} (saved for their next videos)`);
           void st; break;
@@ -1582,6 +1589,46 @@ function maxOf(p, text, ctx) {
   if (total <= 75) return 0; // a clip that short is the user's own take
   return Math.max(SHORT_MAX, wantedSeconds(text) || 0, scenes(p).reduce((n, c) => n + c.duration, 0)); // never cut down what they already have
 }
+// ---------------------------------------------------------------- a style of its own for this video (js/look-ai.js)
+// p.own = { on, made }: the button next to the chat box. While it is on and nothing was made yet, the next edit starts
+// with a style designed from what is said; `made` is that style, and later edits keep it until a new one is asked for.
+const NEW_STYLE = /\b(new|another|different|other|fresh)\s+(\w+\s+)?(style|template|design|look)\b|\bre-?design\b|(^|\s)(uus|uue|uut|teine|teise|teist|teistsugu\w*)\s+(\w+\s+)?(stiil|kujundus|mall|disain)\w*/i;
+export const wantsOwnStyle = (p, text) => !!p.own?.on && (!p.own.made || NEW_STYLE.test(text));
+const isStyleOp = o => ['use_style', 'design_style', 'set_style'].includes(o.op);
+// what is said in the part this edit is about; of a long talk phrases from all over it, so it fits
+function talkOf(p, ctx) {
+  const focus = focusOf(p, ctx), room = 7000, all = p.media.flatMap(m => (focus ? (focus[m.id] ? phrasesIn(m, focus[m.id]) : []) : m.transcript?.segments || []).map(s => s.text)), size = all.reduce((n, s) => n + s.length + 1, 0);
+  const every = Math.ceil(size / room); return (every > 1 ? all.filter((_, i) => Math.floor(i / 6) % every === 0) : all).join(' ').slice(0, room);
+}
+async function ownStyle(p, text, ctx) {
+  if (!wantsOwnStyle(p, text) || /^\s*(undo|redo)\b/i.test(text)) return null;
+  const before = spentOn('looks');
+  try {
+    for (const m of p.media) if (!m.palette && (m.type === 'video' || m.type === 'image')) { try { m.palette = await paletteOf(m); } catch {} }
+    const heard = p.media.filter(m => m.transcript?.segments?.length), langs = [...new Set(heard.map(m => m.transcript.lang))];
+    const { designFromTalk } = await import('./look-ai.js');
+    const talk = talkOf(p, ctx), request = [ctx.short?.request, ctx.short ? `a short called “${ctx.short.title}”` : text].filter(Boolean).join(' / ');
+    const d = await designFromTalk({
+      talk: talk || `Nothing is said yet. The video will be about: ${request}`, request, brand: p.brand || null,
+      language: langs.length === 1 && langs[0] !== 'auto' ? SPEECH_LANGS[langs[0]] : '',
+      seen: p.media.map(m => m.vision?.text).filter(Boolean).join(' ').slice(0, 600), palette: [...new Set(p.media.flatMap(m => m.palette || []))].slice(0, 6),
+      had: [kitOf(p), ...listKits()].filter(k => k?.design).slice(0, 6).map(k => `${k.name}${k.mood ? ` (${k.mood})` : ''}`),
+    });
+    d.kit.id = 'own_' + Math.random().toString(36).slice(2, 9); if (p.brand) d.kit.brand = p.brand.id;
+    registerKit(d.kit);
+    return { ...d, charged: RUN ? spentOn('looks') - before : d.charged };
+  } catch (e) { console.warn('designing a style failed', e.message); return { failed: e.message, code: e.code, kept: !!p.own.made, charged: RUN ? spentOn('looks') - before : 0 }; }
+}
+// the project as it will look, for the steps that write for the style
+const dressed = (p, kit) => { const { template, board, ...settings } = p.settings; return { ...p, kit, settings: { ...settings, style: kit.id, frame: 'full' } }; };
+function wear(r, own) {
+  if (!own) return r;
+  r.charged = (r.charged || 0) + (own.charged || 0);
+  if (own.failed) { r.warning = [r.warning, `I couldn’t design a style this time${own.code === 'no_credits' ? ` (${own.failed})` : ''}, so ${own.kept ? 'I kept the one you have. Ask for “a new style” to try again.' : 'this edit uses an ordinary one. While “Own style” is on, your next request tries again.'}`].filter(Boolean).join(' '); return r; }
+  r.ops = [{ op: 'design_style', own: true, kit: own.kit }, ...(r.ops || []).filter(o => !isStyleOp(o) && o.op !== 'frame')];
+  r.reply = [own.say, r.reply].filter(Boolean).join('\n\n');
+  return r;
+}
 const MUSIC_WORDS = /mus[ií]|muz|muus|mús|муз|音|음악|موسيق|संगीत|\b(beat|song|sound ?track|tune|track|melod|jingle|laul|lugu|taust)/i;
 
 export async function claudePlan(p, text, ctx = {}) {
@@ -1603,7 +1650,8 @@ async function planEdit(p, text, ctx) {
   for (const m of history) { if (merged.length && merged[merged.length - 1].role === m.role) merged[merged.length - 1].content += '\n' + m.content; else merged.push({ ...m }); }
   const shortNote = ctx.short ? `${ctx.short.request && ctx.short.request !== text ? `\n\nWhat they first asked for with this clip (it still counts for the look, captions and graphics): ${ctx.short.request}` : ''}\n\nThe user chose this moment of a long clip for a new short: “${ctx.short.title}”. Make a complete edit of it: clip_ranges with ${wantsOwnCut(text, ctx.short.title) ? 'only parts inside' : 'the whole of'} ${JSON.stringify(ctx.short.ranges)}${wantsOwnCut(text, ctx.short.title) ? '' : ', in this order. It was chosen as one complete thought, so keep its beginning and its end: what comes later leans on them. Leave out only a repeat, a false start or an aside inside it, a few seconds at most (the app removes the pauses itself)'}, at most ${maxOf(p, text, ctx)} seconds in total, then captions, a style and graphics.`
     : ctx.whole ? '\n\nThey want the full length: do not cut the clip down. Use clip_ranges with the whole clip and tighten:false, and add what they asked for.' : '';
-  const userMsg = `Current project:\n${projectSummary(p, ctx)}\n\nRequest: ${text}${shortNote}${WORDS}`;
+  const ownNote = ctx.own?.kit ? `\n\nA style was just designed for this video from what is said in it, and it is already on (current_style): “${ctx.own.name}”. ${ctx.own.idea} It has its own page layouts, so write for it: short headlines that fit big type, a kicker only when it says something. It replaces J: never use use_style, design_style, set_style, adjust_style or frame. The client is told about the style separately, so leave it out of your reply.` : '';
+  const userMsg = `Current project:\n${projectSummary(p, ctx)}\n\nRequest: ${text}${shortNote}${ownNote}${WORDS}`;
   if (merged.length && merged[merged.length - 1].role === 'user') merged[merged.length - 1].content += '\n\n' + userMsg; else merged.push({ role: 'user', content: userMsg });
   if (ctx.markup?.img) {
     const last = merged[merged.length - 1];
@@ -1644,7 +1692,7 @@ Reply with: "reply" — one or two friendly sentences to the user describing wha
     // the server picks the provider and model, enforces limits and returns {reply, ops}
     const r = await routed('edit', { system, messages: merged, effort: cfg.effort || 'medium' }, r => `ops: ${(r.ops || []).map(o => o.op).join(', ') || 'none'}`);
     let ops = safeFixes(keepBrand(p, r.ops || []), text, ctx), reply = r.reply;
-    const picked = p.settings.template && (ctx.short || (p.chat || []).filter(m => m.role === 'user').length <= 1), inLook = list => (picked ? list.filter(o => !['use_style', 'design_style', 'set_style'].includes(o.op)) : list); // the first edit keeps the template the user picked
+    const picked = ctx.own?.kit || p.settings.template && (ctx.short || (p.chat || []).filter(m => m.role === 'user').length <= 1), inLook = list => (picked ? list.filter(o => !['use_style', 'design_style', 'set_style'].includes(o.op)) : list); // the first edit keeps the template the user picked
     ops = inLook(ops);
     // music only when they ask for it, whatever the editor thinks would suit
     if (!p.settings.music?.on && !MUSIC_WORDS.test([text, ctx.short?.request, (p.chat || []).filter(m => m.role !== 'user').pop()?.text].join(' '))) ops = ops.filter(o => o.op !== 'music' || o.on === false);
@@ -1670,7 +1718,7 @@ Reply with: "reply" — one or two friendly sentences to the user describing wha
       if (missing.length) { ops = placeWhole(missing, ops); whole = true; stepNote('edit', 'left the clip out; placed whole'); }
     }
     // a template chosen in AI settings wins over the editor's own style choice (a style picked with a brand look wins over both)
-    const tpl = !p.brand?.style && cfg.template && (STYLES[cfg.template] || libraryKit(cfg.template)) ? cfg.template : null;
+    const tpl = !ctx.own?.kit && !p.brand?.style && cfg.template && (STYLES[cfg.template] || libraryKit(cfg.template)) ? cfg.template : null;
     if (tpl && ops.some(o => o.op === 'clip_ranges' || o.op === 'generate' || o.op === 'use_style' || o.op === 'design_style' || o.op === 'set_style'))
       ops = [{ op: 'use_style', id: tpl }, ...ops.filter(o => !['use_style', 'design_style', 'set_style'].includes(o.op))];
     // quality control on the cut, before anything is built on it; and never longer than a short, unless they asked
@@ -1726,16 +1774,22 @@ export async function plan(p, text, ctx) {
       });
       saveRun(run);
     };
-    try { const r = (await chooseShort(p, text, ctx)) || await claudePlan(p, text, ctx); r.engine = 'claude'; r.engineName = aiName(); done(r); return r; }
+    let own = null;
+    try {
+      const offer = await chooseShort(p, text, ctx); if (!offer) own = await ownStyle(p, text, ctx);
+      const r = offer || wear(await claudePlan(own?.kit ? dressed(p, own.kit) : p, text, own?.kit ? { ...ctx, own } : ctx), own); r.engine = 'claude'; r.engineName = aiName(); done(r); return r; }
     catch (e) {
       done(null, e.message);
       console.warn(e);
       const r = local(); r.ops = keepBrand(p, r.ops); r.engine = 'local';
+      if (own?.kit) wear(r, own);
       r.warning = e.code === 'no_credits' ? `${e.message} Used the built-in engine instead.` : `${aiName()} request failed (${e.message}) — used the built-in engine instead.`;
       return r;
     }
   }
-  const r = local(); r.ops = keepBrand(p, r.ops); r.engine = 'local'; return r;
+  const r = local(); r.ops = keepBrand(p, r.ops); r.engine = 'local';
+  if (wantsOwnStyle(p, text)) r.warning = 'Log in to have a style designed for this video.';
+  return r;
 }
 
 export const SUGGESTIONS = [
