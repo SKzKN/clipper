@@ -55,7 +55,7 @@ Login, cloud projects and the server-side AI editor run on Supabase. The connect
 Setup for a new Supabase project:
 1. Run `supabase/migrations/0001_zhorts.sql`, then `0002_credits.sql`, in the SQL Editor.
 2. Authentication → URL Configuration: Site URL = where the site lives; add `<site>/**` to Redirect URLs (and `http://localhost:5178/**` for local work).
-3. Edge Functions: deploy `supabase/functions/ai`, turn off "Verify JWT with legacy secret", add the secret `DEEPSEEK_API_KEY`. Optional: `DEEPSEEK_MODEL` (default `deepseek-flash`), `CREDIT_MARGIN` (default 30), or `AI_PROVIDER=anthropic` + `ANTHROPIC_API_KEY` + `ANTHROPIC_INPUT_USD_PER_M` / `ANTHROPIC_OUTPUT_USD_PER_M` to use Claude instead (then set `SERVER_AI_NAME` in `js/config.js`).
+3. Edge Functions: deploy `supabase/functions/ai`, turn off "Verify JWT with legacy secret", add the secret `DEEPSEEK_API_KEY`. Optional: `DEEPSEEK_MODEL` (default `deepseek-flash`), `CREDIT_MARGIN` (default 30), `SPEECH_CREDIT_MARGIN` (default 5), or `AI_PROVIDER=anthropic` + `ANTHROPIC_API_KEY` + `ANTHROPIC_INPUT_USD_PER_M` / `ANTHROPIC_OUTPUT_USD_PER_M` to use Claude instead (then set `SERVER_AI_NAME` in `js/config.js`).
 4. Put the project URL and publishable key in `js/config.js`.
 5. For Google sign-in: add the Google provider in Authentication → Sign In / Providers, then set `GOOGLE_SIGN_IN = true`.
 
@@ -63,10 +63,10 @@ Supabase's built-in email sender only allows a few sign-in emails per hour. Befo
 
 ### AI credits
 
-Every AI edit is billed at its real API cost × `CREDIT_MARGIN` (30). **1 credit = $0.01 to the user = $0.00033 of API cost.** A typical DeepSeek edit is 3–9 credits. `js/transcribe.js` estimates with the same margin.
+Every AI edit is billed at its real API cost × `CREDIT_MARGIN` (30). **1 credit = $0.01 to the user = $0.00033 of API cost.** A typical DeepSeek edit is 3–9 credits. Speech to text is billed at × `SPEECH_CREDIT_MARGIN` (5) instead; `js/transcribe.js` estimates with the same number.
 
 - Plans (`credit_plans`): Free 100, Creator 2,500 ($25), Pro 4,500 ($40) credits a month. A subscriber who uses every credit leaves a 30× margin on Creator and 26.7× on Pro (on the price before tax and Stripe's fees). Monthly credits reset on the 1st; extra credits never expire.
-- Before each call the server puts the worst-case cost on hold (at most the whole balance, which also stops parallel requests from overspending). Afterwards it charges what DeepSeek actually reported (cache hits, misses, output, peak/off-peak price) and refunds the rest. A failed call costs nothing.
+- Before each call the server puts the worst-case cost on hold (at most the whole balance, which also stops parallel requests from overspending). Afterwards it charges what DeepSeek actually reported (cache hits, misses, output, peak/off-peak price) and refunds the rest. A failed call, or an answer too broken to use, costs the user nothing (what the API billed us for it is still in the ledger, with 0 credits).
 - Every charge is in `credit_ledger` with tokens, model and API cost. To see your real margin: `select sum(-credits) / 100 as revenue_usd, sum(api_cost_usd) as api_cost_usd from credit_ledger where kind = 'spend';`
 - Grant credits or change a plan from the SQL Editor (until payments are connected):
   `select admin_grant_credits('person@example.com', 500, 'welcome');` · `select admin_set_plan('person@example.com', 'creator');`
@@ -113,11 +113,17 @@ that client's next videos (`use_style`); Pioneerlands' own look is the built-in 
 Uploaded video and audio clips are transcribed automatically (`js/transcribe.js`), so captions follow what's said and the AI can cut by the words (`clip_ranges` op).
 
 - The audio is split at pauses into phrase-sized segments (~1–12 s) so every phrase has its own timestamps.
-- **DeepSeek** (`POST /v1/tools/asr`, through the `ai` function with header `x-zhorts-action: transcribe`) when signed in, the language is one DeepSeek supports, and the user has enough credits. Billed per started second at `DEEPSEEK_ASR_USD_PER_HOUR` (default $0.116/h) × `CREDIT_MARGIN`, about 6 credits per minute of speech. Ledger rows have model `deepseek-asr` and `input_tokens` = seconds of audio.
-- **TalTech's Estonian model** on our own speech server (`server/estonian-speech`, through the `ai` function with header `x-zhorts-action: transcribe-et`) when Estonian is chosen, signed in and with enough credits. Until that server is set up, the browser does it.
+- **DeepSeek** (`POST /v1/tools/asr`, through the `ai` function with header `x-zhorts-action: transcribe`) when signed in, the language is one DeepSeek supports, and the user has enough credits. Billed per started second at `DEEPSEEK_ASR_USD_PER_HOUR` (default $0.116/h) × `SPEECH_CREDIT_MARGIN`, about 1 credit per minute of speech. Ledger rows have model `deepseek-asr` and `input_tokens` = seconds of audio.
+- **TalTech's Estonian model** on our own speech server (`server/estonian-speech`, through the `ai` function with header `x-zhorts-action: transcribe-et`) when Estonian is chosen, signed in and with enough credits. Until that server is set up, the browser does it; also when RunPod has no free machine and the clip has at most 10 minutes of speech (marked “rough version”, with a Redo button). A longer clip asks to try again later.
 - **Whisper in the browser** (`js/whisper-worker.js`, transformers.js + `onnx-community/whisper-small`, ~250 MB downloaded once and cached) for everything else, and when signed out or out of credits. Free, nothing leaves the device.
 - **Auto-detect** sends a few phrases first. If they don't read like one real language (`js/speech-check.js`), it stops and asks for the language, and no paid edit starts until it is chosen.
 - The language picker next to each clip re-transcribes it.
+
+### Shorts from long clips
+
+A clip over 3 minutes is not edited whole (`js/shorts.js`). One cheap request (`find` in `js/config.js`) reads the entire transcript and offers up to 5 moments of at most 60 seconds; the user picks one in the chat. Every later step (correcting the words, vision, cut, graphics, checks) only sees that moment, so an edit costs the same whether the clip is 5 or 60 minutes long. The list is kept with the clip (`m.shorts`), so making the next short needs no new search. No cut goes over 60 seconds unless the request names a longer length or asks for the full length.
+
+Music is never added unless the user asks for it.
 
 
 ## Style library

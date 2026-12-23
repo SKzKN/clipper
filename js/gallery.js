@@ -37,14 +37,14 @@ export function mountGallery(root) {
     ${sideHTML('styles')}
     <main class="z-dash-main"><div class="z-dash-in z-tpl-in">
       <header class="z-dash-head"><h1>Styles</h1></header>
-      <p class="z-tpl-lead">Each style sets the colours, type, captions, music and pacing. Pick one and your next video starts in it.</p>
+      <p class="z-tpl-lead">Each style sets the colours, type, captions and pacing. Pick one and your next video starts in it.</p>
       ${body}
     </div></main>
   </div>` : `<div class="landing z">
     ${headerHTML('styles')}
     <header class="z-hero gal">
       <h1 class="z-h1">Pick a look for your next Short</h1>
-      <p class="z-lead">Each style sets the colours, type, captions, music and pacing. Choose one, add your clips, and change anything by asking.</p>
+      <p class="z-lead">Each style sets the colours, type, captions and pacing. Choose one, add your clips, and change anything by asking.</p>
     </header>
     <section class="z-wrap">${body}</section>
     ${footerHTML()}

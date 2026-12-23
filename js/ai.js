@@ -3,6 +3,7 @@
 import { CAPTION_THEMES } from './captions.js';
 import { serverAIAvailable, invokeAI } from './cloud.js';
 import { ensureSpeech } from './transcribe.js';
+import { SHORT_MAX, isLong, wantedSeconds, wantsWhole, wantsSearch, wantsList, pickedShort, tightened, lasts, capRanges, within, merged as mergeRanges, phrasesIn, findPrompt, findRequest, readShorts } from './shorts.js';
 import { EDITOR_MODELS, DEFAULT_EDITOR, routeFor } from './config.js';
 import { STYLES, LOOKS, MOODS, TRANSITIONS, CAPTION_STYLES, ASPECTS, makeClip, scenes, mainTrack, roleTrack, reflowMain, setClipLength, splitClip, end, timelineDuration, clipsOn, mediaOf, mediaURL, listKits, kitById, saveKit, registerKit, adoptStyle } from './store.js';
 import { LIBRARY, libraryKit, fromLibrary } from './style-library.js';
@@ -337,7 +338,6 @@ export function localPlan(p, text, ctx = {}) {
     ops.push({ op: 'captions', on: !off, style: cs });
   }
   // music
-  if (exciting && !/\b(music|beat|soundtrack|song|track|audio bed)\b/.test(lower)) ops.push({ op: 'music', on: true, mood: 'upbeat' });
   if (/\b(music|beat|soundtrack|song|track|audio bed)\b/.test(lower)) {
     const off = /\b(remove|no|off|without|mute|kill|delete)\b/.test(lower);
     const mood = Object.keys(MOODS).find(k => lower.includes(k)) || (/\bhype|energetic|happy\b/.test(lower) ? 'upbeat' : /\bcalm|relax/.test(lower) ? 'chill' : /\bcinematic|dramatic|big\b/.test(lower) ? 'epic' : null);
@@ -541,7 +541,7 @@ export function applyOps(p, ops, ctx = {}) {
           log.push(`Wrote a ${sc.length}-scene script about “${o.topic || 'your idea'}”`);
           log.push(`Applied the ${st.name} style · ${ASPECTS[p.settings.aspect].label}`);
           if (keep.length) log.push(`Kept ${keep.length} of your clips at the start`);
-          log.push(`Added ${TRANSITIONS[p.settings.transition]} transitions, ${CAPTION_STYLES[p.settings.captions.style]} captions and a ${MOODS[p.settings.music.mood]} music bed`);
+          log.push(`Added ${TRANSITIONS[p.settings.transition]} transitions, ${CAPTION_STYLES[p.settings.captions.style]} captions${p.settings.music.on ? ` and a ${MOODS[p.settings.music.mood]} music bed` : ''}`);
           break;
         }
         case 'use_media': {
@@ -560,8 +560,8 @@ export function applyOps(p, ops, ctx = {}) {
           }
           for (const m of media.filter(m => m.type === 'audio')) {
             if (a1) p.clips.push(makeClip('audio', a1.id, 0, Math.min(m.duration, Math.max(t, 5)), { name: m.name, mediaId: m.id }));
-            p.settings.music.on = false;
-            log.push(`Used “${m.name}” as the soundtrack (music bed turned off)`);
+            const bed = p.settings.music.on; p.settings.music.on = false;
+            log.push(`Used “${m.name}” as the soundtrack${bed ? ' (music bed turned off)' : ''}`);
           }
           if (vis.length) {
             const trimmed = per && vis.some(m => m.type === 'image' || m.duration > per + 0.05);
@@ -575,22 +575,19 @@ export function applyOps(p, ops, ctx = {}) {
           }
           break;
         }
+        case 'new_short': { // another short from the same clip: nothing made for the previous one stays
+          const bt = roleTrack(p, 'broll'), tt = roleTrack(p, 'titles');
+          p.clips = p.clips.filter(c => c.type !== 'graphic' && c.type !== 'title' && c.type !== 'scene' && c.trackId !== bt?.id && c.trackId !== tt?.id);
+          if (p.settings.board) p.settings.board = { ...p.settings.board, titles: [] };
+          delete p.settings.music.quiet; break;
+        }
         case 'clip_ranges': {
           const main = mainTrack(p), a1 = roleTrack(p, 'audio');
           let ranges = (o.ranges || []).map(r => ({ m: mediaOf(p, r.id), start: +r.start, end: +r.end })).filter(r => r.m && r.m.type !== 'audio' && r.end > r.start);
           if (!ranges.length) break;
           const asked = ranges.length;
           // tighten: drop the silences inside each range (pauses over ~0.45 s), keeping a short breath around the words
-          if (o.tighten !== false) ranges = ranges.flatMap(r => {
-            const runs = (r.m.speech || []).filter(([a, b]) => b > r.start && a < r.end);
-            if (!runs.length) return [r];
-            const parts = [];
-            for (const [a, b] of runs) {
-              const s = Math.max(r.start, a - 0.1), e = Math.min(r.end, b + 0.14), last = parts[parts.length - 1];
-              if (last && s - last.end < 0.16) last.end = Math.max(last.end, e); else parts.push({ m: r.m, start: s, end: e });
-            }
-            return parts.filter(x => x.end - x.start >= 0.25);
-          });
+          if (o.tighten !== false) ranges = ranges.flatMap(r => tightened(r, r.m.speech));
           const ids = new Set(ranges.map(r => r.m.id)), zoom = !!kitOf(p)?.cutaways; // a cutaway style keeps the speaker gently moving
           const old = p.clips.filter(c => c.mediaId && ids.has(c.mediaId) && (c.trackId === main.id || (c.linkId && p.clips.some(v => v.linkId === c.linkId && v.trackId === main.id))));
           const onMain = old.filter(c => c.trackId === main.id);
@@ -614,7 +611,7 @@ export function applyOps(p, ops, ctx = {}) {
           if (o.topic && (!p.name || /^untitled/i.test(p.name))) p.name = cap(o.topic).slice(0, 48);
           break;
         }
-        case 'set_style': if (STYLES[o.style]) { p.settings.style = o.style; adoptStyle(p); const st = STYLES[o.style]; p.settings.transition = st.transition; p.settings.captions.style = st.caption; p.settings.music.mood = st.mood; if (st.noMusic) p.settings.music.on = false; log.push(p.brand && p.kit?.brand ? `Switched to the ${st.name} style, kept in your ${p.brand.name} look` : `Restyled everything as ${st.name} (fonts, palette, transitions, captions${st.noMusic ? ', no music bed' : ', music'})`); } break;
+        case 'set_style': if (STYLES[o.style]) { p.settings.style = o.style; adoptStyle(p); const st = STYLES[o.style]; p.settings.transition = st.transition; p.settings.captions.style = st.caption; p.settings.music.mood = st.mood; if (st.noMusic) p.settings.music.on = false; log.push(p.brand && p.kit?.brand ? `Switched to the ${st.name} style, kept in your ${p.brand.name} look` : `Restyled everything as ${st.name} (fonts, palette, transitions, captions)`); } break;
         case 'set_aspect': if (ASPECTS[o.aspect]) { p.settings.aspect = o.aspect; log.push(`Reframed to ${ASPECTS[o.aspect].label}`); } break;
         case 'pacing': {
           // only generated scenes and photos have a free length; footage keeps its cut
@@ -631,7 +628,8 @@ export function applyOps(p, ops, ctx = {}) {
         }
         case 'captions': p.settings.captions.on = o.on !== false; if (o.style && CAPTION_STYLES[o.style]) p.settings.captions.style = o.style; log.push(o.on === false ? 'Removed captions' : `Captions on · ${CAPTION_STYLES[p.settings.captions.style]} style`); break;
         case 'music': {
-          const m = p.settings.music; m.on = o.on !== false; if (o.mood && MOODS[o.mood]) m.mood = o.mood; if (o.volume != null) m.volume = clamp(o.volume, 0, 1); if (o.bpm) m.bpm = clamp(o.bpm, 60, 180); else if (o.mood) m.bpm = null;
+          const m = p.settings.music; if (!m.on && o.on !== false && o.volume == null && speaks(p)) m.volume = Math.min(m.volume ?? 0.3, 0.18); // under a voice
+          m.on = o.on !== false; if (o.mood && MOODS[o.mood]) m.mood = o.mood; if (o.volume != null) m.volume = clamp(o.volume, 0, 1); if (o.bpm) m.bpm = clamp(o.bpm, 60, 180); else if (o.mood) m.bpm = null;
           log.push(m.on ? `Music: ${MOODS[m.mood]} bed at ${Math.round(m.volume * 100)}% volume` : 'Removed the music'); break;
         }
         case 'music_range': {
@@ -799,7 +797,7 @@ export function applyOps(p, ops, ctx = {}) {
           p.kit = k; p.settings.style = k.id; delete p.settings.brandColor;
           const st = STYLES[k.id];
           p.settings.transition = 'cut'; p.settings.captions.on = true; p.settings.captions.style = 'block';
-          if (k.music) { p.settings.music.on = true; p.settings.music.mood = k.music; p.settings.music.volume = Math.min(p.settings.music.volume ?? 0.3, 0.18); } else p.settings.music.on = false;
+          if (k.music) p.settings.music.mood = k.music; // a style never switches music on, it only says which kind would fit
           if (k.look && LOOKS[k.look]) p.settings.look = k.look;
           log.push(o.op === 'use_style'
             ? `Used ${k.library ? 'the library' : k.client ? k.client + '\'s' : 'the saved'} style “${k.name}”`
@@ -861,7 +859,7 @@ const OPS_DOC = `Operations (each item: {"op": name, "args_json": "<JSON object 
 - remove_scene {index} · duplicate_scene {index} · move_scene {from, to}
 - pacing {factor (0.5–1.6, <1 faster)} · set_duration {seconds}
 - captions {on: bool, style?} — subtitle styles: block (the template's or client style's own subtitles, the normal choice), bold, karaoke, minimal, neon, ${Object.entries(CAPTION_THEMES).map(([k, t]) => `${k} (${t.use})`).join(', ')}. Change the style only when the user asks about the subtitles; pick the closest one to what they describe and name it in your reply
-- music {on: bool, mood?: ${Object.keys(MOODS).join('|')}, volume?: 0–1, bpm?}
+- music {on: bool, mood?: ${Object.keys(MOODS).join('|')}, volume?: 0–1, bpm?} — music is off; never add it unless the user asks for music in words
 - music_range {from, to? (timeline seconds; no to = until the end), volume: 0–1} — the music steps back for part of the video, with soft fades; 0 = silent there, 1 = back to normal
 - zoom {from, to (timeline seconds), scale: 1.1–2, x?, y?} — the picture punches in on that stretch and comes back; x, y = the spot to go to, as fractions of the frame (0.5, 0.35 is usually a face); scale 1 takes a zoom out again. Only when the user asks for a zoom
 - cut_range {from, to} — take out exactly those timeline seconds and close the gap, keeping everything else. For "cut this pause", "remove this part". Times in zoom and cut_range are those of the current timeline, before any of your changes
@@ -901,7 +899,7 @@ const PLAYBOOK = `EDITING PLAYBOOK — learned from this user's own approved edi
 
 A. Talking-head footage is the show. When the user's clip has speech, KEEP THE PERSON ON SCREEN and build around them. Never replace their footage with generated slides: a template or style named in the request is only the LOOK for the graphics, never a script or a number of pages to copy. "No person in sight" or "where am I" is a complaint that the footage is missing. "Infographic/animated/explainer video on that", "make it look good", "edit this" with a speech clip all mean: cut the clip with clip_ranges, then layer graphics over it with graphics, set_style brief (or a look that matches the creator), and fix_caption for misheard names. Use generate only when there is no footage, or when they explicitly ask for a version without the person.
 
-B. Cutting (clip_ranges). One clear claim or story per short; hook, setup, payoff. Open on the strongest line (a big number, a contrarian claim, a surprising fact), moved up from later if needed; then keep the rest in source order. Start exactly on the first word of a meaningful sentence (no lead-ins like "so, for me the question is"), end on the last word of a full sentence, ending the short on the punchline. Drop fillers, false starts, retakes, repeats, tangents, reading chat/viewer names, and lines that only work while looking at a screen ("look at this chart here"). Never join words so the meaning changes; anyone referred to later ("he", "these three") must be introduced first. Ranges are whole sentences from the transcript times; leave ~0.1 s air at both ends. Length: 45–70 s for a short (≈20 s for a quick showcase). A clip that is already under ~75 s is the user's take: keep ~80–95% of it and only remove fillers, retakes and dead air — never drop whole sentences of substance (the user once had to ask "put that sentence back"). Don't rebuild cuts the user already approved; fix only what they point at.
+B. Cutting (clip_ranges). One clear claim or story per short; hook, setup, payoff. Open on the strongest line (a big number, a contrarian claim, a surprising fact), moved up from later if needed; then keep the rest in source order. Start exactly on the first word of a meaningful sentence (no lead-ins like "so, for me the question is"), end on the last word of a full sentence, ending the short on the punchline. Drop fillers, false starts, retakes, repeats, tangents, reading chat/viewer names, and lines that only work while looking at a screen ("look at this chart here"). Never join words so the meaning changes; anyone referred to later ("he", "these three") must be introduced first. Ranges are whole sentences from the transcript times; leave ~0.1 s air at both ends. Length: 30–60 s for a short (≈20 s for a quick showcase), never over 60 s unless the request names a longer length or asks to keep the full length. A clip that is already under ~75 s is the user's take: keep ~80–95% of it and only remove fillers, retakes and dead air — never drop whole sentences of substance (the user once had to ask "put that sentence back"). Don't rebuild cuts the user already approved; fix only what they point at.
 
 C. Graphics rhythm. About half the time stays on the face. 3–5 graphics in a 60 s short (≤3 in a 20 s clip), 2.5–5 s each, at least ~4 s apart. Nothing for the first 2.5 s (the face carries the hook) and nothing over the final punchline. Put each graphic on the words where the point is said (src = that line's start in the source clip). Less text, more picture: one idea per graphic; show only the phrase that carries the point — connecting words stay in the captions. Never a graphic and a b-roll page at the same moment.
 
@@ -926,16 +924,22 @@ L. Cutaway styles. When the style has cutaways (the library style Momentum, or a
 K. Finished videos. When the project already has titles or graphics and a current_style, it is a finished edit the user is tweaking: make the SMALLEST change that does what was asked and leave everything else exactly as it is. Wording of a title → edit_title. A colour, font or size → adjust_style. A misheard word in the captions → fix_caption (and edit_title too only if that word is also in a title). Do not recut (clip_ranges), remove or re-add titles, regenerate graphics or design a new style unless the user asks for exactly that. When one colour is used in several places (the same red on the second title line and on the end card: title.line2 and end.last), change every place for a request about the colour in general ("make the red blue"), and only the named place when they name one. Say in the reply exactly what changed, and nothing you did not do.`;
 
 // What was said in a clip, as "[start-end] text" lines (seconds in the source clip), capped to keep requests small.
+// What the AI steps get to read of a long clip while one edit runs: { [media id]: [{ start, end }], short: a moment
+// was just chosen }, or null for everything. ROOM: how many characters of transcript fit in one request.
+let FOCUS = null, ROOM = 9000;
 function transcriptOf(m) {
   const t = m.transcript;
   if (!t) return (m.type === 'video' || m.type === 'audio') ? { transcript: 'not transcribed yet' } : {};
   if (t.status !== 'done') return { transcript: t.status === 'none' ? 'no speech' : 'transcription failed' };
+  // around the part in use a little more is listed, so "add the sentence before" works
+  const part = FOCUS?.[m.id], near = part && (FOCUS.short ? part : part.map(r => ({ start: r.start - 20, end: r.end + 20 })));
   let out = '';
-  for (const s of t.segments) { const line = `[${s.start.toFixed(1)}-${s.end.toFixed(1)}] ${s.text}\n`; if (out.length + line.length > 9000) { out += '…(truncated)'; break; } out += line; }
-  return { transcript: out || 'no speech', ...(t.lang && t.lang !== 'auto' ? { language: t.lang } : {}) };
+  for (const s of near ? phrasesIn(m, near) : t.segments) { const line = `[${s.start.toFixed(1)}-${s.end.toFixed(1)}] ${s.text}\n`; if (out.length + line.length > ROOM) { out += '…(truncated)'; break; } out += line; }
+  return { ...(part ? { transcript_note: FOCUS.short ? 'Only the part chosen for this short is listed.' : 'This is a long clip: only the part in the video, and what is said right around it, is listed.' } : {}), transcript: out || 'no speech', ...(t.lang && t.lang !== 'auto' ? { language: t.lang } : {}) };
 }
 
 function projectSummary(p, ctx) {
+  if (ctx.short) p = { ...p, clips: [], settings: { ...p.settings, board: undefined } }; // a new short starts from nothing
   return JSON.stringify({
     name: p.name, settings: p.settings,
     scenes: scenes(p).map((c, i) => ({ n: i + 1, type: c.type, start: +c.start.toFixed(2), duration: +c.duration.toFixed(2), ...(c.scene ? { headline: c.scene.headline, sub: c.scene.sub, kicker: c.scene.kicker, voiceover: c.scene.voiceover, emoji: c.scene.emoji, layout: c.scene.layout } : { media: c.name, media_id: c.mediaId, source_start: +(c.in || 0).toFixed(2), source_end: +((c.in || 0) + c.duration * (c.speed || 1)).toFixed(2) }) })),
@@ -984,7 +988,7 @@ const currentStyle = p => { const k = kitOf(p); return k ? { id: k.id, name: k.n
 
 // The main colours of a clip or image (a few frames), so the AI can design a style from the client's real look.
 // A few frames of a clip (or the image itself) as small JPEGs, with the time of each.
-async function framesOf(m, count = 6, width = 512) {
+async function framesOf(m, count = 6, width = 512, part = null) {
   const url = mediaURL[m.id]; if (!url) return [];
   const cv = document.createElement('canvas'), cx = cv.getContext('2d'), out = [];
   const grab = (el, w, h, t) => { if (!w || !h) return; cv.width = width; cv.height = Math.round(width * h / w); cx.drawImage(el, 0, 0, cv.width, cv.height); out.push({ t, data: cv.toDataURL('image/jpeg', 0.72).split(',')[1] }); };
@@ -995,7 +999,8 @@ async function framesOf(m, count = 6, width = 512) {
     await new Promise(r => { v.onloadeddata = r; v.onerror = r; setTimeout(r, 4000); });
     const n = v.duration > 20 ? count : Math.max(3, Math.ceil(count / 2));
     for (let i = 0; i < n && v.duration; i++) {
-      const t = v.duration * (i + 0.5) / n;
+      let t = v.duration * (i + 0.5) / n;
+      if (part) { t = (i + 0.5) / n * part.reduce((a, r) => a + r.end - r.start, 0); for (const r of part) { if (t <= r.end - r.start) { t += r.start; break; } t -= r.end - r.start; } }
       await new Promise(r => { v.onseeked = r; v.currentTime = t; setTimeout(r, 2500); });
       if (v.readyState >= 2) grab(v, v.videoWidth, v.videoHeight, +t.toFixed(1));
     }
@@ -1066,9 +1071,9 @@ async function askClaude(cfg, { system, messages, schema }) {
   return res;
 }
 // One request to the look designer (js/look-ai.js) → { reply, ops, charged }. content: text and picture blocks.
-export async function askDesigner(system, content, good) {
+export async function askDesigner(system, content, good, step = 'looks', note = x => (x.ops || []).map(o => o.op)) {
   const mode = claudeMode(), messages = [{ role: 'user', content }];
-  if (mode === 'server') { const r = await routed('looks', { system, messages, effort: 'medium' }, x => (x.ops || []).map(o => o.op), good); return { reply: r?.reply || '', ops: r?.ops || [], charged: r?.credits?.charged || 0 }; }
+  if (mode === 'server') { const r = await routed(step, { system, messages, effort: 'medium' }, note, good); return { reply: r?.reply || '', ops: r?.ops || [], charged: r?.credits?.charged || 0 }; }
   if (!mode) throw new Error('Log in to have Zhorts design looks for you.');
   const cfg = aiSettings.get(), schema = { type: 'object', additionalProperties: false, required: ['reply', 'ops'], properties: { reply: { type: 'string' }, ops: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['op', 'args_json'], properties: { op: { type: 'string' }, args_json: { type: 'string' } } } } } };
   const res = await askClaude(cfg, { system: system + '\n\nEach op carries its fields as JSON text in args_json.', messages, schema });
@@ -1083,16 +1088,17 @@ const stepNote = (step, out) => { const s = RUN?.steps.filter(x => x.step === st
 const POLISH = `You fix the punctuation of a speech transcript. It was transcribed phrase by phrase, so every phrase wrongly starts with a capital letter and ends with a full stop, even in the middle of a sentence. You get the phrases as a numbered list. Return the SAME phrases, same count and order, same words, changing only: capital letters and punctuation so the phrases read as normal continuous sentences when joined (a phrase that continues a sentence starts lower-case and the phrase before it does not end with a full stop); numbers as digits ("a hundred thousand" → "100,000"); and obvious mishearings of names and brands (use the context). Do not add, drop, merge or reorder phrases or words.
 Answer with "reply": "" and "ops": [{"op": "segments", "args": {"texts": ["phrase 1", "phrase 2", …]}}].`;
 async function polishTranscript(m) {
-  const t = m.transcript, segs = t?.segments;
-  if (!segs?.length || t.polished || segs.length > 400) return 0;
-  t.polished = 'tried';
+  // of a long clip only the part in the video is worth correcting (ok: this phrase has had its turn)
+  const t = m.transcript, part = FOCUS?.[m.id], segs = (part ? phrasesIn(m, part) : t?.segments || []).filter(s => !s.ok);
+  if (!segs.length || t.polished || segs.length > 400 || (part && !FOCUS.short && segs.length < 3)) return 0;
+  if (part) segs.forEach(s => { s.ok = 1; }); else t.polished = 'tried';
   const r = await routed('polish', { system: POLISH, messages: [{ role: 'user', content: segs.map((s, i) => `${i + 1}. ${s.text}`).join('\n') }], effort: 'low' });
   const texts = (r.ops || []).find(o => o.op === 'segments')?.texts;
   const wc = s => String(s).trim().split(/\s+/).length;
   if (Array.isArray(texts) && texts.length === segs.length && texts.every((x, i) => typeof x === 'string' && x.trim() && Math.abs(wc(x) - wc(segs[i].text)) <= 3)) {
     segs.forEach((s, i) => { s.raw ??= s.text; s.text = texts[i].replace(/^\d+\.\s*/, '').trim(); });
-    t.text = segs.map(s => s.text).join(' '); t.polished = true; stepNote('polish', 'applied');
-    if (qaOn()) await qaTranscript(m);
+    t.text = t.segments.map(s => s.text).join(' '); if (!part) t.polished = true; stepNote('polish', 'applied');
+    if (qaOn()) await qaTranscript(m, segs);
   } else stepNote('polish', `rejected: got ${Array.isArray(texts) ? texts.length : 'no'} phrases for ${segs.length}`);
   return r.credits?.charged || 0;
 }
@@ -1163,7 +1169,7 @@ Answer with "reply" = one sentence naming what you chose to show and why, and "o
 function keptTranscript(m, ranges) {
   const rs = (ranges || []).filter(r => r.id == null || r.id === m.id);
   const segs = (m.transcript?.segments || []).filter(s => rs.some(r => Math.min(s.end, +r.end) - Math.max(s.start, +r.start) >= 0.3));
-  return { transcript_note: 'Only the speech still in the video is listed. Everything else was cut: never direct or build a graphic for it.', transcript: segs.map(s => `[${s.start.toFixed(1)}-${s.end.toFixed(1)}] ${s.text}`).join('\n').slice(0, 9000) || 'no speech kept' };
+  return { transcript_note: 'Only the speech still in the video is listed. Everything else was cut: never direct or build a graphic for it.', transcript: segs.map(s => `[${s.start.toFixed(1)}-${s.end.toFixed(1)}] ${s.text}`).join('\n').slice(0, ROOM) || 'no speech kept' };
 }
 
 // Text pages in a row make a slideshow: lists become drawn pictures until at most one is left, and most graphics are pictures.
@@ -1320,15 +1326,15 @@ const QA_TRANSCRIPT = `You are quality control for a speech transcript that a vi
 Fix only real faults, by giving the whole corrected phrase. Keep the same words and the same number of phrases.
 
 ${QA_ANSWER.replace('FIXES', '[{"item": 3, "text": "the corrected phrase 3"}]')}`;
-export async function qaTranscript(m) {
-  const segs = m.transcript.segments, rec = {}, wc = x => String(x).trim().split(/\s+/).length;
+export async function qaTranscript(m, segs = m.transcript.segments) {
+  const rec = {}, wc = x => String(x).trim().split(/\s+/).length;
   const d = await qaStage('transcript', 'qa_transcript', QA_TRANSCRIPT, { phrases: segs.map((x, i) => ({ item: i + 1, raw: x.raw ?? x.text, text: x.text })) }, rec);
   for (const f of d?.fixes || []) {
     const sg = segs[(f.item | 0) - 1]; if (!sg || typeof f.text !== 'string' || !f.text.trim() || f.text.trim() === sg.text) continue;
     if (Math.abs(wc(f.text) - wc(sg.raw ?? sg.text)) > 3) { (rec.rejected ||= []).push(`Phrase ${f.item}: the change added or dropped words.`); continue; }
     rec.fixed.push(`Phrase ${f.item}: "${sg.text}" → "${f.text.trim()}"`); sg.text = f.text.trim();
   }
-  if (rec.fixed.length) m.transcript.text = segs.map(x => x.text).join(' ');
+  if (rec.fixed.length) m.transcript.text = m.transcript.segments.map(x => x.text).join(' ');
   qaDone('qa_transcript', rec);
   return rec;
 }
@@ -1338,15 +1344,15 @@ const QA_CUT = `You are quality control for the cut of a short talking-head vide
 2. Clean edges. Every kept part starts at the start of a sentence or clause and ends at the end of one. No part starts or ends mid-phrase, and nothing kept leans on something that was cut ("as I said", "the second one", "that is why" with the reason gone).
 3. Nothing essential is lost. The point of the video, its key facts (a date, a place, a number, an offer) and its call to action are kept.
 4. No waste. No repeats, false starts, filler or asides are kept.
-5. The order makes sense and the length suits a short (normally 20–60 s unless the request says otherwise).
+5. The order makes sense and the length suits a short (normally 20–60 s unless the request says otherwise; never over max_seconds).
 If the cut has a real fault, return ALL the ranges again, corrected, in playing order, with times taken from the transcript's phrase boundaries. If it is sound, return no fixes.
 
 ${QA_ANSWER.replace('FIXES', '{"ranges": [{"id": "m_abc", "start": 0.0, "end": 9.2}]} or {} when nothing needs changing')}`;
-async function qaCut(p, ops, text) {
+async function qaCut(p, ops, text, max) {
   const ci = ops.findIndex(o => o.op === 'clip_ranges'); if (ci < 0) return ops;
   const cut = ops[ci], kept = rs => rs.reduce((n, x) => n + (x.end - x.start), 0), rec = {};
   const media = p.media.filter(m => m.transcript?.segments?.length); if (!media.length) return ops;
-  const d = await qaStage('cut', 'qa_cut', QA_CUT, { request: text, media: media.map(m => ({ id: m.id, duration: +(m.duration || 0).toFixed(1), ...transcriptOf(m) })), ranges: cut.ranges, kept_seconds: +kept(cut.ranges).toFixed(1) }, rec);
+  const d = await qaStage('cut', 'qa_cut', QA_CUT, { request: text, media: media.map(m => ({ id: m.id, duration: +(m.duration || 0).toFixed(1), ...transcriptOf(m) })), ranges: cut.ranges, kept_seconds: +kept(cut.ranges).toFixed(1), ...(max ? { max_seconds: max } : {}) }, rec);
   const nr = d?.fixes?.ranges; let out = ops;
   if (Array.isArray(nr) && nr.length) {
     const clean = nr.map(x => ({ ...x, id: x.id ?? cut.ranges[0].id, start: +x.start, end: +x.end }));
@@ -1437,16 +1443,18 @@ async function qualityCheck(p, ops, reply, cfg) {
 }
 
 export async function describeMedia(m) {
-  if (m.vision?.text || visionTried.has(m.id) || aiSettings.get().vision === false) return 0;
-  visionTried.add(m.id);
-  const frames = await framesOf(m);
+  // of a long clip only the chosen moment is looked at
+  const part = FOCUS?.short ? FOCUS[m.id] : null, key = part ? `${m.id}@${part[0].start}` : m.id;
+  if ((m.vision?.text && (!part || m.vision.of === key)) || visionTried.has(key) || aiSettings.get().vision === false) return 0;
+  visionTried.add(key);
+  const frames = await framesOf(m, part ? 4 : 6, 512, part);
   if (!frames.length) return 0;
   const content = [];
   for (const f of frames) content.push({ type: 'text', text: m.type === 'image' ? 'Image:' : `Frame at ${f.t}s:` }, { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: f.data } });
   content.push({ type: 'text', text: `File: ${m.name}${m.duration ? `, ${m.duration.toFixed(1)}s long` : ''}.` });
   const before = spentOn('vision');
   const r = await routed('vision', { task: 'describe', system: VISION_SYSTEM, messages: [{ role: 'user', content }] }, r => (r.text || '').slice(0, 160), r => !!(r.text || '').trim());
-  if (r?.text) m.vision = { text: r.text, model: r.model, frames: frames.map(f => f.t) };
+  if (r?.text) m.vision = { text: r.text, model: r.model, frames: frames.map(f => f.t), ...(part ? { of: key } : {}) };
   return RUN ? spentOn('vision') - before : r?.credits?.charged || 0;
 }
 
@@ -1479,7 +1487,81 @@ async function paletteOf(m) {
   return { main, vivid };
 }
 
+// ---------------------------------------------------------------- shorts from long clips (js/shorts.js)
+const mediaIn = p => id => mediaOf(p, id);
+// Before an edit that starts from a long clip: which short is it about? Sets ctx.short (a moment was chosen),
+// ctx.whole (they want all of it) or ctx.focus (a follow-up on the part in the video), and returns null; or returns
+// an answer that offers the moments to choose from. The search is paid for once; the list stays with the clip.
+async function chooseShort(p, text, ctx) {
+  const long = p.media.filter(isLong), placed = m => scenes(p).some(c => c.mediaId === m.id);
+  if (!long.length) return null;
+  if (ctx.pick) { const m = mediaOf(p, ctx.pick.media), s = m?.shorts?.list.find(x => x.n === ctx.pick.n); if (s) { ctx.short = { ...s, media: m.id, request: m.shorts.request }; return null; } }
+  if (ctx.comments?.length || ctx.markup || asksForPages(text)) return null;
+  const m = long.find(x => ctx.attachments?.includes(x.id)) || long.find(x => x.shorts && !placed(x)) || long.find(x => !placed(x)) || long[0];
+  const saved = m.shorts && m.shorts.tx === m.transcript.at ? m.shorts : null;
+  const picked = saved && pickedShort(text, saved.list, placed(m));
+  if (picked) { ctx.short = { ...picked, media: m.id, request: saved.request }; return null; }
+  if (wantsWhole(text)) { ctx.whole = m.id; return null; }
+  if (!wantsList(text) && (placed(m) || (scenes(p).length && !ctx.attachments?.includes(m.id)))) return null; // an ordinary change
+  const max = Math.min(wantedSeconds(text) || SHORT_MAX, 180);
+  const offer = (found, charged, again) => ({
+    ops: [], charged, shorts: { media: m.id, list: found.list.map(({ n, title, why, at, secs }) => ({ n, title, why, at, secs })) },
+    reply: `${again ? 'These are the' : `I went through all ${Math.round(m.duration / 60)} minutes and found`} ${found.list.length === 1 ? 'one moment that works' : `${found.list.length} moments that work`} as a short of up to ${max === 60 ? '1 minute' : max + ' seconds'}. Choose one and I’ll edit it; you can come back for the others. If you’d rather have the whole video, write “keep the full length”.`,
+  });
+  if (saved && saved.max === max && !wantsSearch(text) && (wantsList(text) || text === saved.request)) return offer(saved, 0, true);
+  await ensureSpeech(m).catch(e => console.warn('speech scan failed', m.name, e.message));
+  let r;
+  try { r = await askDesigner(findPrompt(max), findRequest(m, text), x => readShorts(x.ops, m, max).length > 0, 'find', x => `${readShorts(x.ops, m, max).length} shorts`); }
+  catch (e) {
+    if (e.code === 'no_credits') return { ops: [], charged: RUN ? spentOn('find') : 0, reply: `There aren’t enough credits left to look through this ${Math.round(m.duration / 60)}-minute clip. ${e.message}` };
+    r = null; console.warn('search for shorts failed', e.message);
+  }
+  const list = readShorts(r?.ops, m, max), charged = RUN ? spentOn('find') : r?.charged || 0;
+  if (!list.length) return { ops: [], charged, reply: `I couldn’t find a good short in “${m.name}” this time. Send your request again, or tell me what the short should be about.` };
+  m.shorts = { list, max, request: text, tx: m.transcript.at };
+  return offer(m.shorts, charged, false);
+}
+// Which part of the long clips this edit is about.
+function focusOf(p, ctx) {
+  if (ctx.short) return { [ctx.short.media]: ctx.short.ranges, short: true };
+  const f = {};
+  for (const m of p.media) if (isLong(m) && ctx.whole !== m.id) {
+    const used = mergeRanges(scenes(p).filter(c => c.mediaId === m.id).map(c => ({ start: c.in || 0, end: (c.in || 0) + c.duration * (c.speed || 1) })), 1);
+    if (used.length && used.reduce((n, r) => n + r.end - r.start, 0) < m.duration * 0.8) f[m.id] = used;
+  }
+  return Object.keys(f).length ? f : null;
+}
+const shortOps = (p, s) => [...(p.clips.length ? [{ op: 'new_short' }] : []), { op: 'clip_ranges', topic: s.title, ranges: s.ranges }];
+// The cut that really goes in: inside the chosen moment, and never longer than a short unless they asked for that.
+function fitCut(p, ops, text, ctx) {
+  const of = mediaIn(p), s = ctx.short;
+  if (s) {
+    ops = ops.filter(o => o.op !== 'generate' && o.op !== 'new_short' && !(o.op === 'use_media' && (o.ids || []).includes(s.media)) && o.op !== 'set_duration');
+    const i = ops.findIndex(o => o.op === 'clip_ranges'), own = i < 0 ? [] : within((ops[i].ranges || []).map(r => ({ ...r, id: r.id ?? s.media, start: +r.start, end: +r.end })).filter(r => r.id === s.media), s.ranges);
+    // a cut that kept next to nothing is no cut
+    const next = lasts(own, of) >= Math.min(10, lasts(s.ranges, of) * 0.4) ? { ...ops[i], topic: s.title, ranges: own } : null;
+    ops = [...shortOps(p, s).slice(0, next ? -1 : undefined), ...(next ? [next] : []), ...ops.filter(o => o.op !== 'clip_ranges')];
+  }
+  const max = maxOf(p, text, ctx);
+  // a clip of a minute or three that was placed whole on purpose (only captions were asked for) stays whole
+  const all = o => !s && o.tighten === false && o.ranges.reduce((n, r) => n + (r.end - r.start), 0) >= 0.9 * [...new Set(o.ranges.map(r => r.id))].reduce((n, id) => n + (of(id)?.duration || 0), 0);
+  return max ? ops.map(o => (o.op === 'clip_ranges' && Array.isArray(o.ranges) && !all(o) ? { ...o, ranges: capRanges(o.ranges.map(r => ({ ...r, start: +r.start, end: +r.end })), max, of, o.tighten !== false) } : o)) : ops;
+}
+// The most seconds a cut may last, or 0 for no limit.
+function maxOf(p, text, ctx) {
+  if (ctx.short) return Math.max(SHORT_MAX, mediaOf(p, ctx.short.media)?.shorts?.max || 0);
+  if (ctx.whole || wantsWhole(text)) return 0;
+  const talk = p.media.filter(m => m.type === 'video' && m.transcript?.segments?.length), total = talk.reduce((n, m) => n + m.duration, 0);
+  if (total <= 75) return 0; // a clip that short is the user's own take
+  return Math.max(SHORT_MAX, wantedSeconds(text) || 0, scenes(p).reduce((n, c) => n + c.duration, 0)); // never cut down what they already have
+}
+const MUSIC_WORDS = /mus[ií]|muz|muus|mús|муз|音|음악|موسيق|संगीत|\b(beat|song|sound ?track|tune|track|melod|jingle|laul|lugu|taust)/i;
+
 export async function claudePlan(p, text, ctx = {}) {
+  FOCUS = focusOf(p, ctx); ROOM = ctx.whole ? 40000 : 9000;
+  try { return await planEdit(p, text, ctx); } finally { FOCUS = null; ROOM = 9000; }
+}
+async function planEdit(p, text, ctx) {
   const cfg = aiSettings.get();
   for (const m of p.media) if (!m.palette && (m.type === 'video' || m.type === 'image')) { try { m.palette = await paletteOf(m); } catch {} }
   const mode = claudeMode();
@@ -1492,7 +1574,9 @@ export async function claudePlan(p, text, ctx = {}) {
   while (history.length && history[0].role !== 'user') history.shift();
   const merged = [];
   for (const m of history) { if (merged.length && merged[merged.length - 1].role === m.role) merged[merged.length - 1].content += '\n' + m.content; else merged.push({ ...m }); }
-  const userMsg = `Current project:\n${projectSummary(p, ctx)}\n\nRequest: ${text}`;
+  const shortNote = ctx.short ? `${ctx.short.request && ctx.short.request !== text ? `\n\nWhat they first asked for with this clip (it still counts for the look, captions and graphics): ${ctx.short.request}` : ''}\n\nThe user chose this moment of a long clip for a new short: “${ctx.short.title}”. Make a complete edit of it: clip_ranges with only parts inside ${JSON.stringify(ctx.short.ranges)}, at most ${maxOf(p, text, ctx)} seconds in total, then captions, a style and graphics.`
+    : ctx.whole ? '\n\nThey want the full length: do not cut the clip down. Use clip_ranges with the whole clip and tighten:false, and add what they asked for.' : '';
+  const userMsg = `Current project:\n${projectSummary(p, ctx)}\n\nRequest: ${text}${shortNote}`;
   if (merged.length && merged[merged.length - 1].role === 'user') merged[merged.length - 1].content += '\n\n' + userMsg; else merged.push({ role: 'user', content: userMsg });
   if (ctx.markup?.img) {
     const last = merged[merged.length - 1];
@@ -1533,14 +1617,23 @@ Reply with: "reply" — one or two friendly sentences to the user describing wha
     // the server picks the provider and model, enforces limits and returns {reply, ops}
     const r = await routed('edit', { system, messages: merged, effort: cfg.effort || 'medium' }, r => `ops: ${(r.ops || []).map(o => o.op).join(', ') || 'none'}`);
     let ops = keepBrand(p, r.ops || []), reply = r.reply;
-    const picked = p.settings.template && (p.chat || []).filter(m => m.role === 'user').length <= 1, inLook = list => (picked ? list.filter(o => !['use_style', 'design_style', 'set_style'].includes(o.op)) : list); // the first edit keeps the template the user picked
+    const picked = p.settings.template && (ctx.short || (p.chat || []).filter(m => m.role === 'user').length <= 1), inLook = list => (picked ? list.filter(o => !['use_style', 'design_style', 'set_style'].includes(o.op)) : list); // the first edit keeps the template the user picked
     ops = inLook(ops);
+    // music only when they ask for it, whatever the editor thinks would suit
+    if (!p.settings.music?.on && !MUSIC_WORDS.test([text, ctx.short?.request, (p.chat || []).filter(m => m.role !== 'user').pop()?.text].join(' '))) ops = ops.filter(o => o.op !== 'music' || o.on === false);
+    if (ctx.short) ops = fitCut(p, ops, text, ctx);
+    const long = ctx.whole && mediaOf(p, ctx.whole);
+    if (long) { // all of it, whatever the editor answered
+      const cut = ops.find(o => o.op === 'clip_ranges'), kept = (cut?.ranges || []).reduce((n, x) => n + (x.end - x.start || 0), 0);
+      const now = scenes(p).filter(c => c.mediaId === long.id).reduce((n, c) => n + c.duration * (c.speed || 1), 0);
+      if (cut ? kept < long.duration * 0.95 || cut.tighten !== false : now < long.duration * 0.95) ops = placeWhole([long], ops.filter(o => o.op !== 'clip_ranges' && o.op !== 'generate'));
+    }
     if (ops.some(o => o.op === 'generate') && speaks(p) && !asksForPages(text)) {
       // it was about to replace the user's footage with pages: once more, with that ruled out unless the topic is another one
       const again = await routed('edit', { system, messages: [...merged.slice(0, -1), { role: 'user', content: [].concat(merged[merged.length - 1].content).map(b => (typeof b === 'string' ? b : b.text || '')).join('\n') + '\n\nYour first answer used generate, which throws the user\'s own footage away and leaves a slideshow. Edit the footage instead: clip_ranges from the transcript (keep the person on screen), then graphics about what is said, in the chosen look. Only if the request is about a subject that has nothing to do with what is said in the clip may you use generate.' }], effort: cfg.effort || 'medium' }, r2 => `ops: ${(r2.ops || []).map(o => o.op).join(', ') || 'none'}`).catch(e => { console.warn('second edit failed', e.message); return null; });
       if (again?.ops?.length) { extra += again.credits?.charged || 0; ops = inLook(keepBrand(p, again.ops)); reply = again.reply || reply; }
     }
-    let missing = leftOut(p, ops, text), whole = false;
+    let missing = leftOut(p, ops, text), whole = !!long;
     if (missing.length) {
       // captions and graphics, but the clip itself was never placed: once more, and if it is still missing the whole clip goes in
       const again = await routed('edit', { system, messages: [...merged.slice(0, -1), { role: 'user', content: [].concat(merged[merged.length - 1].content).map(b => (typeof b === 'string' ? b : b.text || '')).join('\n') + '\n\nYour first answer never put the user\'s clip on the timeline, which is empty, so there would be nothing to watch. Answer again and include clip_ranges: the parts that fit the request, or the whole clip (tighten:false) if they only asked for captions, graphics or other additions.' }], effort: cfg.effort || 'medium' }, r2 => `ops: ${(r2.ops || []).map(o => o.op).join(', ') || 'none'}`).catch(e => { console.warn('second edit failed', e.message); return null; });
@@ -1553,8 +1646,9 @@ Reply with: "reply" — one or two friendly sentences to the user describing wha
     const tpl = !p.brand?.style && cfg.template && (STYLES[cfg.template] || libraryKit(cfg.template)) ? cfg.template : null;
     if (tpl && ops.some(o => o.op === 'clip_ranges' || o.op === 'generate' || o.op === 'use_style' || o.op === 'design_style' || o.op === 'set_style'))
       ops = [{ op: 'use_style', id: tpl }, ...ops.filter(o => !['use_style', 'design_style', 'set_style'].includes(o.op))];
-    // quality control on the cut, before anything is built on it
-    if (qaOn() && !whole && ops.some(o => o.op === 'clip_ranges')) { try { ops = await qaCut(p, ops, text); } catch (e) { console.warn('cut QA failed', e.message); } }
+    // quality control on the cut, before anything is built on it; and never longer than a short, unless they asked
+    if (!whole) ops = fitCut(p, ops, text, ctx);
+    if (qaOn() && !whole && ops.some(o => o.op === 'clip_ranges')) { try { ops = fitCut(p, await qaCut(p, ops, text, maxOf(p, text, ctx)), text, ctx); } catch (e) { console.warn('cut QA failed', e.message); } }
     // second pass: a director plans the graphics for the cut the editor chose
     // (not for a cutaway style: there the footage does that job)
     const styled = ops.filter(o => o.op === 'use_style' || o.op === 'design_style').pop(), sid = styled && (styled.id || styled.base || styled.kit?.base);
@@ -1581,11 +1675,12 @@ Reply with: "reply" — one or two friendly sentences to the user describing wha
   const parsed = JSON.parse(txt);
   const ops = parsed.ops.map(o => { let a = {}; try { a = JSON.parse(o.args_json || '{}'); } catch {} return { ...a, op: o.op }; });
   bus.emit('ai', { step: 'edit', state: 'done', result: { ops } });
-  return { reply: parsed.reply, ops: keepBrand(p, ops) };
+  return { reply: parsed.reply, ops: fitCut(p, keepBrand(p, ops), text, ctx) };
 }
 
 export async function plan(p, text, ctx) {
   const local = () => {
+    if (ctx.short) return { ops: [...shortOps(p, ctx.short), { op: 'captions', on: true }], reply: `I cut the short “${ctx.short.title}” and put captions on it.` };
     const r = ctx.comments?.length ? commentsPlan(p, ctx.comments, ctx.typed) : localPlan(p, text, ctx), missing = leftOut(p, r.ops, text);
     return missing.length ? { ...r, ops: placeWhole(missing, r.ops) } : r;
   };
@@ -1604,7 +1699,7 @@ export async function plan(p, text, ctx) {
       });
       saveRun(run);
     };
-    try { const r = await claudePlan(p, text, ctx); r.engine = 'claude'; r.engineName = aiName(); done(r); return r; }
+    try { const r = (await chooseShort(p, text, ctx)) || await claudePlan(p, text, ctx); r.engine = 'claude'; r.engineName = aiName(); done(r); return r; }
     catch (e) {
       done(null, e.message);
       console.warn(e);

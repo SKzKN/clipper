@@ -116,6 +116,7 @@ export function mountVibe(root, { home, studio }) {
         ${m.thought ? `<div class="thought">${I.sparkle} Thought for ${m.thought}s${m.engine === 'claude' ? ' · ' + (m.engineName || 'Claude') : ''}${m.cost != null ? ` · ${fmtCredits(m.cost)} credit${m.cost === 1 ? '' : 's'}` : ''}</div>` : ''}
         ${m.warning ? `<p class="warn">${esc(m.warning)}</p>` : ''}
         <p>${md(m.text)}</p>
+        ${m.shorts ? m.shorts.list.map(s => `<div class="version" style="margin-top:8px;align-items:flex-start"><span class="vbadge">${s.n}</span><div style="flex:1;min-width:0"><b>${esc(s.title)}</b><div>${esc(s.why)}</div><div style="color:var(--dim)">${s.secs} s · from ${fmt(s.at)}</div></div><button class="btn sm" data-short="${i}:${s.n}">Make</button></div>`).join('') : ''}
         ${m.edits?.length ? `<details class="edits" ${i === p.chat.length - 1 ? 'open' : ''}><summary>${I.check} ${m.edits.length} edit${m.edits.length > 1 ? 's' : ''} ${I.chev}</summary><ul>${m.edits.map((e, k) => `<li style="animation-delay:${k * 70}ms"><span class="ck">${I.check}</span>${esc(e)}</li>`).join('')}</ul></details>` : ''}
         ${m.version ? `<div class="version"><span class="vbadge">v${v}</span><b>${esc(m.vlabel || 'Edit')}</b><div class="spacer"></div>${i === lastVersionIdx() ? '<span style="font-size:11.5px">Current</span>' : `<button class="btn sm" data-restore="${i}">Restore</button>`}</div>` : ''}
       </div>`;
@@ -127,7 +128,7 @@ export function mountVibe(root, { home, studio }) {
   const lastVersionIdx = () => { for (let i = p.chat.length - 1; i >= 0; i--) if (p.chat[i].version) return i; return -1; };
 
   // notes: the pinned comments go along (only from the composer; suggestion chips send just themselves)
-  async function doSend(text, attachments = [...pendingAtts], notes = false) {
+  async function doSend(text, attachments = [...pendingAtts], notes = false, pick = null) {
     text = text.trim();
     const sent = notes ? comments() : [], at = sent.map(moment), typed = text;
     if ((!text && !attachments.length && !sent.length) || busy) return;
@@ -142,7 +143,7 @@ export function mountVibe(root, { home, studio }) {
     renderMsgs(); live = liveProgress(p, { msgs, stage });
     engine.pause();
     const t0 = performance.now();
-    const ctx = { selected: mk ? mk.scene : selected, attachments, markup: mk, ...(sent.length ? { typed, comments: sent.map((c, i) => ({ text: c.text, ...at[i], ...(c.point ? { point: c.point, targets: c.targets, img: c.img } : {}) })) } : {}) };
+    const ctx = { selected: mk ? mk.scene : selected, attachments, markup: mk, ...(pick ? { pick } : {}), ...(sent.length ? { typed, comments: sent.map((c, i) => ({ text: c.text, ...at[i], ...(c.point ? { point: c.point, targets: c.targets, img: c.img } : {}) })) } : {}) };
     // let the AI hear the clips: wait for any transcription still running
     const listening = p.media.filter(m => txStatus(m.id)).map(m => m.id);
     if (listening.length) await awaitTranscripts(p, listening, t => live.step('listen', t));
@@ -176,7 +177,7 @@ export function mountVibe(root, { home, studio }) {
     const generated = res.ops.some(o => o.op === 'generate' || o.op === 'use_media');
     const helpedBefore = p.chat.some(m => m.role === 'assistant' && m.text === HELP);
     const reply = res.reply || (!log.length ? (helpedBefore ? HELP_SHORT : HELP) : generated ? GEN_INTROS[Math.floor(Math.random() * GEN_INTROS.length)] : INTROS[Math.floor(Math.random() * INTROS.length)]);
-    p.chat.push({ role: 'assistant', text: reply, edits: log, thought: Math.max(1, +thought), engine: res.engine, engineName: res.engineName, cost: res.charged, warning: res.warning, version: log.length ? snapshotOf(p) : null, vlabel: short(sent.length ? (sent.length > 1 ? `${sent.length} comments` : sent[0].text) : text), time: Date.now() });
+    p.chat.push({ role: 'assistant', text: reply, edits: log, thought: Math.max(1, +thought), engine: res.engine, engineName: res.engineName, cost: res.charged, warning: res.warning, version: log.length ? snapshotOf(p) : null, ...(res.shorts ? { shorts: res.shorts } : {}), vlabel: short(sent.length ? (sent.length > 1 ? `${sent.length} comments` : sent[0].text) : text), time: Date.now() });
     live.stop(); live = null;
     if (log.length) updateThumb();
     saveProject(p);
@@ -236,6 +237,12 @@ export function mountVibe(root, { home, studio }) {
   $('#selpill', root).onclick = e => { if (e.target.closest('[data-unsel]')) { selected = null; renderSel(); renderStrip(); renderBoard(); } };
 
   msgs.addEventListener('click', e => {
+    const mk = e.target.closest('[data-short]');
+    if (mk) {
+      const [i, n] = mk.dataset.short.split(':').map(Number), from = p.chat[i].shorts, s = from.list.find(x => x.n === n);
+      if (!mediaOf(p, from.media)?.shorts?.list.some(x => x.n === n && x.title === s.title)) return toast('That list is out of date. Ask for the shorts again.', 'error');
+      return doSend(`Make short ${n}: “${s.title}”`, [], false, { media: from.media, n });
+    }
     const r = e.target.closest('[data-restore]'); if (!r) return;
     const m = p.chat[+r.dataset.restore];
     commit('Restore version', pp => { restoreSnapshot(pp, m.version); });
@@ -591,11 +598,11 @@ export function mountVibe(root, { home, studio }) {
         const what = s.phase === 'download' ? `Loading the speech model${s.size ? ` · ${Math.round(s.loaded / 1e6)} of ${Math.round(s.size / 1e6)} MB` : ''} (first time only)` : s.phase === 'decode' ? 'Reading the audio…' : s.phase === 'warm' ? 'Starting the speech server…' : `Transcribing${s.total ? ` ${Math.round(s.done / s.total * 100)}%` : '…'}`;
         return `<div class="tx-row busy"><span class="tx-ic">${MIC}</span>${name}<span class="tx-what">${what}${how ? ` · ${how}` : ''}</span></div>`;
       }
-      if (t.status === 'error') return `<div class="tx-row err"><span class="tx-ic">!</span>${name}<span class="tx-what" title="${esc(t.message || '')}">Couldn’t transcribe${t.code === 'no_credits' ? ' (out of credits)' : ''}</span><button class="tx-btn" data-tx-retry="${m.id}">Retry</button></div>`;
+      if (t.status === 'error') return `<div class="tx-row err"><span class="tx-ic">!</span>${name}<span class="tx-what" title="${esc(t.message || '')}">Couldn’t transcribe${t.code === 'no_credits' ? ' (out of credits)' : t.code === 'busy' ? ': the server is busy' : ''}</span><button class="tx-btn" data-tx-retry="${m.id}">Retry</button></div>`;
       const ask = askLanguage(m);
       if (ask) return `<div class="tx-row err"><span class="tx-ic">?</span>${name}<span class="tx-what" title="The words Auto-detect heard don’t make sense in any one language.">Which language is spoken?${ask.guess ? ` ${ask.guess}?` : ''}</span><select class="tx-lang" data-tx-lang="${m.id}" title="Spoken language"><option value="" selected disabled>Choose…</option>${Object.entries(SPEECH_LANGS).map(([k, v]) => `<option value="${k}">${k === 'auto' ? 'Keep Auto-detect' : v}</option>`).join('')}</select></div>`;
       const langSel = `<select class="tx-lang" data-tx-lang="${m.id}" title="Spoken language: change it to transcribe again">${Object.entries(SPEECH_LANGS).map(([k, v]) => `<option value="${k}" ${k === (t.lang || 'auto') ? 'selected' : ''}>${v}</option>`).join('')}</select>`;
-      return `<div class="tx-row"><span class="tx-ic ok">${I.check}</span>${name}<span class="tx-what">${t.segments.length ? `${mmss(t.seconds || 0)} of speech` : 'No speech found'}${t.credits ? ` · ${fmtCredits(t.credits)} credits` : ''}</span>${langSel}${t.segments.length ? `<button class="tx-btn" data-tx-view="${m.id}">Text</button>` : ''}</div>`;
+      return `<div class="tx-row"><span class="tx-ic ok">${I.check}</span>${name}<span class="tx-what">${t.segments.length ? `${mmss(t.seconds || 0)} of speech` : 'No speech found'}${t.credits ? ` · ${fmtCredits(t.credits)} credits` : ''}${t.note === 'busy' ? ' · <span title="The Estonian speech server had no free machine, so the simpler model in your browser did it and may have misheard words.">rough version</span>' : ''}</span>${langSel}${t.note === 'busy' ? `<button class="tx-btn" data-tx-retry="${m.id}">Redo</button>` : ''}${t.segments.length ? `<button class="tx-btn" data-tx-view="${m.id}">Text</button>` : ''}</div>`;
     }).join('');
   }
   $('#tx', root).addEventListener('change', e => {

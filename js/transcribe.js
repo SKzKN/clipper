@@ -19,7 +19,7 @@ export const SPEECH_LANGS = {
 const DEEPSEEK_LANGS = new Set(['zh', 'yue', 'en', 'ja', 'ko', 'de', 'fr', 'es', 'pt', 'it', 'ru', 'ar', 'hi', 'id', 'vi', 'th', 'tr', 'ms', 'fil', 'pl', 'hu']);
 const WHISPER_MODEL = 'onnx-community/whisper-small';
 export const WHISPER_DOWNLOAD_MB = 250;
-const CREDITS_PER_MIN = 0.116 / 60 * 30 * 100; // list price × 30 margin (CREDIT_MARGIN), in credits; Estonian is priced the same
+const CREDITS_PER_MIN = 0.116 / 60 * 5 * 100; // list price × 5 margin (SPEECH_CREDIT_MARGIN), in credits; Estonian is priced the same
 const SR = 16000;
 
 export function engineFor(lang, seconds) {
@@ -79,6 +79,7 @@ export function transcribeMedia(p, m, lang = p.settings.speechLang || 'auto', su
       if (!blob) throw Object.assign(new Error('The file isn’t on this device yet.'), { code: 'missing' });
       if (blob.size > 1.5e9) throw new Error('This file is too large to transcribe in the browser (max 1.5 GB).');
       const audio = await decode16k(blob);
+      m.speech ||= voicedRuns(audio); // the cut needs it later: reading a long clip twice takes time and memory
       const segs = speechSegments(audio);
       st.engine = engineFor(lang, segs.reduce((n, s) => n + s.end - s.start, 0));
       st.phase = 'transcribe'; st.total = segs.length; emit(m.id);
@@ -86,7 +87,7 @@ export function transcribeMedia(p, m, lang = p.settings.speechLang || 'auto', su
       if (st.engine === 'deepseek') {
         let charged = 0;
         const hear = async s => {
-          const r = await transcribeAudio(wav16(audio.subarray(Math.floor(s.start * SR), Math.ceil(s.end * SR))));
+          const r = await patient(() => transcribeAudio(wav16(audio.subarray(Math.floor(s.start * SR), Math.ceil(s.end * SR)))));
           charged += r.credits?.charged || 0;
           if (r.text?.trim()) out.push({ start: s.start, end: s.end, text: r.text.trim() });
           st.done++; emit(m.id);
@@ -101,11 +102,13 @@ export function transcribeMedia(p, m, lang = p.settings.speechLang || 'auto', su
             return t;
           }
         }
-        await pool(segs.filter(s => !first.includes(s)), 3, hear);
+        await pool(segs.filter(s => !first.includes(s)), 5, hear);
         st.charged = charged;
       } else if (st.engine === 'taltech' && await estonian(audio, segs, out, st, m.id)) { /* done */ }
       else {
-        st.engine = 'whisper'; st.done = 0; emit(m.id);
+        const full = st.engine === 'taltech' && st.full; // no free machine for the Estonian model
+        st.engine = 'whisper'; st.phase = 'transcribe'; st.done = 0; emit(m.id);
+        if (full) st.note = 'busy';
         for (const s of segs) {
           const r = await whisper(audio.subarray(Math.floor(s.start * SR), Math.ceil(s.end * SR)), lang, st, m.id);
           if (r.chunks?.length) for (const c of r.chunks) out.push({ start: +(s.start + c.start).toFixed(2), end: +(s.start + (c.end ?? (s.end - s.start))).toFixed(2), text: c.text });
@@ -114,7 +117,7 @@ export function transcribeMedia(p, m, lang = p.settings.speechLang || 'auto', su
         }
       }
       out.sort((a, b) => a.start - b.start);
-      const t = { status: 'done', lang, engine: st.engine, segments: out, text: out.map(s => s.text).join(' '), seconds: +segs.reduce((n, s) => n + s.end - s.start, 0).toFixed(1), credits: st.charged ? +st.charged.toFixed(2) : 0, ...(sure ? { sure } : {}), at: Date.now() };
+      const t = { status: 'done', lang, engine: st.engine, segments: out, text: out.map(s => s.text).join(' '), seconds: +segs.reduce((n, s) => n + s.end - s.start, 0).toFixed(1), credits: st.charged ? +st.charged.toFixed(2) : 0, ...(st.note ? { note: st.note } : {}), ...(sure ? { sure } : {}), at: Date.now() };
       apply(p, m.id, t);
       return t;
     } catch (e) {
@@ -188,27 +191,41 @@ export function unpackWords(pack, words) {
   }
   return pack.parts.map(({ seg }, i) => ({ start: seg.start, end: seg.end, text: said[i].join(' ').trim() })).filter(s => s.text);
 }
-// → false when our server isn't set up, so the browser does it instead
+// → false when our server isn't set up or has no free machine, so the browser does it instead. The browser's small
+// model is slow and weak in Estonian: a clip with a lot of speech gets a clear "try again" rather than an hour of that.
+const BROWSER_MAX = 600;
 async function estonian(audio, segs, out, st, id) {
   const packs = packSpeech(audio, segs); let charged = 0;
   const send = async k => {
     for (let tries = 0; ; tries++) {
       try {
-        const r = await transcribeEstonian(wav16(k.audio));
+        const r = await patient(() => transcribeEstonian(wav16(k.audio)));
         charged += r.credits?.charged || 0; st.charged = charged;
         out.push(...unpackWords(k, r.words || []));
         st.phase = 'transcribe'; st.done += k.parts.length; emit(id);
         return;
-      } catch (e) { if (e.code !== 'warming' || tries >= 3) throw e; } // the server sleeps between clips and takes a moment to wake
+      } catch (e) { if (e.code !== 'warming' || tries >= (st.done ? 3 : 1)) throw e; } // the server sleeps between clips and takes a moment to wake
     }
   };
   if (!packs.length) return true;
   st.phase = 'warm'; emit(id);
-  try { await send(packs[0]); } catch (e) { if (e.code === 'not_ready') { st.phase = 'transcribe'; return false; } throw e; }
+  try { await send(packs[0]); } catch (e) { 
+    if (e.code === 'not_ready') { st.phase = 'transcribe'; return false; }
+    if (e.code !== 'warming') throw e;
+    if (segs.reduce((n, s) => n + s.end - s.start, 0) > BROWSER_MAX) throw Object.assign(new Error('Every Estonian speech server is busy right now. Nothing was charged. Press Retry in a few minutes.'), { code: 'busy' });
+    st.full = true; return false;
+  }
   await pool(packs.slice(1), 2, send);
   return true;
 }
 
+// A long clip is hundreds of requests: one that fails must not throw away all the others.
+async function patient(call) {
+  for (let tries = 0; ; tries++) {
+    try { return await call(); }
+    catch (e) { if (tries >= 3 || ['no_credits', 'not_ready', 'warming'].includes(e.code) || /log in/i.test(e.message)) throw e; await new Promise(r => setTimeout(r, 1500 * 2 ** tries)); }
+  }
+}
 async function pool(items, n, fn) {
   let i = 0, err = null;
   await Promise.all(Array.from({ length: Math.min(n, items.length) }, async () => {
@@ -218,7 +235,17 @@ async function pool(items, n, fn) {
 }
 
 // ---------------------------------------------------------------- audio
+// → mono, 16 kHz. Decoding straight to 16 kHz keeps an hour of sound at a third of the memory it takes at 48 kHz.
 async function decode16k(blob) {
+  try {
+    const b = await new OfflineAudioContext(1, 1, SR).decodeAudioData(await blob.arrayBuffer());
+    if (b.sampleRate === SR) {
+      const x = b.getChannelData(0), n = b.numberOfChannels;
+      for (let c = 1; c < n; c++) { const y = b.getChannelData(c); for (let i = 0; i < x.length; i++) x[i] += y[i]; }
+      if (n > 1) for (let i = 0; i < x.length; i++) x[i] /= n;
+      return x;
+    }
+  } catch (e) { console.warn('decoding at 16 kHz failed, trying the usual way', e.message); }
   const ac = new (window.AudioContext || window.webkitAudioContext)();
   let buf;
   try { buf = await ac.decodeAudioData(await blob.arrayBuffer()); }

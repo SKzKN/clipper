@@ -284,7 +284,7 @@ export function mountCreators(root) {
     ${headerHTML('youtube')}
     <header class="z-hero yt">
       <h1 class="z-h1">Turn your YouTube videos into Shorts</h1>
-      <p class="z-lead">Paste a link, add your copy of the video, then chat your way to a vertical Short with a hook, captions and music.</p>
+      <p class="z-lead">Paste a link, add your copy of the video, then chat your way to a vertical Short with a hook, captions and graphics.</p>
       <div class="z-box-wrap">
         <div class="z-glow" aria-hidden="true"></div>
 ${ytBoxHTML()}
@@ -295,7 +295,7 @@ ${ytBoxHTML()}
 
     <section class="z-wrap z-sec" style="padding-top:40px">
       <h2 class="z-h2">Your channel is already full of Shorts</h2>
-      <p class="z-sub">Every long video has moments worth posting. Turn each one into its own vertical Short, with the hook, captions and music done for you.</p>
+      <p class="z-sub">Every long video has moments worth posting. Turn each one into its own vertical Short, with the hook, captions and graphics done for you.</p>
       <div class="z-source z-num" aria-hidden="true">
         <div class="top"><span>your-video.mp4</span><span>14:32</span></div>
         <div class="bar"><i style="left:14%;width:10%;border-color:#FF4F8B;background:rgba(255,79,139,.36)"></i><i style="left:45%;width:9%;border-color:#FF8A3D;background:rgba(255,138,61,.36)"></i><i style="left:74%;width:11%;border-color:#5B8CFF;background:rgba(91,140,255,.36)"></i></div>
@@ -332,7 +332,7 @@ ${ytBoxHTML()}
         ['Hooks that stop the scroll', 'Every Short opens with a bold headline in the first second, so viewers know why to stay.'],
         ['Captions in your style', 'Bold pop, karaoke, minimal or neon, timed to the edit. Most people watch Shorts on mute.'],
         ['Vertical by default', 'Projects start in 9:16. Switch to 1:1 or 4:5 for feeds with a single message.'],
-        ['Music that fits', 'A music bed that matches the mood (chill, upbeat, epic, lo-fi) and ends with the cut.'],
+        ['Music when you want it', 'Ask for it and you get a music bed that matches the mood (chill, upbeat, epic, lo-fi) and ends with the cut.'],
         ['Every edit is a version', 'Try a bolder look without worry. Restore any earlier version in one click.'],
         ['Ready to post', 'Export an MP4 sized for Shorts, TikTok and Reels. No watermark on paid plans.'],
       ])}
@@ -436,7 +436,7 @@ export function mountEditors(root) {
       <h2 class="z-h2" style="margin-bottom:36px">Skip the busywork. Keep the craft.</h2>
       <div class="z-vs">
         <div class="old z-sweep" style="animation-delay:-9s"><h3>Plain editing</h3><ul><li>Scrub through every clip</li><li>Drag shots onto the timeline one by one</li><li>Hand-place every title and caption</li><li>Hunt for music and trim it to length</li><li>Re-cut for 9:16, 1:1 and 16:9</li></ul></div>
-        <div class="new z-flow"><h3>Vibe editing</h3><ul><li>Describe the edit in one sentence</li><li>Get a full timeline with titles, captions and music</li><li>Refine by chatting: “faster”, “warmer”, “swap shot 3”</li><li>Fine-tune frame by frame in Studio</li><li>Change aspect ratio with one prompt</li></ul></div>
+        <div class="new z-flow"><h3>Vibe editing</h3><ul><li>Describe the edit in one sentence</li><li>Get a full timeline with titles, captions and graphics</li><li>Refine by chatting: “faster”, “warmer”, “swap shot 3”</li><li>Fine-tune frame by frame in Studio</li><li>Change aspect ratio with one prompt</li></ul></div>
       </div>
     </section>
 
