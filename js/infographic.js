@@ -4,7 +4,7 @@
 import { clamp, lerp, easeOut, easeInOut } from './util.js';
 import { drawSketch } from './sketch.js';
 
-export const DRAW_TYPES = ['hub', 'flow', 'crowd', 'map', 'trend', 'compare', 'calendar', 'object', 'share', 'stack'];
+export const DRAW_TYPES = ['hub', 'flow', 'crowd', 'map', 'trend', 'compare', 'calendar', 'object', 'share', 'stack', 'timeline', 'rank', 'gauge', 'funnel', 'cycle', 'timer', 'ratio', 'venn', 'choice', 'chat'];
 
 // ---------------------------------------------------------------- icons (24 × 24, stroked)
 const ICONS = {
@@ -111,6 +111,23 @@ export function normalizeDraw(d) {
   if (d.type === 'object' && items.length === 2) return { type: 'flow', items }; // two bare parts are a step from one to the other
   if (d.type === 'object' && items.length === 1) return { type: 'object', icon: iconFor(items[0].label, d.icon || items[0].icon), label: items[0].label }; // one part needs no pointer
   if (d.type === 'object') { out.icon = iconFor(d.label, d.icon); out.label = str(d.label, 34); return out; }
+  if (d.type === 'timeline') return items.length >= 2 && items.every(x => x.value) ? out : null;
+  if (d.type === 'rank') return items.length >= 2 ? { ...out, items: items.slice(0, 5) } : null;
+  if (d.type === 'funnel') return items.length >= 3 ? { ...out, items: items.slice(0, 5) } : null;
+  if (d.type === 'cycle') return items.length >= 3 ? out : null;
+  if (centre && ['venn', 'choice', 'cycle'].includes(d.type)) { const t = String(d.center?.label ?? d.centre?.label ?? '').replace(/\*/g, '').trim(); centre.label = t.length > 50 ? t.slice(0, 50).replace(/\s+\S*$/, '') : t; } // the question or the overlap may be a short sentence
+  if (d.type === 'venn') return items.length >= 2 && centre?.label ? { ...out, items: items.slice(0, 3) } : null;
+  if (d.type === 'choice') return items.length >= 2 && centre ? { ...out, items: items.slice(0, 2) } : null;
+  if (d.type === 'gauge') { const n = num(d.value); Object.assign(out, { value: clamp(n ?? 0, 0, 100), label: str(d.label, 44), low: str(d.low, 18), high: str(d.high, 18), shown: str(d.shown, 10) }); return n != null ? out : null; }
+  if (d.type === 'timer') { out.value = str(d.value, 14); out.label = str(d.label, 44); return num(out.value) != null ? out : null; }
+  if (d.type === 'ratio') {
+    const m = String(d.value ?? '').match(/(\d+)\D+(\d+)/), a = m ? +m[1] : 0, n = m ? +m[2] : 0, hint = iconFor(d.label);
+    Object.assign(out, { value: str(d.value, 14), label: str(d.label, 44), icon: ICONS[d.icon] ? d.icon : hint === 'star' ? 'person' : hint, a, n }); return a >= 1 && a < n && n <= 20 ? out : null;
+  }
+  if (d.type === 'chat') { // messages are longer than labels; value = who sent it
+    const ms = (Array.isArray(d.items) ? d.items : []).map(q => (typeof q === 'string' ? { label: q } : q || {})).map(q => ({ label: str(q.label ?? q.text, 80), value: str(q.value ?? q.from ?? q.name, 16) })).filter(q => q.label).slice(0, 4);
+    return ms.length ? { type: 'chat', items: ms } : null;
+  }
   return null;
 }
 // A plain text list as a picture instead: connected steps, or parts around one idea.
@@ -137,6 +154,7 @@ const lumOf = h => { const [r, g, b] = hexRGB(h).map(v => (v /= 255) <= 0.03928 
 const con = (a, b) => { const x = lumOf(a), y = lumOf(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
 const alpha = (h, a) => { const [r, g, b] = hexRGB(h); return `rgba(${r},${g},${b},${a})`; };
 const onto = (T, fill) => [T.paper, T.ink, '#FFFFFF', '#111111'].sort((a, b) => con(b, fill) - con(a, fill))[0];
+const cardInk = T => (con(T.ink, T.card) >= 3 ? T.ink : onto(T, T.card));
 const pop = v => { const t = clamp(v, 0, 1); return t <= 0 ? 0 : t >= 1 ? 1 : 1 + 2.2 * (t - 1) ** 3 + 1.2 * (t - 1) ** 2; }; // lands with a small overshoot
 
 function shape(ctx, cx, cy, r, T) { ctx.beginPath(); if ((T.r || 0) > 2) ctx.arc(cx, cy, r, 0, 7); else ctx.rect(cx - r, cy - r, 2 * r, 2 * r); } // square-cornered themes get square badges
@@ -315,12 +333,176 @@ const PIC = {
       faded(ctx, v * 2 - 1, 12 * u, () => label(ctx, it.label, x + w + sk + 34 * u, y0 - i * gap + th * 0.4, b.x + b.w - x - w - sk - 34 * u, ls, T, { align: 'left', valign: 'middle' }));
     });
   },
+  // dates in order: a line runs through them, each date lands as it is said
+  timeline(ctx, b, q, T, u, lt, rv) {
+    const it = q.items, n = it.length, wide = n <= 4 && b.w >= b.h * 0.9, dr = 13 * u; // five or more dates stack, so their words stay large
+    const P = it.map((_, i) => (wide ? { x: b.x + (b.w * (i + 0.5)) / n, y: b.y + b.h * 0.5 } : { x: b.x + 34 * u, y: b.y + (b.h * (i + 0.5)) / n }));
+    const start = wide ? { x: b.x, y: P[0].y } : { x: P[0].x, y: b.y }, end = wide ? { x: b.x + b.w, y: P[0].y } : { x: P[0].x, y: b.y + b.h };
+    ctx.lineCap = 'round'; ctx.strokeStyle = alpha(T.ink, 0.16); ctx.lineWidth = 6 * u; ctx.beginPath(); ctx.moveTo(start.x, start.y); ctx.lineTo(end.x, end.y); ctx.stroke();
+    let head = start, last = -1; const seg = i => easeInOut(clamp(rv(i) * 1.6, 0, 1));
+    it.forEach((_, i) => { const g = seg(i); if (g <= 0) return; const a = i ? P[i - 1] : start; head = { x: lerp(a.x, P[i].x, g), y: lerp(a.y, P[i].y, g) }; if (g >= 1) last = i; });
+    ctx.strokeStyle = T.accent; ctx.lineWidth = 8 * u; ctx.beginPath(); ctx.moveTo(start.x, start.y); ctx.lineTo(head.x, head.y); ctx.stroke();
+    const slot = wide ? b.w / n : b.h / n, ys = wide ? Math.min(slot * 0.34, b.h * 0.17, 76 * u) : Math.min(slot * 0.42, 72 * u), ls = wide ? Math.max(20 * u, Math.min(slot * 0.16, 36 * u)) : Math.min(slot * 0.24, 38 * u);
+    it.forEach((x, i) => {
+      const v = clamp(rv(i) * 1.6 - 0.6, 0, 1); if (v <= 0) return; const p = P[i], k = pop(v), now = i === last && i === n - 1 ? 1 : i === last ? 0.6 : 0;
+      if (now) { const pl = (lt * 0.9) % 1; ctx.strokeStyle = alpha(T.accent, (1 - pl) * now); ctx.lineWidth = 4 * u; ctx.beginPath(); ctx.arc(p.x, p.y, dr * (1.4 + pl * 1.8), 0, 7); ctx.stroke(); }
+      ctx.fillStyle = T.accent; ctx.beginPath(); ctx.arc(p.x, p.y, dr * 1.25 * k, 0, 7); ctx.fill(); ctx.fillStyle = T.paper; ctx.beginPath(); ctx.arc(p.x, p.y, dr * 0.45 * k, 0, 7); ctx.fill();
+      if (wide) {
+        faded(ctx, v, 16 * u, () => { label(ctx, x.value, p.x, p.y - dr * 2.4 - ys * 1.1, slot * 0.96, ys, T, { lines: 1, font: T.serif, weight: T.hw, color: T.accent, upper: false }); label(ctx, x.label, p.x, p.y + dr * 2.4, slot * 0.94, ls, T, { lines: 3 }); });
+      } else faded(ctx, v, 16 * u, () => { const tx = p.x + dr * 3, w = b.x + b.w - tx; label(ctx, x.value, tx, p.y - ys * 1.02, w, ys, T, { lines: 1, align: 'left', font: T.serif, weight: T.hw, color: T.accent, upper: false }); label(ctx, x.label, tx, p.y + ys * 0.12, w, ls, T, { lines: 2, align: 'left' }); });
+    });
+  },
+  // a ranking as a podium: the first in the middle and highest, the others stepping down to the sides
+  rank(ctx, b, q, T, u, lt, rv) {
+    const it = q.items, n = it.length, left = [], right = []; for (let i = 1; i < n; i++) (i % 2 ? left.unshift(i) : right.push(i)); const order = [...left, 0, ...right];
+    const cw = b.w / n, w = cw * 0.82, ls = Math.max(22 * u, Math.min(cw * 0.15, 40 * u)), base = b.y + b.h - ls * 2.7, r = Math.min(w * 0.24, b.h * 0.1), hmax = base - b.y - r * 2.7, rad = Math.min((T.r || 0) * u, 18 * u);
+    ctx.strokeStyle = T.ink; ctx.lineWidth = 5 * u; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(b.x, base); ctx.lineTo(b.x + b.w, base); ctx.stroke();
+    order.forEach((k, s) => {
+      const v = clamp(rv(k), 0, 1); if (v <= 0) return; const x = b.x + cw * s + (cw - w) / 2, hot = k === 0, full = hmax * (1 - k * (0.62 / Math.max(1, n - 1))), h = full * pop(clamp(v * 1.3, 0, 1)), top = base - h, it0 = it[k];
+      ctx.fillStyle = hot ? T.accent : T.card; ctx.beginPath(); ctx.roundRect(x, top, w, h, [rad, rad, 0, 0]); ctx.fill(); if (!hot) { ctx.strokeStyle = T.ink; ctx.lineWidth = 4 * u; ctx.stroke(); }
+      const ink = hot ? onto(T, T.accent) : cardInk(T), z = Math.min(w * 0.5, full * 0.42, 150 * u);
+      if (h > z * 1.1) { ctx.font = `${T.hw} ${z}px ${T.serif}`; ctx.fillStyle = ink; ctx.textAlign = 'center'; ctx.textBaseline = 'top'; ctx.fillText(String(k + 1), x + w / 2, top + z * 0.22); ctx.textAlign = 'left'; }
+      if (it0.value && h > z * 2.1) label(ctx, it0.value, x + w / 2, top + z * 1.3, w * 0.9, Math.min(z * 0.34, 40 * u), T, { lines: 1, color: ink });
+      const bv = clamp(v * 1.6 - 0.6, 0, 1), by = top - r * 1.3 + Math.sin(lt * 1.5 + s) * 4 * u;
+      if (hot && bv >= 1) { ctx.save(); ctx.strokeStyle = alpha(T.accent, 0.6); ctx.lineWidth = 5 * u; for (let j = 0; j < 8; j++) { const a = lt * 0.6 + (j * Math.PI) / 4, r1 = r * 1.35, r2 = r * (1.6 + 0.12 * Math.sin(lt * 4 + j)); ctx.beginPath(); ctx.moveTo(x + w / 2 + Math.cos(a) * r1, by + Math.sin(a) * r1); ctx.lineTo(x + w / 2 + Math.cos(a) * r2, by + Math.sin(a) * r2); ctx.stroke(); } ctx.restore(); }
+      badge(ctx, it0.icon, x + w / 2, by, r, T, bv, hot, u);
+      faded(ctx, v, 12 * u, () => label(ctx, it0.label, x + w / 2, base + ls * 0.45, cw * 0.96, ls, T, { lines: 2 }));
+    });
+  },
+  // how much: a needle swings over a dial and settles on the level
+  gauge(ctx, b, q, T, u, lt) {
+    const ls = Math.min(42 * u, b.h * 0.075), sh = q.shown ? ls * 2.2 : 0, foot = (q.label ? ls * 2.5 : 0) + sh, R = Math.min(b.w * 0.4, (b.h - foot) * 0.8), th = R * 0.2, cx = b.x + b.w / 2, cy = b.y + (b.h - foot - R - th * 0.5) / 2 + R + th * 0.5;
+    const k = clamp((lt - 0.3) / 1.5, 0, 1), e = easeOut(k) + Math.sin(k * Math.PI * 3) * 0.06 * (1 - k) * (k > 0), val = (q.value / 100) * e, a = Math.PI + Math.PI * val;
+    ctx.lineCap = 'butt'; ctx.lineWidth = th; ctx.strokeStyle = alpha(T.ink, 0.12); ctx.beginPath(); ctx.arc(cx, cy, R, Math.PI, 2 * Math.PI); ctx.stroke();
+    if (val > 0) { ctx.strokeStyle = T.accent; ctx.beginPath(); ctx.arc(cx, cy, R, Math.PI, a); ctx.stroke(); }
+    ctx.strokeStyle = alpha(T.ink, 0.55); for (let i = 0; i <= 10; i++) { const t = Math.PI + (Math.PI * i) / 10, r1 = R + th * 0.65, r2 = R + th * (i % 5 ? 0.85 : 1.05); ctx.lineWidth = (i % 5 ? 3 : 5) * u; ctx.beginPath(); ctx.moveTo(cx + Math.cos(t) * r1, cy + Math.sin(t) * r1); ctx.lineTo(cx + Math.cos(t) * r2, cy + Math.sin(t) * r2); ctx.stroke(); }
+    ctx.strokeStyle = T.ink; ctx.lineWidth = 11 * u; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(cx - Math.cos(a) * th * 0.5, cy - Math.sin(a) * th * 0.5); ctx.lineTo(cx + Math.cos(a) * R * 0.84, cy + Math.sin(a) * R * 0.84); ctx.stroke();
+    ctx.fillStyle = T.ink; ctx.beginPath(); ctx.arc(cx, cy, th * 0.5, 0, 7); ctx.fill(); ctx.fillStyle = T.accent; ctx.beginPath(); ctx.arc(cx, cy, th * 0.2, 0, 7); ctx.fill();
+    const ends = [[q.low, cx - R], [q.high, cx + R]]; ends.forEach(([t, x]) => t && faded(ctx, (lt - 0.2) / 0.4, 8 * u, () => label(ctx, t, x, cy + th * 0.75, R * 0.8, ls * 0.75, T, { lines: 2, color: T.muted || T.ink })));
+    let y = cy + th * 0.75 + (q.low || q.high ? ls * 1.9 : ls * 0.4);
+    if (q.shown) { const s = 1 + 0.12 * Math.sin(clamp((lt - 1.8) / 0.3, 0, 1) * Math.PI); faded(ctx, (lt - 1.5) / 0.3, 0, () => { ctx.save(); ctx.translate(cx, y + ls); ctx.scale(s, s); label(ctx, q.shown, 0, -ls, b.w * 0.6, ls * 1.9, T, { lines: 1, font: T.serif, weight: T.hw, color: T.accent, upper: false }); ctx.restore(); }); y += sh; }
+    if (q.label) faded(ctx, (lt - 0.6) / 0.4, 12 * u, () => label(ctx, q.label, cx, y, b.w * 0.94, ls, T, { lines: 2 }));
+  },
+  // many at the top, few at the bottom: bands that narrow, with a trickle falling through
+  funnel(ctx, b, q, T, u, lt, rv) {
+    const it = q.items, n = it.length, gap = 8 * u, bh = (b.h - gap * (n - 1)) / n, cx = b.x + b.w / 2, wAt = y => lerp(b.w, b.w * 0.34, (y - b.y) / b.h), shown = it.map((_, i) => clamp(rv(i), 0, 1));
+    it.forEach((x, i) => {
+      const v = shown[i]; if (v <= 0) return; const y0 = b.y + i * (bh + gap), y1 = y0 + bh, s = 0.7 + 0.3 * easeOut(v), w0 = wAt(y0) * s, w1 = wAt(y1 + gap) * s, last = i === n - 1;
+      ctx.save(); ctx.globalAlpha *= clamp(v * 2, 0, 1); ctx.fillStyle = last ? T.accent : alpha(T.accent, 0.14 + (0.42 * i) / Math.max(1, n - 1)); ctx.beginPath(); ctx.moveTo(cx - w0 / 2, y0); ctx.lineTo(cx + w0 / 2, y0); ctx.lineTo(cx + w1 / 2, y1); ctx.lineTo(cx - w1 / 2, y1); ctx.closePath(); ctx.fill(); ctx.restore();
+    });
+    for (let j = 0; j < 22; j++) { const t = (lt * 0.3 + j / 22) % 1, y = b.y + t * b.h, stop = b.y + ((1 + (j % n)) * b.h) / n, band = Math.min(n - 1, ((y - b.y) / (bh + gap)) | 0); if (y > stop || shown[band] < 1) continue; ctx.fillStyle = alpha(T.ink, 0.28 * Math.min(1, (stop - y) / (20 * u))); ctx.beginPath(); ctx.arc(cx + Math.sin(j * 12.9898) * wAt(y) * 0.36, y, 6 * u, 0, 7); ctx.fill(); }
+    it.forEach((x, i) => faded(ctx, shown[i] * 1.6 - 0.4, 10 * u, () => {
+      const y0 = b.y + i * (bh + gap), room = wAt(y0 + bh) * 0.84, ink = i === n - 1 ? onto(T, T.accent) : T.ink, lab = T.upper ? x.label.toUpperCase() : x.label; let z = Math.min(bh * 0.4, 64 * u), zl = z * 0.6;
+      const width = () => { ctx.font = `${T.hw} ${z}px ${T.serif}`; const a = x.value ? ctx.measureText(x.value).width + z * 0.35 : 0; ctx.font = `700 ${zl}px ${T.sans}`; return a + ctx.measureText(lab).width; };
+      const k = Math.min(1, room / width()); z *= k; zl *= k; const tw = width(); let tx = cx - tw / 2; const ty = y0 + bh / 2; ctx.textBaseline = 'middle'; ctx.textAlign = 'left'; ctx.fillStyle = ink;
+      if (x.value) { ctx.font = `${T.hw} ${z}px ${T.serif}`; ctx.fillText(x.value, tx, ty); tx += ctx.measureText(x.value).width + z * 0.35; } ctx.font = `700 ${zl}px ${T.sans}`; ctx.fillText(lab, tx, ty + z * 0.04);
+    }));
+  },
+  // a loop: parts around a ring, arrows from each to the next, then one thing keeps going round
+  cycle(ctx, b, q, T, u, lt, rv) {
+    const it = q.items, n = it.length, ls = Math.max(22 * u, Math.min(36 * u, b.h * 0.065)), r = Math.min(b.w, b.h) * (n > 4 ? 0.085 : 0.1), cx = b.x + b.w / 2, cy = b.y + b.h / 2 - ls * 0.7, rx = b.w / 2 - Math.max(r * 1.2, b.w * 0.15), ry = (b.h - ls * 3) / 2 - r;
+    const A = i => -Math.PI / 2 + (i * 2 * Math.PI) / n, at = a => ({ x: cx + Math.cos(a) * rx, y: cy + Math.sin(a) * ry }), gapA = (r * 1.5) / ((rx + ry) / 2), closed = clamp((rv(n - 1) - 0.6) * 2.5, 0, 1);
+    ctx.font = `700 ${ls}px ${T.sans}`; const lw = Math.min(b.w * 0.34, rx * 1.1), boxes = it.map((x, i) => { const p = at(A(i)), ll = wrap(ctx, T.upper ? x.label.toUpperCase() : x.label, lw), w = Math.min(lw, Math.max(...ll.map(l => ctx.measureText(l).width))) / 2 + 12 * u; return [p.x - w, p.y + r * 0.8, p.x + w, p.y + r + ls * (0.6 + 1.25 * Math.min(2, ll.length))]; });
+    const hit = a => { const p = at(a); return boxes.some(q => p.x > q[0] && p.x < q[2] && p.y > q[1] && p.y < q[3]); }; // arrows keep clear of the words
+    for (let i = 0; i < n; i++) {
+      const v = i === n - 1 ? closed : clamp(rv(i + 1) * 1.6, 0, 1); if (v <= 0) continue; let a0 = A(i) + gapA, a2 = A(i + 1) - gapA; while (a0 < a2 - 0.12 && hit(a0)) a0 += 0.02; while (a2 > a0 + 0.12 && hit(a2 + 0.04)) a2 -= 0.02; const a1 = lerp(a0, a2, easeInOut(v));
+      ctx.strokeStyle = T.accent; ctx.lineWidth = 6 * u; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.beginPath(); for (let j = 0; j <= 24; j++) { const p = at(lerp(a0, a1, j / 24)); j ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); } ctx.stroke();
+      if (v > 0.9) { const p = at(a1), d = at(a1 - 0.02), ang = Math.atan2(p.y - d.y, p.x - d.x), s = 20 * u; ctx.fillStyle = T.accent; ctx.beginPath(); ctx.moveTo(p.x + Math.cos(ang) * s * 0.6, p.y + Math.sin(ang) * s * 0.6); ctx.lineTo(p.x + Math.cos(ang + 2.4) * s, p.y + Math.sin(ang + 2.4) * s); ctx.lineTo(p.x + Math.cos(ang - 2.4) * s, p.y + Math.sin(ang - 2.4) * s); ctx.closePath(); ctx.fill(); }
+    }
+    const turn = closed >= 1 ? (lt * 0.22) % 1 : -1; let hot = -1; it.forEach((_, i) => { if (rv(i) > 0) hot = i; }); if (turn >= 0) { hot = Math.floor(turn * n + 0.12) % n; const p = at(-Math.PI / 2 + turn * 2 * Math.PI); ctx.fillStyle = alpha(T.accent, 0.25); ctx.beginPath(); ctx.arc(p.x, p.y, 22 * u, 0, 7); ctx.fill(); ctx.fillStyle = T.accent; ctx.beginPath(); ctx.arc(p.x, p.y, 12 * u, 0, 7); ctx.fill(); }
+    if (q.center?.label) faded(ctx, (lt - 0.4) / 0.4, 10 * u, () => label(ctx, q.center.label, cx, cy, rx * 0.95, ls * 1.25, T, { valign: 'middle', lines: 2, font: T.serif, weight: T.hw, upper: false }));
+    it.forEach((x, i) => { const v = clamp(rv(i) * 1.6 - 0.6, 0, 1), p = at(A(i)); badge(ctx, x.icon, p.x, p.y, r, T, v, i === hot, u); faded(ctx, v, 12 * u, () => label(ctx, x.label, p.x, p.y + r + ls * 0.3, lw, ls, T, { lines: 2 })); });
+  },
+  // a length of time: a stopwatch sweeps once round while the figure counts up
+  timer(ctx, b, q, T, u, lt) {
+    const ls = Math.min(42 * u, b.h * 0.075), foot = q.label ? ls * 2.6 : 0, R = Math.min(b.w * 0.34, (b.h - foot) * 0.42), cx = b.x + b.w / 2, cy = b.y + (b.h - foot) / 2 + R * 0.12, k = easeInOut(clamp((lt - 0.3) / 1.6, 0, 1)), land = pop(clamp((lt - 1.9) / 0.4, 0, 1)), ink = cardInk(T);
+    ctx.fillStyle = T.ink; ctx.fillRect(cx - R * 0.13, cy - R * 1.27, R * 0.26, R * 0.13); ctx.fillRect(cx - R * 0.05, cy - R * 1.16, R * 0.1, R * 0.18);
+    ctx.save(); ctx.translate(cx, cy); ctx.rotate(Math.PI / 4); ctx.fillRect(-R * 0.05, -R * 1.12, R * 0.1, R * 0.14); ctx.restore();
+    ctx.fillStyle = T.card; ctx.strokeStyle = T.ink; ctx.lineWidth = 8 * u; ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.fill(); ctx.stroke();
+    for (let i = 0; i < 60; i++) { const a = (i / 60) * Math.PI * 2, big = i % 5 === 0, r1 = R * (big ? 0.8 : 0.85), r2 = R * 0.91; ctx.strokeStyle = alpha(ink, big ? 0.7 : 0.3); ctx.lineWidth = (big ? 4 : 2) * u; ctx.beginPath(); ctx.moveTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1); ctx.lineTo(cx + Math.cos(a) * r2, cy + Math.sin(a) * r2); ctx.stroke(); }
+    ctx.lineCap = 'butt'; ctx.lineWidth = R * 0.11; ctx.strokeStyle = alpha(T.accent, 0.15); ctx.beginPath(); ctx.arc(cx, cy, R * 0.66, 0, 7); ctx.stroke();
+    if (k > 0) { ctx.strokeStyle = T.accent; ctx.beginPath(); ctx.arc(cx, cy, R * 0.66, -Math.PI / 2, -Math.PI / 2 + k * Math.PI * 2); ctx.stroke(); }
+    const ha = -Math.PI / 2 + k * Math.PI * 2; ctx.strokeStyle = ink; ctx.lineWidth = 7 * u; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(ha) * R * 0.56, cy + Math.sin(ha) * R * 0.56); ctx.stroke(); ctx.fillStyle = T.accent; ctx.beginPath(); ctx.arc(cx, cy, 11 * u, 0, 7); ctx.fill();
+    if (land > 0) { const pl = clamp((lt - 1.9) / 0.9, 0, 1); ctx.strokeStyle = alpha(T.accent, 1 - pl); ctx.lineWidth = 6 * u; ctx.beginPath(); ctx.arc(cx, cy, R * (1.04 + pl * 0.25), 0, 7); ctx.stroke(); }
+    faded(ctx, (lt - 0.3) / 0.3, 0, () => { const z = R * 0.36, s = 1 + (land - 1) * 0.15 * (land > 0 && land < 1); ctx.save(); ctx.translate(cx, cy + R * 0.36); ctx.scale(s, s); const t = counted(q.value, k); ctx.font = `${T.hw} ${z}px ${T.serif}`; const w = ctx.measureText(q.value).width, f = Math.min(1, (R * 1.15) / w); ctx.fillStyle = T.card; ctx.fillRect((-w * f) / 2 - z * 0.15, -z * f * 0.62, w * f + z * 0.3, z * f * 1.2); label(ctx, t, 0, 0, R * 1.2, z * f, T, { valign: 'middle', lines: 1, font: T.serif, weight: T.hw, color: ink, upper: false }); ctx.restore(); });
+    if (q.label) faded(ctx, (lt - 0.6) / 0.4, 12 * u, () => label(ctx, q.label, cx, cy + R * 1.1 + ls * 0.4, b.w * 0.94, ls, T, { lines: 2 }));
+  },
+  // "1 in 5": a row of the same thing, and the ones that count light up
+  ratio(ctx, b, q, T, u, lt) {
+    const n = q.n, rows = n <= 7 ? 1 : 2, cols = Math.ceil(n / rows), ns = Math.min(b.h * 0.22, 150 * u), ls = Math.min(40 * u, b.h * 0.07);
+    faded(ctx, (lt - 0.15) / 0.35, 14 * u, () => label(ctx, q.value, b.x + b.w / 2, b.y, b.w * 0.94, ns, T, { lines: 1, font: T.serif, weight: T.hw, color: T.accent, upper: false }));
+    let y = b.y + ns * 1.12; if (q.label) { faded(ctx, (lt - 0.45) / 0.35, 10 * u, () => label(ctx, q.label, b.x + b.w / 2, y, b.w * 0.94, ls, T, { lines: 1 })); y += ls * 1.7; }
+    const cell = Math.min(b.w / cols, (b.y + b.h - y) / rows), r = cell * 0.38, x0 = b.x + (b.w - cell * cols) / 2, y0 = y + (b.y + b.h - y - cell * rows) / 2, all = 0.5 + n * 0.08, done = clamp((lt - all - 0.3 - q.a * 0.25) / 0.4, 0, 1);
+    for (let i = 0; i < n; i++) {
+      const c = i % cols, row = (i / cols) | 0, px = x0 + cell * (c + 0.5), py = y0 + cell * (row + 0.5) + Math.sin(lt * 2 + i * 0.8) * 3 * u, v = clamp((lt - 0.5 - i * 0.08) / 0.35, 0, 1), on = i < q.a ? clamp((lt - all - 0.2 - i * 0.25) / 0.4, 0, 1) : 0;
+      if (v <= 0) continue;
+      if (on > 0) badge(ctx, q.icon, px, py, r, T, on, true, u);
+      else { const k = pop(v); ctx.save(); ctx.globalAlpha *= 1 - 0.55 * done; ctx.translate(px, py); ctx.scale(k, k); drawIcon(ctx, q.icon, 0, 0, r * 1.6, T.ink, 1, 1.9); ctx.restore(); }
+    }
+  },
+  // two or three ideas as circles that slide together; where they meet is the point
+  venn(ctx, b, q, T, u, lt, rv) {
+    const it = q.items, n = it.length, ls = Math.max(22 * u, Math.min(38 * u, b.h * 0.07)), cx = b.x + b.w / 2, cy = b.y + b.h / 2;
+    const R = n === 3 ? Math.min(b.w / 3.2, b.h / 3.05) : Math.min(b.w * 0.3, b.h * 0.47), d = R * (n === 3 ? 0.62 : 0.58), angs = n === 3 ? [Math.PI * 7 / 6, Math.PI * 11 / 6, Math.PI / 2] : [Math.PI, 0];
+    const C = angs.map(a => ({ x: cx + Math.cos(a) * d, y: cy + Math.sin(a) * d * (n === 3 ? 1 : 0) + (n === 3 ? -R * 0.08 : 0), a }));
+    const at = (c, i) => { const v = clamp(rv(i), 0, 1), k = (1 - easeOut(v)) * R * 0.9; return { x: c.x + Math.cos(c.a) * k, y: c.y + Math.sin(c.a) * k, v }; }, P = C.map(at), circle = p => { ctx.beginPath(); ctx.arc(p.x, p.y, R, 0, 7); };
+    P.forEach(p => { if (p.v <= 0) return; ctx.save(); ctx.globalAlpha *= clamp(p.v * 2, 0, 1); circle(p); ctx.fillStyle = alpha(T.accent, 0.14); ctx.fill(); ctx.strokeStyle = T.ink; ctx.lineWidth = 5 * u; ctx.stroke(); ctx.restore(); });
+    const mv = clamp(rv(n) * 1.3, 0, 1);
+    if (mv > 0) { ctx.save(); P.slice(0, -1).forEach(p => { circle(p); ctx.clip(); }); circle(P[n - 1]); ctx.fillStyle = alpha(T.accent, mv); ctx.fill(); ctx.restore(); }
+    it.forEach((x, i) => faded(ctx, P[i].v * 1.6 - 0.6, 10 * u, () => { const c = C[i], k = n === 3 ? 0.5 : 0.48; label(ctx, x.label, c.x + Math.cos(c.a) * R * k, c.y + Math.sin(c.a) * R * k * (n === 3 ? 1 : 0), R * (n === 3 ? 0.9 : 0.8), ls, T, { valign: 'middle', lines: 3 }); }));
+    if (mv > 0) {
+      const mx = P.reduce((a, p) => a + p.x, 0) / n, my = P.reduce((a, p) => a + p.y, 0) / n, s = ls * 1.1, w = Math.min(R * 1.5, b.w * 0.5), h = label(ctx, q.center.label, 0, 0, w - s, s, T, { measure: true, lines: 2, weight: 800 }), k = pop(mv);
+      ctx.save(); ctx.translate(mx, my); ctx.scale(k, k); ctx.font = `800 ${s}px ${T.sans}`; const tw = Math.min(w, Math.max(...wrap(ctx, T.upper ? q.center.label.toUpperCase() : q.center.label, w - s).map(l => ctx.measureText(l).width)) + s);
+      ctx.fillStyle = T.ink; ctx.beginPath(); ctx.roundRect(-tw / 2, -h / 2 - s * 0.35, tw, h + s * 0.7, Math.min((T.r || 0) * u, h)); ctx.fill(); label(ctx, q.center.label, 0, 0, w - s, s, T, { valign: 'middle', lines: 2, weight: 800, color: onto(T, T.ink) }); ctx.restore();
+    }
+  },
+  // one situation, two ways out: the path forks and something keeps trying both
+  choice(ctx, b, q, T, u, lt, rv) {
+    const ls = Math.max(22 * u, Math.min(38 * u, b.h * 0.07)), r0 = Math.min(b.w, b.h) * 0.1, r = Math.min(b.w, b.h) * 0.11, cx = b.x + b.w / 2, top = { x: cx, y: b.y + r0 + 4 * u }, fork = { x: cx, y: b.y + b.h * 0.46 };
+    const ends = [0.2, 0.8].map(f => ({ x: b.x + b.w * f, y: b.y + b.h - ls * 2.8 - r })), stem = easeInOut(clamp((lt - 0.35) / 0.45, 0, 1));
+    const curve = (e, t) => ({ x: (1 - t) ** 2 * fork.x + 2 * t * (1 - t) * e.x + t * t * e.x, y: (1 - t) ** 2 * fork.y + 2 * t * (1 - t) * fork.y + t * t * e.y });
+    ctx.strokeStyle = T.accent; ctx.lineWidth = 8 * u; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(cx, top.y + r0); ctx.lineTo(cx, lerp(top.y + r0, fork.y, stem)); ctx.stroke();
+    const br = q.items.map((_, i) => easeInOut(clamp(rv(i) * 1.6, 0, 1)) * (stem >= 1));
+    q.items.forEach((_, i) => { if (br[i] <= 0) return; ctx.beginPath(); for (let j = 0; j <= 24; j++) { const p = curve(ends[i], (j / 24) * br[i]); j ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); } ctx.lineTo(curve(ends[i], br[i]).x, Math.min(curve(ends[i], br[i]).y, ends[i].y - r)); ctx.stroke(); });
+    if (stem >= 1) { const k = pop(clamp((lt - 0.8) / 0.3, 0, 1)); ctx.save(); ctx.translate(fork.x, fork.y); ctx.rotate(Math.PI / 4); ctx.scale(k, k); ctx.fillStyle = T.ink; ctx.fillRect(-14 * u, -14 * u, 28 * u, 28 * u); ctx.restore(); }
+    if (br.every(x => x >= 1)) { const t = (lt * 0.45) % 2, side = t < 1 ? 0 : 1, f = t % 1, p = f < 0.35 ? { x: cx, y: lerp(top.y + r0, fork.y, f / 0.35) } : curve(ends[side], (f - 0.35) / 0.65); ctx.fillStyle = alpha(T.accent, 0.25); ctx.beginPath(); ctx.arc(p.x, p.y, 22 * u, 0, 7); ctx.fill(); ctx.fillStyle = T.ink; ctx.beginPath(); ctx.arc(p.x, p.y, 11 * u, 0, 7); ctx.fill(); }
+    badge(ctx, q.center.icon, top.x, top.y, r0, T, clamp(lt / 0.5, 0, 1), true, u);
+    if (q.center.label) faded(ctx, (lt - 0.3) / 0.4, 10 * u, () => label(ctx, q.center.label, cx + r0 * 1.35, top.y, b.x + b.w - cx - r0 * 1.4, ls * 1.1, T, { align: 'left', valign: 'middle', lines: 3 }));
+    q.items.forEach((x, i) => { const v = clamp(rv(i) * 1.6 - 0.6, 0, 1), e = ends[i]; badge(ctx, x.icon, e.x, e.y + Math.sin(lt * 1.4 + i * 2) * 4 * u, r, T, v, false, u); faded(ctx, v, 12 * u, () => label(ctx, x.label, e.x, e.y + r + ls * 0.35, b.w * 0.42, ls, T, { lines: 2 })); });
+  },
+  // a few messages, as a phone shows them: the other side types, then the bubble pops in
+  chat(ctx, b, q, T, u, lt, rv) {
+    const it = q.items, fs = Math.max(26 * u, Math.min(46 * u, b.w * 0.05)), pad = fs * 0.75, maxW = b.w * 0.74, rad = (T.r || 0) > 2 ? fs * 1.1 : fs * 0.25, gap = fs * 0.75, ns = fs * 0.62, typeH = fs * 2.1;
+    let side = 0; const sides = it.map((x, i) => (i ? (side = x.value && it[i - 1].value && x.value === it[i - 1].value ? side : 1 - side) : 0));
+    ctx.font = `600 ${fs}px ${T.sans}`; const L = it.map(x => wrap(ctx, x.label, maxW - 2 * pad).slice(0, 4)), W = L.map(ls => Math.max(...ls.map(l => ctx.measureText(l).width)) + 2 * pad), named = it.map((x, i) => !!x.value && (!i || x.value !== it[i - 1].value)), H = L.map((ls, i) => ls.length * fs * 1.24 + pad * 1.3 + (named[i] ? ns * 1.6 : 0));
+    const st = it.map((_, i) => clamp(rv(i), 0, 1)), hOf = i => (st[i] < 0.45 ? typeH + (named[i] ? ns * 1.6 : 0) : H[i]), total = st.reduce((a, v, i) => a + (v > 0 ? hOf(i) + gap : 0), 0), last = H.reduce((a, h) => a + h + gap, -gap), top = b.y + Math.max(0, (b.h - last) / 2), off = Math.max(0, total - gap - (b.y + b.h - top)); // centred on how it ends
+    ctx.save(); ctx.beginPath(); ctx.rect(b.x - 10 * u, b.y, b.w + 20 * u, b.h); ctx.clip(); let y = top - off;
+    it.forEach((x, i) => {
+      const v = st[i]; if (v <= 0) return; const right = sides[i] === 1, fill = right ? T.accent : T.card, ink = right ? onto(T, T.accent) : cardInk(T), h = hOf(i);
+      ctx.save(); ctx.globalAlpha *= clamp((y + h - b.y) / h, 0, 1); // a message scrolling out at the top fades
+      let by = y; if (named[i]) { ctx.font = `700 ${ns}px ${T.sans}`; ctx.fillStyle = T.muted || T.ink; ctx.textBaseline = 'top'; ctx.textAlign = right ? 'right' : 'left'; ctx.fillText(T.upper ? x.value.toUpperCase() : x.value, right ? b.x + b.w - rad * 0.5 : b.x + rad * 0.5, y); ctx.textAlign = 'left'; by += ns * 1.6; }
+      if (v < 0.45) {
+        const w = fs * 3.6, bx = right ? b.x + b.w - w : b.x, k = pop(v / 0.15); ctx.save(); ctx.translate(bx + (right ? w : 0), by + typeH); ctx.scale(k, k); ctx.translate(-bx - (right ? w : 0), -by - typeH);
+        ctx.fillStyle = fill; ctx.beginPath(); ctx.roundRect(bx, by, w, typeH, Math.min(rad, typeH / 2)); ctx.fill(); if (!right) { ctx.strokeStyle = T.ink; ctx.lineWidth = 3 * u; ctx.stroke(); }
+        for (let j = 0; j < 3; j++) { ctx.fillStyle = alpha(ink === T.ink ? T.ink : ink, 0.4 + 0.6 * Math.max(0, Math.sin(lt * 9 - j * 0.9))); ctx.beginPath(); ctx.arc(bx + w * (0.3 + j * 0.2), by + typeH / 2 - Math.max(0, Math.sin(lt * 9 - j * 0.9)) * 5 * u, fs * 0.17, 0, 7); ctx.fill(); }
+        ctx.restore();
+      } else {
+        const w = W[i], bh = h - (named[i] ? ns * 1.6 : 0), bx = right ? b.x + b.w - w : b.x, k = pop((v - 0.45) / 0.3); ctx.save(); ctx.translate(bx + (right ? w : 0), by + bh); ctx.scale(k, k); ctx.translate(-bx - (right ? w : 0), -by - bh);
+        ctx.fillStyle = fill; ctx.beginPath(); ctx.roundRect(bx, by, w, bh, Math.min(rad, bh / 2)); ctx.fill(); const tx = right ? bx + w - rad * 0.3 : bx + rad * 0.3; ctx.beginPath(); ctx.moveTo(tx - fs * 0.4, by + bh - fs * 0.6); ctx.lineTo(right ? bx + w + fs * 0.35 : bx - fs * 0.35, by + bh + fs * 0.05); ctx.lineTo(tx + (right ? -fs * 0.9 : fs * 0.9), by + bh - fs * 0.1); ctx.fill();
+        if (!right) { ctx.strokeStyle = T.ink; ctx.lineWidth = 3 * u; ctx.beginPath(); ctx.roundRect(bx, by, w, bh, Math.min(rad, bh / 2)); ctx.stroke(); }
+        ctx.font = `600 ${fs}px ${T.sans}`; ctx.fillStyle = ink; ctx.textBaseline = 'top'; L[i].forEach((l, j) => ctx.fillText(l, bx + pad, by + pad * 0.65 + j * fs * 1.24)); ctx.restore();
+      }
+      ctx.restore(); y += h + gap;
+    });
+    ctx.restore();
+  },
 };
 
 // Draws the picture of a graphic into a box. reveal = seconds at which each part is said (else they follow one another).
 export function drawPicture(ctx, b, q, T, u, lt, d, reveal) {
   if (q?.type === 'sketch') return drawSketch(ctx, b, q, T, u, lt);
   const fn = PIC[q?.type]; if (!fn) return; const n = Math.max(1, (q.items || q.places || []).length), step = clamp((d - 2) / n, 0.22, 0.75);
-  const at = i => (Array.isArray(reveal) && reveal[i] != null ? reveal[i] : 0.35 + i * step), rv = i => clamp((lt - at(i)) / 0.55, 0, 1);
+  // a part after the named ones (the middle of a venn) comes after the last of them
+  const at = i => (Array.isArray(reveal) && reveal[i] != null ? reveal[i] : i >= n ? Math.max(0.35 + i * step, at(n - 1) + 0.7) : 0.35 + i * step), rv = i => clamp((lt - at(i)) / 0.55, 0, 1);
   ctx.save(); fn(ctx, b, q, T, u, lt, rv); ctx.restore();
 }
