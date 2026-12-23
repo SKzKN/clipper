@@ -34,6 +34,20 @@ const UNSUPPORTED = {
 };
 const NAMES = { et: 'Estonian or Finnish', fi: 'Estonian or Finnish', lv: 'Latvian', lt: 'Lithuanian', nl: 'Dutch', sv: 'Swedish', no: 'Norwegian' };
 
+const share = (texts, set) => { const x = texts.join(' ').toLowerCase().match(/[\p{L}']+/gu) || []; return { words: x.length, part: x.filter(y => set.has(y)).length / (x.length || 1) }; };
+// Is it worth letting the Estonian model listen? check: what checkSpeech said about the automatic text. The service's
+// nonsense for Estonian and for Finnish looks the same, so the browser's languages break the tie.
+export function maybeEstonian(check, langs = globalThis.navigator?.languages || []) {
+  const mine = langs.map(l => l.slice(0, 2)).find(l => l === 'et' || l === 'fi');
+  return !check.ok && mine !== 'fi' && (check.guess === NAMES.et || (!check.guess && mine === 'et'));
+}
+// Does what the Estonian model wrote read as Estonian? Over half-minute pieces of real speech: 22 to 45% of the words
+// are in the list, and at least 1.5 times as many as in the Finnish one.
+export function readsEstonian(texts) {
+  const et = share(texts, UNSUPPORTED.et), fi = share(texts, UNSUPPORTED.fi);
+  return et.words >= 8 && et.part >= 0.15 && et.part > fi.part * 1.25;
+}
+
 // texts: one string per phrase → { ok, why: 'mixed' | 'unknown' | 'unsupported', guess }
 export function checkSpeech(texts) {
   const seen = {}; let n = 0;
