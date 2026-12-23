@@ -52,8 +52,8 @@ const EARS = 2, BY = `${EARS} ${navigator.userAgent}`;
 const tryAgain = t => (t.status === 'none' && !t.checked) || (t.status === 'error' && t.code === 'sound' && t.by !== BY);
 export const needsTranscript = m => (m.type === 'video' || m.type === 'audio') && m.hasAudio !== false && (!m.transcript || tryAgain(m.transcript)) && !live.has(m.id);
 
-// A clip that has sound we could not turn into words → its media item, once: after `told`, the edit goes ahead without the words
-export const unheard = p => p.media.find(m => m.transcript?.status === 'error' && !m.transcript.told && !live.has(m.id)) || null;
+// Clips with sound we could not turn into words, unless the user chose to go on without them (transcript.skip, a button in the chat)
+export const unheard = p => p.media.filter(m => m.transcript?.status === 'error' && !m.transcript.skip && !live.has(m.id));
 
 // Start (or join) transcription of every clip in the project that has none yet.
 export function ensureTranscripts(p) { for (const m of p.media) if (needsTranscript(m)) transcribeMedia(p, m); }

@@ -4,7 +4,7 @@ import { S, commit, undo, redo, setClipLength, scenes, end, ASPECTS, STYLES, imp
 import { engine, collectHits } from './engine.js';
 import { plan, applyOps, HELP, HELP_SHORT, SUGGESTIONS, aiSettings, finalize, claudeMode, aiName } from './ai.js';
 import { creditsNow, onCredits, fmtCredits, user } from './cloud.js';
-import { ensureTranscripts, awaitTranscripts, txStatus, retranscribe, askLanguage, unheard, SPEECH_LANGS } from './transcribe.js';
+import { ensureTranscripts, awaitTranscripts, txStatus, retranscribe, transcribeMedia, askLanguage, unheard, SPEECH_LANGS } from './transcribe.js';
 import { I, openSettings, exportMenu } from './ui.js';
 import { liveProgress } from './progress.js';
 
@@ -118,6 +118,7 @@ export function mountVibe(root, { home, studio }) {
         ${m.warning ? `<p class="warn">${esc(m.warning)}</p>` : ''}
         <p>${md(m.text)}</p>
         ${m.shorts ? m.shorts.list.map(s => `<div class="version" style="margin-top:8px;align-items:flex-start"><span class="vbadge">${s.n}</span><div style="flex:1;min-width:0"><b>${esc(s.title)}</b><div>${esc(s.why)}</div><div style="color:var(--dim)">${s.secs} s · from ${fmt(s.at)}</div></div><button class="btn sm" data-short="${i}:${s.n}">Make</button></div>`).join('') : ''}
+        ${m.deaf && i === p.chat.length - 1 ? '<button class="btn sm" data-nowords style="margin-top:8px">Edit without the words</button>' : ''}
         ${m.edits?.length ? `<details class="edits" ${i === p.chat.length - 1 ? 'open' : ''}><summary>${I.check} ${m.edits.length} edit${m.edits.length > 1 ? 's' : ''} ${I.chev}</summary><ul>${m.edits.map((e, k) => `<li style="animation-delay:${k * 70}ms"><span class="ck">${I.check}</span>${esc(e)}</li>`).join('')}</ul></details>` : ''}
         ${m.version ? `<div class="version"><span class="vbadge">v${v}</span><b>${esc(m.vlabel || 'Edit')}</b><div class="spacer"></div>${i === lastVersionIdx() ? '<span style="font-size:11.5px">Current</span>' : `<button class="btn sm" data-restore="${i}">Restore</button>`}</div>` : ''}
       </div>`;
@@ -145,7 +146,9 @@ export function mountVibe(root, { home, studio }) {
     engine.pause();
     const t0 = performance.now();
     const ctx = { selected: mk ? mk.scene : selected, attachments, markup: mk, ...(pick ? { pick } : {}), ...(sent.length ? { typed, comments: sent.map((c, i) => ({ text: c.text, ...at[i], ...(c.point ? { point: c.point, targets: c.targets, img: c.img } : {}) })) } : {}) };
-    // let the AI hear the clips: wait for any transcription still running
+    // let the AI hear the clips: try again where the words are missing, and wait for any transcription still running
+    const deaf = () => claudeMode() === 'server' && !/^\s*(undo|redo)\b/i.test(text) && unheard(p).length > 0;
+    if (deaf()) unheard(p).forEach(m => transcribeMedia(p, m, m.transcript.lang));
     const listening = p.media.filter(m => txStatus(m.id)).map(m => m.id);
     if (listening.length) await awaitTranscripts(p, listening, t => live.step('listen', t));
     let res;
@@ -156,10 +159,10 @@ export function mountVibe(root, { home, studio }) {
       res = { ops: [], reply: `I couldn’t make out the speech in “${unclear.name}”, so I haven’t started and this edit cost nothing. Which language is it${g ? ` (it might be ${g})` : ''}? Choose it next to the clip, then send your request again: it’s still in the box.` };
       if (!sent.length) { input.value = typed; autosize(); }
       pendingAtts.push(...attachments); renderAtts();
-    } else if (claudeMode() === 'server' && unheard(p)) {
-      // the same when the words are missing altogether, or the AI makes up a video of its own; sent a second time, it goes ahead
-      const m = unheard(p), t = m.transcript; t.told = true;
-      res = { ops: [], reply: `I couldn’t get the words from “${m.name}”, so I haven’t started and this edit cost nothing. ${t.code === 'sound' ? 'This browser couldn’t open its sound: try the video in Chrome on a computer.' : `${t.message} Press Retry next to the clip.`} Your request is still in the box. Send it again if you want the edit without the words.` };
+    } else if (deaf()) {
+      // the same when the words are missing altogether, or the AI makes a video about nothing; only the button goes on without them
+      const m = unheard(p)[0], t = m.transcript;
+      res = { ops: [], deaf: true, reply: `I listened again but couldn’t get the words from “${m.name}”, so I haven’t started and this edit cost nothing. ${t.code === 'sound' ? 'This browser couldn’t open its sound. Reload the page and send it again, or open this project in Chrome on a computer.' : t.message} Your request is still in the box.` };
       if (!sent.length) { input.value = typed; autosize(); }
       pendingAtts.push(...attachments); renderAtts();
     } else try { res = await plan(p, text, ctx); } catch (e) { res = { ops: [], reply: 'Something went wrong: ' + e.message }; }
@@ -184,7 +187,7 @@ export function mountVibe(root, { home, studio }) {
     const generated = res.ops.some(o => o.op === 'generate' || o.op === 'use_media');
     const helpedBefore = p.chat.some(m => m.role === 'assistant' && m.text === HELP);
     const reply = res.reply || (!log.length ? (helpedBefore ? HELP_SHORT : HELP) : generated ? GEN_INTROS[Math.floor(Math.random() * GEN_INTROS.length)] : INTROS[Math.floor(Math.random() * INTROS.length)]);
-    p.chat.push({ role: 'assistant', text: reply, edits: log, thought: Math.max(1, +thought), engine: res.engine, engineName: res.engineName, cost: res.charged, warning: res.warning, version: log.length ? snapshotOf(p) : null, ...(res.shorts ? { shorts: res.shorts } : {}), vlabel: short(sent.length ? (sent.length > 1 ? `${sent.length} comments` : sent[0].text) : text), time: Date.now() });
+    p.chat.push({ role: 'assistant', text: reply, edits: log, thought: Math.max(1, +thought), engine: res.engine, engineName: res.engineName, cost: res.charged, warning: res.warning, version: log.length ? snapshotOf(p) : null, ...(res.shorts ? { shorts: res.shorts } : {}), ...(res.deaf ? { deaf: true } : {}), vlabel: short(sent.length ? (sent.length > 1 ? `${sent.length} comments` : sent[0].text) : text), time: Date.now() });
     live.stop(); live = null;
     if (log.length) updateThumb();
     saveProject(p);
@@ -260,6 +263,12 @@ export function mountVibe(root, { home, studio }) {
       const [i, n] = mk.dataset.short.split(':').map(Number), from = p.chat[i].shorts, s = from.list.find(x => x.n === n);
       if (!mediaOf(p, from.media)?.shorts?.list.some(x => x.n === n && x.title === s.title)) return toast('That list is out of date. Ask for the shorts again.', 'error');
       return doSend(`Make short ${n}: “${s.title}”`, [], false, { media: from.media, n });
+    }
+    if (e.target.closest('[data-nowords]')) {
+      if (busy) return;
+      unheard(p).forEach(m => { m.transcript.skip = true; });
+      if (!input.value.trim() && !comments().length) input.value = p.chat.filter(m => m.role === 'user').pop()?.text || '';
+      updSend(); return send.click();
     }
     const r = e.target.closest('[data-restore]'); if (!r) return;
     const m = p.chat[+r.dataset.restore];
