@@ -2,7 +2,7 @@
 import { LOGO_SVG, esc, fmt, toast, $, bus, clamp, modal } from './util.js';
 import { S, commit, undo, redo, setClipLength, scenes, end, ASPECTS, STYLES, importFile, saveProject, saveState, snapshotOf, restoreSnapshot, mediaOf, canvasSize } from './store.js';
 import { engine, collectHits } from './engine.js';
-import { plan, applyOps, HELP, HELP_SHORT, SUGGESTIONS, aiSettings, finalize, claudeMode, aiName } from './ai.js';
+import { plan, applyOps, HELP, HELP_SHORT, aiSettings, finalize, claudeMode, aiName } from './ai.js';
 import { creditsNow, onCredits, fmtCredits, user } from './cloud.js';
 import { ensureTranscripts, awaitTranscripts, txStatus, retranscribe, transcribeMedia, askLanguage, unheard, SPEECH_LANGS } from './transcribe.js';
 import { I, openSettings, exportMenu } from './ui.js';
@@ -45,7 +45,6 @@ export function mountVibe(root, { home, studio }) {
         <div class="chat-scroll" id="msgs"></div>
         <div class="composer-wrap">
           <div class="tx" id="tx"></div>
-          <div class="quick" id="quick"></div>
           <div class="composer" id="composer">
             <div class="cm-list" id="cmlist"></div>
             <div class="attach-list" id="atts"></div>
@@ -149,6 +148,7 @@ export function mountVibe(root, { home, studio }) {
     // let the AI hear the clips: try again where the words are missing, and wait for any transcription still running
     const deaf = () => claudeMode() === 'server' && !/^\s*(undo|redo)\b/i.test(text) && unheard(p).length > 0;
     if (deaf()) unheard(p).forEach(m => transcribeMedia(p, m, m.transcript.lang));
+    ensureTranscripts(p);
     const listening = p.media.filter(m => txStatus(m.id)).map(m => m.id);
     if (listening.length) await awaitTranscripts(p, listening, t => live.step('listen', t));
     let res;
@@ -206,23 +206,7 @@ export function mountVibe(root, { home, studio }) {
   input.addEventListener('input', () => { autosize(); updSend(); });
   input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); doSend(input.value, undefined, true); } });
   send.onclick = () => doSend(input.value, undefined, true);
-  // A finished video (footage with titles or graphics on it) gets small, safe suggestions that only fill the box;
-  // the "make me a video" ones would restyle or recut it in one click.
-  const finished = () => p.clips.some(c => c.type === 'video') && p.clips.some(c => c.type === 'title' || c.type === 'graphic');
-  const TWEAKS = [['Reword a title', 'Change the title "…" to "…"'], ['Fix a caption word', 'In the captions, "…" should be "…"'], ['Change a colour', 'Make the … colour …'], ['Bigger titles', 'Make the titles a bit bigger']];
-  let quickFor = null;
-  function renderQuick() {
-    const f = finished(); if (f === quickFor) return; quickFor = f;
-    $('#quick', root).innerHTML = f ? TWEAKS.map(([label, fill]) => `<button class="chip" data-fill="${esc(fill)}">${esc(label)}</button>`).join('')
-      : SUGGESTIONS.map(s => `<button class="chip" data-q="${esc(s)}">${esc(s)}</button>`).join('');
-  }
-  renderQuick();
-  $('#quick', root).onclick = e => {
-    const b = e.target.closest('[data-q],[data-fill]'); if (!b) return;
-    if (b.dataset.q) return doSend(b.dataset.q);
-    input.value = b.dataset.fill; autosize(); updSend(); input.focus();
-    const i = input.value.indexOf('…'); if (i >= 0) input.setSelectionRange(i, i + 1);
-  };
+  const finished = () => p.clips.some(c => c.type === 'video') && p.clips.some(c => c.type === 'title' || c.type === 'graphic'); // footage with titles or graphics on it
   function renderAtts() {
     $('#atts', root).innerHTML = (markup ? `<div class="attach markup-chip"><img src="${markup.img}"><span>${PEN} Scene ${markup.scene + 1}${markup.targets[0] ? ' · ' + KIND_LABEL[markup.targets[0].kind] : ''}</span><button data-rmmark title="Remove drawing">${I.x}</button></div>` : '') + pendingAtts.map(id => { const m = mediaOf(p, id); return m ? `<div class="attach">${m.thumb ? `<img src="${m.thumb}">` : `<div class="ph">${m.type === 'audio' ? '♪' : '▶'}</div>`}<span>${esc(m.name)}</span><button data-rm="${id}">${I.x}</button></div>` : ''; }).join('');
     updSend();
@@ -652,7 +636,7 @@ export function mountVibe(root, { home, studio }) {
   const SAVED = { saving: 'Saving…', saved: 'Auto-saved', failed: user() ? 'Not saved on this device' : 'Not saved' };
   const showSaved = () => { const s = $('#saved', root); if (s) s.textContent = SAVED[saveState(p)]; };
   const offSaved = bus.on('saved', ({ id }) => { if (id === p.id) showSaved(); });
-  const offChange = bus.on('change', () => { renderAll(); renderQuick(); showSaved(); });
+  const offChange = bus.on('change', () => { renderAll(); showSaved(); });
 
   const onKey = e => {
     if (e.target.closest('input,textarea,select')) return;

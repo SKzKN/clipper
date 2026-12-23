@@ -3,10 +3,11 @@
 //   • DeepSeek on the Zhorts server (signed in, language supported, enough credits),
 //   • TalTech's Estonian model on our own speech server (signed in, enough credits; see server/estonian-speech), or
 //   • Whisper running in this browser (free; used for the other languages DeepSeek doesn't support).
-// On "Auto-detect" a few phrases go first: if they don't read like a real language, we stop and ask (speech-check.js).
+// On "Auto-detect" a few phrases go first: if they don't read like a real language (speech-check.js), the Estonian model
+// listens to half a minute; if that reads as Estonian it does the rest, otherwise we stop and ask.
 // Results live on the media item as m.transcript = { status, lang, engine, segments:[{start,end,text}], text }.
 import { serverAIAvailable, transcribeAudio, transcribeEstonian, creditsNow } from './cloud.js';
-import { checkSpeech } from './speech-check.js';
+import { checkSpeech, maybeEstonian, readsEstonian } from './speech-check.js';
 import { openSound, hasSound } from './sound.js';
 import { S, mediaStore, mediaOf, commit, saveProject } from './store.js';
 import { bus } from './util.js';
@@ -56,7 +57,14 @@ export const needsTranscript = m => (m.type === 'video' || m.type === 'audio') &
 export const unheard = p => p.media.filter(m => m.transcript?.status === 'error' && !m.transcript.skip && !live.has(m.id));
 
 // Start (or join) transcription of every clip in the project that has none yet.
-export function ensureTranscripts(p) { for (const m of p.media) if (needsTranscript(m)) transcribeMedia(p, m); }
+// One that was heard on "Auto-detect" and may be Estonian gets the Estonian model, once.
+export function ensureTranscripts(p) {
+  for (const m of p.media) {
+    const ask = askLanguage(m);
+    if (needsTranscript(m)) transcribeMedia(p, m);
+    else if (ask && !m.transcript.tried && serverAIAvailable() && maybeEstonian(ask)) transcribeMedia(p, m, 'auto', false, true);
+  }
+}
 
 // Wait for the given media (e.g. just attached) to finish; progress via onProgress(text).
 export async function awaitTranscripts(p, ids, onProgress) {
@@ -77,7 +85,7 @@ function progressText(p, ids) {
   return 'Listening to your clip';
 }
 
-export function transcribeMedia(p, m, lang = p.settings.speechLang || 'auto', sure = false) {
+export function transcribeMedia(p, m, lang = p.settings.speechLang || 'auto', sure = false, guess = false) {
   if (live.has(m.id)) return live.get(m.id).promise;
   const st = { phase: 'decode', engine: null, done: 0, total: 0 };
   live.set(m.id, st); emit(m.id);
@@ -88,30 +96,42 @@ export function transcribeMedia(p, m, lang = p.settings.speechLang || 'auto', su
       if (blob.size > 1.5e9) throw new Error('This file is too large to transcribe in the browser (max 1.5 GB).');
       const audio = await decode16k(blob);
       m.speech ||= voicedRuns(audio); // the cut needs it later: reading a long clip twice takes time and memory
-      const segs = speechSegments(audio);
-      st.engine = engineFor(lang, segs.reduce((n, s) => n + s.end - s.start, 0));
+      const segs = speechSegments(audio), seconds = segs.reduce((n, s) => n + s.end - s.start, 0);
+      st.engine = engineFor(lang, seconds);
       st.phase = 'transcribe'; st.total = segs.length; emit(m.id);
-      const out = [];
-      if (st.engine === 'deepseek') {
+      let out = [], tried = false;
+      // → true when the Estonian model heard Estonian; it is asked for the first half minute before it does the rest
+      const asEstonian = async () => {
+        if (engineFor('et', seconds) !== 'taltech') return false;
+        const before = { engine: st.engine, charged: st.charged || 0 }, et = [];
+        Object.assign(st, { engine: 'taltech', charged: 0, done: 0 });
+        const good = texts => { if (readsEstonian(texts)) lang = 'et'; else tried = true; return lang === 'et'; };
+        const ok = await estonian(audio, segs, et, st, m.id, good).catch(e => { if (lang === 'et') throw e; console.warn('could not try Estonian', e.message); return false; });
+        st.charged += before.charged;
+        if (ok) out = et; else { st.engine = before.engine; st.full = false; }
+        return ok;
+      };
+      if (guess) {
+        if (!await asEstonian()) { if (tried && m.transcript) { m.transcript.tried = true; saveProject(p); } return m.transcript || null; }
+      } else if (st.engine === 'deepseek') {
         let charged = 0;
         const hear = async s => {
           const r = await patient(() => transcribeAudio(wav16(audio.subarray(Math.floor(s.start * SR), Math.ceil(s.end * SR)))));
           charged += r.credits?.charged || 0;
           if (r.text?.trim()) out.push({ start: s.start, end: s.end, text: r.text.trim() });
-          st.done++; emit(m.id);
+          st.done++; st.charged = charged; emit(m.id);
         };
         const first = lang === 'auto' && !sure ? probe(segs) : [];
-        if (first.length) {
-          await pool(first, 3, hear);
-          const c = checkSpeech(out.map(s => s.text));
-          if (!c.ok) {
-            const t = { status: 'ask', lang, engine: 'deepseek', guess: c.guess, segments: [], text: '', credits: +charged.toFixed(2), at: Date.now() };
-            apply(p, m.id, t);
-            return t;
-          }
+        let c = { ok: true };
+        const judge = () => { if (lang === 'auto' && !sure) c = checkSpeech(out.map(s => s.text)); };
+        if (first.length) { await pool(first, 3, hear); judge(); }
+        const early = !c.ok;
+        if (!early) { await pool(segs.filter(s => !first.includes(s)), 5, hear); judge(); }
+        if (!(maybeEstonian(c) && await asEstonian()) && early) {
+          const t = { status: 'ask', lang, engine: 'deepseek', guess: c.guess, segments: [], text: '', credits: +(st.charged || 0).toFixed(2), ...(tried ? { tried } : {}), at: Date.now() };
+          apply(p, m.id, t);
+          return t;
         }
-        await pool(segs.filter(s => !first.includes(s)), 5, hear);
-        st.charged = charged;
       } else if (st.engine === 'taltech' && await estonian(audio, segs, out, st, m.id)) { /* done */ }
       else {
         const full = st.engine === 'taltech' && st.full; // no free machine for the Estonian model
@@ -125,7 +145,7 @@ export function transcribeMedia(p, m, lang = p.settings.speechLang || 'auto', su
         }
       }
       out.sort((a, b) => a.start - b.start);
-      const t = { status: 'done', lang, engine: st.engine, segments: out, text: out.map(s => s.text).join(' '), seconds: +segs.reduce((n, s) => n + s.end - s.start, 0).toFixed(1), credits: st.charged ? +st.charged.toFixed(2) : 0, ...(st.note ? { note: st.note } : {}), ...(sure ? { sure } : {}), at: Date.now() };
+      const t = { status: 'done', lang, engine: st.engine, segments: out, text: out.map(s => s.text).join(' '), seconds: +seconds.toFixed(1), credits: st.charged ? +st.charged.toFixed(2) : 0, ...(st.note ? { note: st.note } : {}), ...(sure ? { sure } : {}), ...(tried ? { tried } : {}), at: Date.now() };
       apply(p, m.id, t);
       return t;
     } catch (e) {
@@ -202,7 +222,7 @@ export function unpackWords(pack, words) {
 // → false when our server isn't set up or has no free machine, so the browser does it instead. The browser's small
 // model is slow and weak in Estonian: a clip with a lot of speech gets a clear "try again" rather than an hour of that.
 const BROWSER_MAX = 600;
-async function estonian(audio, segs, out, st, id) {
+async function estonian(audio, segs, out, st, id, good) {
   const packs = packSpeech(audio, segs); let charged = 0;
   const send = async k => {
     for (let tries = 0; ; tries++) {
@@ -223,6 +243,7 @@ async function estonian(audio, segs, out, st, id) {
     if (segs.reduce((n, s) => n + s.end - s.start, 0) > BROWSER_MAX) throw Object.assign(new Error('Every Estonian speech server is busy right now. Nothing was charged. Press Retry in a few minutes.'), { code: 'busy' });
     st.full = true; return false;
   }
+  if (good && !good(out.map(s => s.text))) return false; // a first listen, to find out whether this is Estonian
   await pool(packs.slice(1), 2, send);
   return true;
 }

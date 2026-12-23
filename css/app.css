@@ -110,8 +110,6 @@ select.chip option { background: #1c1c1e; color: #eee; }
 .shimmer { background: linear-gradient(90deg, #6c6c74 0%, #fff 50%, #6c6c74 100%); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: shim 1.6s linear infinite; }
 @keyframes shim { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 .composer-wrap { padding: 10px 14px 14px; }
-.quick { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px; scrollbar-width: none; }
-.quick::-webkit-scrollbar { display: none; }
 .composer { background: var(--panel); border: 1px solid var(--line2); border-radius: 18px; padding: 10px 10px 8px 14px; transition: border-color .15s; }
 .composer:focus-within { border-color: #55555f; }
 .composer.drag { border-color: var(--pink); background: #23161c; }

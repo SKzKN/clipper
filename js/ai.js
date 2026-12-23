@@ -1792,9 +1792,5 @@ export async function plan(p, text, ctx) {
   return r;
 }
 
-export const SUGGESTIONS = [
-  'Make it faster', 'Cinematic style', 'Add karaoke captions', 'Teal & orange grade', 'Whip transitions', 'Make it 16:9', 'Upbeat music', 'Add a title "Day 1"',
-];
-
-export const HELP_SHORT = `I couldn't turn that into an edit. Try one of the suggestions above the box, or connect Claude in Settings for open-ended requests.`;
+export const HELP_SHORT = `I couldn't turn that into an edit. Try other words, like “make it faster” or “add captions”, or connect Claude in Settings for open-ended requests.`;
 export const HELP = `I couldn't map that to an edit yet. Try things like: “make a 20s short about sleep”, “scene 2 headline "Drink water"”, “faster”, “cinematic style”, “16:9”, “add captions”, “upbeat music”, “teal and orange grade”, “whip transitions”, “remove scene 3”, “add a title "Day 1"” — or connect Claude in Settings for open-ended requests.`;
