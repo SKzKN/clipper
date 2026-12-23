@@ -10,7 +10,8 @@
 //   PRO_MODELS          — comma-separated: the strong models behind Zhorts Pro and Max, which may also draw a video from
 //                         scratch (task "draw"); default below. They are allowed without being in OPENROUTER_MODELS.
 //   PRO_CREDIT_MARGIN   — for everything those models do, default 3
-//   PRO_MAX_OUTPUT      — their longest answer, in tokens, default 10000 (a request may last 150 seconds in all)
+//   PRO_MAX_OUTPUT      — their longest answer, in tokens, default 10000
+//   DRAW_MAX_OUTPUT     — the longest answer when they draw a video, default 16000 (what they think counts too)
 //   SPEECH_CREDIT_MARGIN — for transcribing, default 5 (js/transcribe.js estimates with the same number)
 //   DEEPSEEK_ASR_USD_PER_HOUR — speech-to-text price, default 0.116 (list price)
 //   RUNPOD_API_KEY, RUNPOD_ESTONIAN_ENDPOINT — Estonian speech to text on our own server (server/estonian-speech).
@@ -45,8 +46,11 @@ const MAX_OUTPUT = 6000;
 const PRO_MARGIN = Number(Deno.env.get('PRO_CREDIT_MARGIN') || 3);
 const PRO_MODELS = (Deno.env.get('PRO_MODELS') || 'openai/gpt-6.2-sol,anthropic/claude-sonnet-5.6,anthropic/claude-opus-5.6').split(',').map(x => x.trim()).filter(Boolean);
 const PRO_MAX_OUTPUT = Number(Deno.env.get('PRO_MAX_OUTPUT') || 10000);
-const DRAW_USUAL_OUTPUT = 5500, PRO_USUAL_OUTPUT = 2500; // tokens a drawing, and any other answer of a strong model, comes to as a rule
-const LONGEST = 135_000;        // ms one call to a model may take, so there is time left to settle the credits
+const DRAW_MAX_OUTPUT = Number(Deno.env.get('DRAW_MAX_OUTPUT') || 16000);
+const DRAW_USUAL_OUTPUT = 9000, PRO_USUAL_OUTPUT = 2500; // tokens a drawing, and any other answer of a strong model, comes to as a rule
+// ms one call to a model may take. Supabase ends a function after 400 s (on a paid plan), and a request that has sent nothing
+// back after 150 s: only a drawing, whose connection is kept open (see slowly), may take longer than that.
+const LONGEST = 135_000, LONGEST_DRAW = 240_000;
 
 // ---------------------------------------------------------------- API prices (USD per 1M tokens, peak)
 // DeepSeek halves these off-peak; peak = 01:00–04:00 and 06:00–10:00 UTC, Monday–Friday.
@@ -174,8 +178,9 @@ async function openrouter(model: string, system: string, messages: Msg[], task: 
   const gone = (e: Error): never => { console.error('openrouter gave no answer', model, e.name); throw Object.assign(new Error(e.name === 'TimeoutError' ? 'The model took too long. Try again.' : 'OpenRouter could not be reached. Try again.'), { status: 504, usage: total }); };
   // a drawing, and any edit by a strong model, takes long: there is no time for a second attempt, the app asks another model itself
   const long = task === 'draw' || (edit && PRO_MODELS.includes(model));
+  const room = task === 'draw' ? DRAW_MAX_OUTPUT : long ? PRO_MAX_OUTPUT : edit ? MAX_OUTPUT : DESCRIBE_OUTPUT; let cut = false;
   for (let attempt = 0; attempt < (edit && !long ? 2 : 1); attempt++) {
-    const body: Record<string, unknown> = { model, messages: chat, max_tokens: long ? PRO_MAX_OUTPUT : edit ? MAX_OUTPUT : DESCRIBE_OUTPUT, usage: { include: true } };
+    const body: Record<string, unknown> = { model, messages: chat, max_tokens: room, usage: { include: true } };
     if (edit) body.response_format = { type: 'json_object' };
     // keep the model's private reasoning from eating the whole output allowance (an empty answer is still billed)
     if (edit) body.reasoning = { effort: attempt ? 'low' : effort === 'high' ? 'medium' : 'low' };
@@ -183,7 +188,7 @@ async function openrouter(model: string, system: string, messages: Msg[], task: 
       method: 'POST',
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', 'X-Title': 'Zhorts' },
       body: JSON.stringify(body),
-      ...(long ? { signal: AbortSignal.timeout(LONGEST) } : {}),
+      ...(long ? { signal: AbortSignal.timeout(task === 'draw' ? LONGEST_DRAW : LONGEST) } : {}),
     }).catch(gone);
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
@@ -203,13 +208,16 @@ async function openrouter(model: string, system: string, messages: Msg[], task: 
       if (text.trim()) return { reply: '', ops: [], text: text.trim().slice(0, 4000), usage: { ...total, goodUSD: cost } };
       break;
     }
-    if (text.trim()) {
+    // Cut off in the middle: OpenRouter can hand that over as whole JSON, with half a drawing in it that does not run.
+    const why = data.choices?.[0]; cut = why?.finish_reason === 'length' || /length|max_tokens/i.test(why?.native_finish_reason || '') || output >= room;
+    if (cut) console.error('openrouter answer cut off', model, output, 'tokens, of them thought', u.completion_tokens_details?.reasoning_tokens);
+    else if (text.trim()) {
       // some models wrap the JSON in a code fence
       const cleaned = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/```$/, '');
       try { return { ...normalize(JSON.parse(cleaned)), usage: { ...total, goodUSD: cost } }; } catch { console.error('openrouter returned non-JSON', model, text.slice(0, 300)); }
     }
   }
-  throw Object.assign(new Error('The model returned an empty answer. Try again.'), { status: 502, usage: total });
+  throw Object.assign(new Error(cut ? 'The answer was too long and got cut off. Try again.' : 'The model returned an empty answer. Try again.'), { status: 502, usage: total });
 }
 
 // What to put on hold for one request before calling the API (the worst case; for a strong model what it usually comes to),
@@ -379,10 +387,10 @@ async function once(admin: Admin, userId: string, id: string | null, work: () =>
   const { error } = await mine().insert({ user_id: userId, id } as never);
   if (error && error.code !== '23505') { console.error('requests are not kept', error.message); return work(); } // no table yet: as before
   if (error) { // it is here already: wait for its answer
-    for (const until = Date.now() + LONGEST; Date.now() < until; await new Promise(r => setTimeout(r, 2000))) {
+    for (const until = Date.now() + LONGEST_DRAW; Date.now() < until; await new Promise(r => setTimeout(r, 2000))) {
       const { data } = await mine().select('status, answer, created_at').eq('user_id', userId).eq('id', id).maybeSingle() as { data: { status: number | null; answer: Record<string, unknown> | null; created_at: string } | null };
       if (data?.answer) return { status: data.status || 200, body: data.answer };
-      if (!data || Date.now() - Date.parse(data.created_at) > LONGEST + 20_000) return LOST; // whoever worked on it is gone
+      if (!data || Date.now() - Date.parse(data.created_at) > LONGEST_DRAW + 20_000) return LOST; // whoever worked on it is gone
     }
     return LOST;
   }
