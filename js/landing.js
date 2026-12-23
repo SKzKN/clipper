@@ -111,6 +111,7 @@ ${signedIn ? '' : '<div class="z-glow" aria-hidden="true"></div>'}
             <button class="zround" type="button" title="Attach clips, photos or audio" aria-label="Attach clips, photos or audio" data-attach>${I.plus}</button>
             <label class="zsel"><i class="ar" aria-hidden="true"></i><select id="aspect" aria-label="Aspect ratio">${Object.entries(ASPECTS).map(([k, a]) => `<option value="${k}">${k} ${a.label.split(' ')[0]}</option>`).join('')}</select></label>
             <label class="zsel"><select id="style" aria-label="Style"><option value="">Auto style</option>${Object.entries(STYLES).some(([, s]) => s.kit && !s.kit.library && !s.kit.brand) ? `<optgroup label="Client styles">${Object.entries(STYLES).filter(([, s]) => s.kit && !s.kit.library && !s.kit.brand).map(([k, s]) => `<option value="${k}">${s.name}</option>`).join('')}</optgroup>` : ''}<optgroup label="Style library">${LIBRARY.map(k => `<option value="${k.id}">${k.name}</option>`).join('')}</optgroup></select></label>
+            <button class="zsel own-btn" type="button" id="own" aria-pressed="false" title="Design a new style just for this video, from what is said in it. This uses some extra credits.">${I.sparkle}<span>Own style</span></button>
             ${brandPillHTML()}
             <button class="zsend" type="button" id="go" disabled title="Create" aria-label="Create">${I.up}</button>
           </div>
@@ -159,8 +160,13 @@ ${signedIn ? '' : '<div class="z-glow" aria-hidden="true"></div>'}
   const addFiles = list => { for (const f of list) if (/^(video|image|audio)\//.test(f.type)) files.push(f); renderAtts(); };
   $('[data-attach]', root).onclick = () => $('#file', root).click();
   $('#file', root).onchange = e => { addFiles(e.target.files); e.target.value = ''; };
+  // a style designed for this one video (ownStyle in js/ai.js) instead of one from the list
+  const ownBtn = $('#own', root), styleSel = $('#style', root);
+  const setOwn = on => { ownBtn.classList.toggle('on', on); ownBtn.setAttribute('aria-pressed', on); if (on) { styleSel.value = ''; if (picked) pick(null); } };
+  ownBtn.onclick = () => { setOwn(ownBtn.getAttribute('aria-pressed') !== 'true'); ta.focus(); };
+  styleSel.addEventListener('change', () => { if (styleSel.value) setOwn(false); });
   const pick = t => {
-    picked = t || null;
+    picked = t || null; if (picked) setOwn(false);
     if (picked) { const a = $('#aspect', root), s = $('#style', root); a.value = picked.aspect; a.dispatchEvent(new Event('change')); if ([...s.options].some(o => o.value === picked.style)) s.value = picked.style; }
     ta.placeholder = picked ? 'What should this one be about? Or send it as it is.' : 'Ask Zhorts to create a short about…';
     renderAtts();
@@ -180,6 +186,7 @@ ${signedIn ? '' : '<div class="z-glow" aria-hidden="true"></div>'}
     const st = opts.style || $('#style', root).value;
     if (st) p.settings.style = st;
     useBrand(p, pickedBrand(), st);
+    if (ownBtn.getAttribute('aria-pressed') === 'true' && !st) p.own = { on: true };
     go.disabled = true;
     if (picked && files.some(f => f.type.startsWith('video/'))) p.settings.template = picked.title;
     const ids = [];

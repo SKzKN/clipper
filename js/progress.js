@@ -8,6 +8,7 @@ const STEPS = {
   listen: ['Listening to your clips', 'Listened to your clips'],
   watch: ['Watching your clips', 'Watched your clips'],
   find: ['Looking for the best moments', 'Found the best moments'],
+  style: ['Designing a style for this video', 'Designed a style for this video'],
   edit: ['Planning your edit', 'Planned your edit'],
   cut: ['Checking the cut', 'Checked the cut'],
   ideas: ['Planning the graphics', 'Planned the graphics'],
@@ -15,7 +16,7 @@ const STEPS = {
   check: ['Checking every detail', 'Checked every detail'],
   apply: ['Putting it together', 'Put it together'],
 };
-const OF = { polish: 'listen', qa_transcript: 'listen', vision: 'watch', find: 'find', edit: 'edit', qa_cut: 'cut', director: 'ideas', qa_direction: 'ideas', graphics: 'build', qa: 'check' };
+const OF = { polish: 'listen', qa_transcript: 'listen', vision: 'watch', find: 'find', looks: 'style', edit: 'edit', qa_cut: 'cut', director: 'ideas', qa_direction: 'ideas', graphics: 'build', qa: 'check' };
 export const stepLabel = step => STEPS[OF[step] || step]?.[0];
 
 const NAMES = { generate: 'Script', clip_ranges: 'Cut', use_media: 'Clips', captions: 'Captions', keywords: 'Key words', music: 'Music', look: 'Look', color: 'Colour', transitions: 'Transitions', graphics: 'Graphics', cutaways: 'Cutaways', set_style: 'Style', use_style: 'Style', design_style: 'New style', add_title: 'Title', update_scene: 'Scene', add_scene: 'New scene', pacing: 'Pacing', set_duration: 'Length', set_aspect: 'Format', watermark: 'Logo', fix_caption: 'Caption fix', brand: 'Brand colour' };
@@ -34,6 +35,7 @@ function found(step, r) {
       ...(Array.isArray(gen?.scenes) ? { tiles: gen.scenes.map(s => plain(s?.headline).slice(0, 60)).filter(Boolean), text: true } : { tiles: names }),
     };
   }
+  if (step === 'looks') { const d = opOf(r, 'direction'); return d?.name ? { detail: plain(d.name).slice(0, 40), tiles: [plain(d.name).slice(0, 60)], text: true } : {}; }
   if (step === 'find') { const s = opOf(r, 'shorts')?.items; if (Array.isArray(s)) return { detail: count(s.length, 'short'), tiles: s.map(x => plain(x?.title).slice(0, 60)).filter(Boolean), text: true }; }
   if (step === 'director') { const b = opOf(r, 'direction')?.beats; if (Array.isArray(b)) { const t = b.map(x => itemText(x?.on_screen)).filter(Boolean); return { detail: count(b.length, 'idea'), tiles: t, text: true }; } }
   if (step === 'graphics') { const g = opOf(r, 'graphics')?.items; if (Array.isArray(g)) return { detail: count(g.length, 'graphic'), tiles: g.map(itemText).filter(Boolean), text: true, made: true }; }

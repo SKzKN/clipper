@@ -52,9 +52,10 @@ export function mountVibe(root, { home, studio }) {
             <textarea id="input" rows="2" placeholder="Ask Zhorts…"></textarea>
             <div class="bar">
               <button class="round" data-attach title="Attach clips, photos, audio">${I.plus}</button>
+              <button class="own-btn" type="button" id="own" aria-pressed="false">${I.sparkle}<span>Own style</span></button>
               <span id="selpill"></span>
               <div class="spacer"></div>
-              <span id="engine-tag" style="font-size:11.5px;color:var(--dim)"></span>
+              <span id="engine-tag" style="font-size:11.5px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0"></span>
               <button class="send" id="send" disabled>${I.up}</button>
             </div>
             <input type="file" id="file" multiple accept="video/*,image/*,audio/*" hidden>
@@ -181,7 +182,7 @@ export function mountVibe(root, { home, studio }) {
     live.stop(); live = null;
     if (log.length) updateThumb();
     saveProject(p);
-    renderMsgs(); renderAll();
+    renderMsgs(); renderAll(); renderSel();
     busy = false; updSend();
     if (generated) { engine.seek(0); engine.play(); }
     else if (log.length && selected != null) { const c = scenes(p)[selected]; if (c) engine.seek(c.start + Math.min(0.8, c.duration / 2)); }
@@ -226,13 +227,24 @@ export function mountVibe(root, { home, studio }) {
   $('[data-attach]', root).onclick = () => $('#file', root).click();
   $('#file', root).onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
   $('#atts', root).onclick = e => { if (e.target.closest('[data-rmmark]')) { markup = null; renderAtts(); renderSel(); return; } const b = e.target.closest('[data-rm]'); if (b) { pendingAtts.splice(pendingAtts.indexOf(b.dataset.rm), 1); renderAtts(); } };
+  // a style of its own for this video, designed from what is said in it (ownStyle in js/ai.js)
+  const ownBtn = $('#own', root);
+  const renderOwn = () => {
+    const on = !!p.own?.on; ownBtn.classList.toggle('on', on); ownBtn.setAttribute('aria-pressed', on);
+    ownBtn.title = !on ? 'Design a new style just for this video, from what is said in it' : p.own.made ? 'This video has its own style. Ask for “a new style” to get another one.' : 'On: your next request also designs a new style for this video. This uses some extra credits.';
+  };
+  ownBtn.onclick = () => {
+    p.own = { on: !p.own?.on }; saveProject(p); renderOwn(); renderSel(); input.focus();
+    if (p.own.on && claudeMode() == null) toast('Log in to have a style designed for this video.');
+  };
+  renderOwn();
   const comp = $('#composer', root);
   comp.addEventListener('dragover', e => { e.preventDefault(); comp.classList.add('drag'); });
   comp.addEventListener('dragleave', () => comp.classList.remove('drag'));
   comp.addEventListener('drop', e => { e.preventDefault(); comp.classList.remove('drag'); addFiles([...e.dataTransfer.files]); });
   function renderSel() {
     $('#selpill', root).innerHTML = selected != null && scenes(p)[selected] ? `<span class="selpill">${I.cursor} Scene ${selected + 1}<button data-unsel>${I.x}</button></span>` : '';
-    input.placeholder = comments().length ? 'Anything else? Or just send your comments.' : markup ? `What should change in the marked ${KIND_LABEL[markup.targets[0]?.kind] || 'area'}? e.g. “make this bigger”` : selected != null ? `Ask for a change to scene ${selected + 1}…` : 'Ask Zhorts…';
+    input.placeholder = comments().length ? 'Anything else? Or just send your comments.' : markup ? `What should change in the marked ${KIND_LABEL[markup.targets[0]?.kind] || 'area'}? e.g. “make this bigger”` : selected != null ? `Ask for a change to scene ${selected + 1}…` : p.own?.on && !p.own.made ? (p.media.length || p.clips.length ? 'What should I make? I’ll design a new style for it too.' : 'What is the video about? I’ll design a style for it.') : 'Ask Zhorts…';
   }
   $('#selpill', root).onclick = e => { if (e.target.closest('[data-unsel]')) { selected = null; renderSel(); renderStrip(); renderBoard(); } };
 
@@ -573,7 +585,7 @@ export function mountVibe(root, { home, studio }) {
   function renderAll() {
     engine.refresh();
     root.querySelectorAll('#aspects button').forEach(b => b.classList.toggle('on', b.dataset.a === p.settings.aspect));
-    renderEngineTag();
+    renderEngineTag(); renderOwn();
     if (document.activeElement !== pname) pname.value = p.name;
     renderStrip(); renderBoard(); renderNotes(); onTime(engine.t);
   }
