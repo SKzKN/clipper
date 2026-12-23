@@ -4,7 +4,7 @@ import { CAPTION_THEMES } from './captions.js';
 import { serverAIAvailable, invokeAI, abilities, creditsNow, refreshCredits } from './cloud.js';
 import { ensureSpeech, SPEECH_LANGS } from './transcribe.js';
 import { SHORT_MAX, isLong, wantedSeconds, wantsWhole, wantsSearch, wantsList, wantsOwnCut, wholeMoment, pickedShort, tightened, lasts, capRanges, wordTimes, wholeSentences, wholeTake, within, merged as mergeRanges, phrasesIn, findPrompt, findRequest, readShorts } from './shorts.js';
-import { EDITOR_MODELS, DEFAULT_EDITOR, routeFor, DESIGNERS, DRAW_CREDITS, DRAW_MOST } from './config.js';
+import { EDITOR_MODELS, DEFAULT_EDITOR, routeFor, pipelineOf, STRONG, DRAW_MOST } from './config.js';
 import { canvasSize, STYLES, LOOKS, MOODS, TRANSITIONS, CAPTION_STYLES, ASPECTS, makeClip, scenes, mainTrack, roleTrack, reflowMain, setClipLength, splitClip, end, timelineDuration, clipsOn, mediaOf, mediaURL, listKits, kitById, saveKit, registerKit, adoptStyle } from './store.js';
 import { LIBRARY, libraryKit, fromLibrary } from './style-library.js';
 import { transformAt } from './engine.js';
@@ -1090,6 +1090,9 @@ let sdkPromise;
 export const claudeMode = () => serverAIAvailable() ? 'server' : aiSettings.get().key ? 'browser' : null;
 const editorModel = () => EDITOR_MODELS.find(m => m.id === aiSettings.get().editor) || EDITOR_MODELS.find(m => m.id === DEFAULT_EDITOR);
 export const aiName = () => claudeMode() === 'server' ? editorModel().name : 'Claude';
+export const zhortsModel = () => pipelineOf(aiSettings.get().editor); // Zhorts Lite, Pro or Max
+export function setModel(id) { aiSettings.set({ ...aiSettings.get(), editor: id }); bus.emit('model', id); }
+let under = null; // why another model did what the chosen one should have done: 'off' (the server doesn't have it), 'credits' or 'failed'
 // the models a step goes to, in order (first choice, then fallbacks); settings may override one step for a comparison
 const route = step => { if (step.startsWith('qa')) return routeFor(aiSettings.get().editor, 'qa'); const s = aiSettings.get(), over = step === 'director' ? s.director : step === 'graphics' ? s.designer : step === 'vision' ? s.visionModel : null; return over && over !== 'off' ? [over === 'server' ? '' : over] : routeFor(s.editor, step); };
 
@@ -1171,10 +1174,14 @@ async function routed(step, ...args) {
 // Down its route: try each model in turn until one answers and passes `good`.
 async function viaRoute(step, body, note, good, models = route(step)) {
   let last = null, err = null;
+  if (models.some(m => STRONG.includes(m))) { const can = (await abilities()).draw || [], left = models.filter(m => !STRONG.includes(m) || can.includes(m)); if (left[0] !== models[0]) { under ||= 'off'; stepNote(step, 'the server does not have ' + models[0]); } models = left; }
   for (let i = 0; i < models.length; i++) {
     const b = { ...body }; delete b.model; if (models[i]) b.model = models[i];
-    try { last = await aiStep(step, b, note); err = null; if (!good || good(last)) return last; stepNote(step, 'nothing usable' + (i < models.length - 1 ? ', trying the next model' : '')); }
-    catch (e) { err = e; if (/credit|sign in|limit/i.test(e.message)) throw e; }
+    try { last = await aiStep(step, b, note); last.asked = models[i]; if (err && STRONG.includes(models[0])) under ||= 'failed'; err = null; if (!good || good(last)) return last; stepNote(step, 'nothing usable' + (i < models.length - 1 ? ', trying the next model' : '')); }
+    catch (e) {
+      err = e; const cheaper = e.code === 'no_credits' && STRONG.includes(models[i]) ? models.findIndex((m, k) => k > i && !STRONG.includes(m)) : -1;
+      if (cheaper > 0) { under = 'credits'; i = cheaper - 1; } else if (/credit|sign in|limit/i.test(e.message)) throw e;
+    }
   }
   if (!last && err) throw err;
   return last;
@@ -1397,38 +1404,43 @@ const spokenLang = p => { const langs = [...new Set(p.media.filter(m => m.transc
 // Drawn from scratch: a strong model writes the whole picture as code (js/designer.js). Returns what tellStory returns, or null
 // when that cannot be done now: an older server, not enough credits (ctx.own.poor says so), a long video. keep: draw a video
 // that was drawn before once more, for another cut, in the same look.
-const DREW = 'zhorts.drew'; // in this browser: who drew last, and what, so the next video is by somebody else and looks like nothing before
+const DREW = 'zhorts.drew'; // in this browser: what was drawn lately, so the next video looks like nothing before
 const drewLately = () => { try { return JSON.parse(localStorage.getItem(DREW)) || {}; } catch { return {}; } };
 const drawSpent = () => spentOn('draw') + spentOn('draw_look');
 const askToDraw = async (system, content, good, step, models) => {
   const r = await routed(step, { system, messages: [{ role: 'user', content }], effort: 'medium', task: 'draw' }, x => (x.ops || []).map(o => o.op).join(', ') || 'nothing', good, models);
-  return { reply: r?.reply || '', ops: r?.ops || [], model: r?.model };
+  return { reply: r?.reply || '', ops: r?.ops || [], model: r?.model, asked: r?.asked };
 };
+// The designers of the chosen Zhorts model that the server has, and what so many parts of a drawing take at most, as a rule.
+async function whoDraws() {
+  const can = (await abilities()).draw || [], m = zhortsModel(); if (can.length && !can.includes(m.draws[0].id)) under ||= 'failed';
+  return { designers: m.draws.filter(d => can.includes(d.id)).map(d => ({ ...d, looks: m.looks })), needs: parts => Math.ceil((parts * m.per10 * 1.25 + 10) / 5) * 5 };
+}
 async function drawStory(p, ops, text, ctx, keep = null) {
   if (claudeMode() !== 'server' || aiSettings.get().draw === false) return null;
-  const can = (await abilities()).draw || [], able = DESIGNERS.filter(d => can.includes(d.id)); if (!able.length) return null;
+  const { designers, needs } = await whoDraws(); if (!designers.length) return null;
   const q = cutCopy(p, ops), words = heardWords(q), secs = mainEnd(q); if (words.length < 6 || secs < 6 || secs > DRAW_MOST) return null;
-  const D = await import('./designer.js'), need = D.partsOf(words, secs).length * DRAW_CREDITS + 20, have = (creditsNow() || await refreshCredits())?.total;
+  const D = await import('./designer.js'), need = needs(D.partsOf(words, secs).length), have = (creditsNow() || await refreshCredits())?.total;
   if (have != null && have < need) { if (ctx.own) ctx.own.poor = { need, have: Math.floor(have) }; return null; }
-  const { brandText } = (await import('./look-ai.js')).PROMPTS, before = p.clips.filter(isDrawn).sort((a, b) => a.start - b.start)[0]?.graphic.draw, lately = drewLately(), last = keep ? null : lately.by;
-  const designers = keep && before ? [...able].sort((a, b) => (b.id === before.by) - (a.id === before.by)) : [...able].sort((a, b) => (a.id === last) - (b.id === last)), size = canvasSize(q);
+  const { brandText } = (await import('./look-ai.js')).PROMPTS, before = p.clips.filter(isDrawn).sort((a, b) => a.start - b.start)[0]?.graphic.draw, lately = drewLately(), size = canvasSize(q);
   const r = await D.drawVideo({
     words, secs, w: size.w, h: size.h, designers, request: [ctx.short?.request, ctx.short ? `a short called “${ctx.short.title}”` : text].filter(Boolean).join(' / '), language: spokenLang(p),
     seen: p.media.map(m => m.vision?.text).filter(Boolean).join(' ').slice(0, 600), palette: [...new Set(p.media.flatMap(m => m.palette || []))].slice(0, 6), brand: p.brand || null, brandText: p.brand ? brandText(p.brand) : '',
     had: keep ? [] : lately.had || [], keep: keep && before ? { name: kitOf(p)?.name || '', code: before.code } : null, ask: askToDraw, shotsOf: (times, w, h) => shotsOf(q, times, w, h), sheetOf, note: stepNote,
   });
   if (p.brand && !keep) r.kit.brand = p.brand.id;
-  if (!keep) try { localStorage.setItem(DREW, JSON.stringify({ by: designers[0].id, had: [`${r.plan.name}: ${r.plan.about}`.slice(0, 160), ...(lately.had || [])].slice(0, 5) })); } catch {}
-  if (RUN) RUN.direction = { idea: r.plan.about, way: 'drawn', beats: (r.plan.parts || []).map(x => ({ insight: x?.picture })), by: designers[0].name };
+  if (!keep) try { localStorage.setItem(DREW, JSON.stringify({ had: [`${r.plan.name}: ${r.plan.about}`.slice(0, 160), ...(lately.had || [])].slice(0, 5) })); } catch {}
+  if (RUN) RUN.direction = { idea: r.plan.about, way: 'drawn', beats: (r.plan.parts || []).map(x => ({ insight: x?.picture })), by: [...new Set(r.items.map(x => designers.find(d => d.id === x.draw.by)?.name))].join(', ') };
+  if (r.items.some(x => x.draw.by !== designers[0].id)) under ||= 'failed';
   return { op: { op: 'graphics', story: true, drawn: r.plan.name || 'Drawn from scratch', items: r.items, face: r.face }, kit: r.kit, say: r.say, missing: r.missing };
 }
-// What the client wants changed in a drawing goes back to the designer who made it: op redraw { ask, from, to } → op redrawn.
+// What the client wants changed in a drawing goes to the designer of the chosen model: op redraw { ask, from, to } → op redrawn.
 async function redraw(p, ops, text) {
   const asked = ops.filter(o => o.op === 'redraw'), rest = ops.filter(o => o.op !== 'redraw'), all = p.clips.filter(isDrawn).sort((a, b) => a.start - b.start); if (!asked.length || !all.length) return { ops: rest };
   const wishes = new Map(); for (const o of asked) { const a = +o.from, b = +o.to, near = o.from != null && isFinite(a) ? all.filter(c => c.start < (o.to != null && b > a ? b : a + 0.1) && end(c) > a) : all; for (const c of near) wishes.set(c, [...(wishes.get(c) || []), String(o.ask || text).slice(0, 600) + (near.length < all.length && o.from != null ? ` (at ${Math.max(0, a - c.start).toFixed(1)}${o.to != null && b > a ? ` to ${Math.max(0, b - c.start).toFixed(1)}` : ''} s of this part)` : '')]); }
-  const can = (await abilities()).draw || [], able = DESIGNERS.filter(d => can.includes(d.id)).map(d => d.id), need = wishes.size * DRAW_CREDITS, have = (creditsNow() || await refreshCredits())?.total;
+  const { designers, needs } = await whoDraws(), able = designers.map(d => d.id), need = needs(wishes.size), have = (creditsNow() || await refreshCredits())?.total;
   if (!able.length || !wishes.size) return { ops: rest, failed: true }; if (have != null && have < need) return { ops: rest, failed: true, poor: { need, have: Math.floor(have) } };
-  const D = await import('./designer.js'), before = drawSpent(), theme = kitTheme(kitOf(p) || normalizeKit(BARE)), done = await Promise.all([...wishes].map(([c, w]) => D.changeDrawing([c], [...new Set([...w, `In the client's own words: ${text}`])].join('\n'), { ask: askToDraw, theme, language: spokenLang(p), shotsOf: (times, a, b) => shotsOf(p, times, a, b), sheetOf, models: by => [...able].sort((x, y) => (y === by) - (x === by)) }).catch(e => { console.warn('changing a drawing failed', e.message); return { changed: [], say: '' }; })));
+  const D = await import('./designer.js'), before = drawSpent(), theme = kitTheme(kitOf(p) || normalizeKit(BARE)), done = await Promise.all([...wishes].map(([c, w]) => D.changeDrawing([c], [...new Set([...w, `In the client's own words: ${text}`])].join('\n'), { ask: askToDraw, theme, language: spokenLang(p), shotsOf: (times, a, b) => shotsOf(p, times, a, b), sheetOf, models: able }).catch(e => { console.warn('changing a drawing failed', e.message); return { changed: [], say: '' }; })));
   const items = done.flatMap(d => d.changed).map(([id, draw]) => ({ id, draw }));
   return { ops: items.length ? [...rest, { op: 'redrawn', items }] : rest, say: done.find(d => d.say)?.say || '', failed: !items.length, charged: drawSpent() - before };
 }
@@ -2031,11 +2043,16 @@ export async function plan(p, text, ctx) {
       });
       saveRun(run);
     };
-    let own = null;
+    let own = null; under = null;
     try {
       const offer = await chooseShort(p, text, ctx); if (!offer) own = wantsOwnStyle(p, text) && tells(p, text) && claudeMode() === 'server' ? { story: true, kit: normalizeKit(BARE), charged: 0 } : await ownStyle(p, text, ctx);
       if (own?.story) registerKit(own.kit);
-      const r = offer || wear(await claudePlan(own?.kit ? dressed(p, own.kit) : p, text, own?.kit ? { ...ctx, own } : ctx), own); r.engine = 'claude'; r.engineName = aiName(); done(r); return r; }
+      const r = offer || wear(await claudePlan(own?.kit ? dressed(p, own.kit) : p, text, own?.kit ? { ...ctx, own } : ctx), own); r.engine = 'claude'; r.engineName = aiName();
+      if (under) { // it is said when another model than the chosen one did the design
+        const lite = pipelineOf().name; if (under === 'off') r.engineName = lite;
+        r.warning = [r.warning, under === 'off' ? `${aiName()} isn’t available right now, so ${lite} made this.` : under === 'failed' ? `${aiName()} had trouble this time, so another model did part of the design.` : `There weren’t enough credits for ${aiName()}, so ${lite} did part of the design.`].filter(Boolean).join('\n');
+      }
+      done(r); return r; }
     catch (e) {
       done(null, e.message);
       console.warn(e);

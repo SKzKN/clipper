@@ -15,43 +15,44 @@ export const SERVER_AI_NAME = 'DeepSeek';
 // quality for its cost in our tests (see runs.html). A step lists its models in order: the first is used, the
 // next ones are fallbacks if it fails or returns nothing usable.
 //
-// Zhorts One, from the 13 Dec 2026 test on a 62 s talking-head clip (credits per run at the 10× margin of the time; now ×3):
+// All three share the small steps, from the 13 Dec 2026 test on a 62 s talking-head clip (credits per run at the 10× margin
+// of the time; now 30×). A dearer model did not do them better:
 //   polish   DeepSeek      0.2  restores sentences and names; nothing cheaper is needed for this
 //   vision   GPT-6 Luna    0.3  the only one that noticed the microphone; within 0.03 of the cheapest
 //   edit     DeepSeek      0.5  most reliable cutter; Luna barely cut (2.6), Gemma dropped the key line (3.7), Sol was as good at 34
-//   director GPT-6 Luna         writes the direction: the one idea, each beat, exact words, the hero moment
-//   graphics GPT-6 Luna    2.6  builds it; 6 graphics that build with the speech, against 3 from DeepSeek (0.4)
+// What makes them different is who designs what is seen, and who draws a video from scratch ("Own style", js/designer.js).
+// From the 23 Dec 2026 test of ten models on the same twelve seconds: Opus 5.6 best, Sonnet 5.6 second at a third of the
+// price, GPT-6.2 Sol the cleanest of the cheap ones (Muse Ember is cheaper still, but spoiled its own work when asked to repair it).
+const SOL = { id: 'openai/gpt-6.2-sol', name: 'GPT-6.2 Sol' }, SONNET = { id: 'anthropic/claude-sonnet-5.6', name: 'Claude Sonnet 5.6' }, OPUS = { id: 'anthropic/claude-opus-5.6', name: 'Claude Opus 5.6' };
+// Billed with a lower margin of their own (PRO_MODELS in supabase/functions/ai). Used only when the server says that it has them.
+export const STRONG = [SOL.id, SONNET.id, OPUS.id];
+const STEPS = {
+  polish: [''],
+  vision: ['openai/gpt-6-luna', 'qwen/qwen3-vl-30b-a3b-instruct'],
+  find: ['', 'openai/gpt-6-luna'],       // reads the whole of a long clip and picks the moments worth a short
+  edit: [''],
+  director: ['openai/gpt-6-luna', ''],   // creative director: writes the direction for the graphics, beat by beat
+  graphics: ['openai/gpt-6-luna', ''],   // designer: builds the graphics the director asked for
+  looks: ['openai/gpt-6-luna', ''],      // brand looks: directions and layouts (Luna also sees the brandbook pages)
+  story: ['openai/gpt-6-luna', ''],      // "Own style": sees frames of the cut, picks a way of telling and the moments to show
+  scenes: ['openai/gpt-6-luna', ''],     //   stages those moments with things that act them out
+  look_over: ['openai/gpt-6-luna'],      //   is shown the result and repairs it (needs a model that sees)
+  qa: ['', 'openai/gpt-6-luna'],         // quality control: a different model from the designer checks the result
+};
+const DESIGN = ['director', 'graphics', 'looks', 'story', 'scenes', 'look_over'];
+const designedBy = (...who) => ({ ...STEPS, ...Object.fromEntries(DESIGN.map(s => [s, [...who.map(m => m.id), ...STEPS[s]]])) });
+// short: credits for an ordinary short (Lite and Max measured on one of 40 s, Pro reckoned from its price) · per10: credits for ten
+// seconds drawn from scratch · draws: who draws, and who steps in · looks: always shown its own drawing once to improve it (0:
+// only when a program found faults in it)
 export const PIPELINES = [
-  {
-    id: 'zhorts-one', name: 'Zhorts One',
-    about: 'Each step goes to the model that does it best for the price.',
-    steps: {
-      polish: [''],
-      vision: ['openai/gpt-6-luna', 'qwen/qwen3-vl-30b-a3b-instruct'],
-      find: ['', 'openai/gpt-6-luna'],       // reads the whole of a long clip and picks the moments worth a short
-      edit: [''],
-      director: ['openai/gpt-6-luna', ''],   // creative director: writes the direction for the graphics, beat by beat
-      graphics: ['openai/gpt-6-luna', ''],   // designer: builds the graphics the director asked for
-      looks: ['openai/gpt-6-luna', ''],      // brand looks: directions and layouts (Luna also sees the brandbook pages)
-      story: ['openai/gpt-6-luna', ''],      // "Own style": sees frames of the cut, picks a way of telling and the moments to show
-      scenes: ['openai/gpt-6-luna', ''],     //   stages those moments with things that act them out
-      look_over: ['openai/gpt-6-luna'],      //   is shown the result and repairs it (needs a model that sees)
-      qa: ['', 'openai/gpt-6-luna'],         // quality control: a different model from the designer checks the result
-    },
-  },
+  { id: 'zhorts-lite', name: 'Zhorts Lite', about: 'Quick and low-cost.', short: 15, per10: 10, draws: [SOL, SONNET], looks: 0, steps: STEPS },
+  { id: 'zhorts-pro', name: 'Zhorts Pro', about: 'Stronger ideas and design.', short: 30, per10: 20, draws: [SONNET, SOL], looks: 0, steps: designedBy(SONNET) },
+  { id: 'zhorts-max', name: 'Zhorts Max', about: 'The best design Zhorts can make.', short: 60, per10: 50, draws: [OPUS, SONNET], looks: 1, steps: designedBy(OPUS, SONNET) },
 ];
-// Who draws a video from scratch in "Own style" (js/designer.js). They take turns, so two videos in a row do not come from the
-// same hand; the other one steps in when the first cannot. looks: always shown its own result once to improve it (0: only
-// when a program found faults in it). From the 23 Dec 2026 test of ten models on the same twelve seconds.
-export const DESIGNERS = [
-  { id: 'openai/gpt-6.2-sol', name: 'GPT-6.2 Sol', looks: 1 },
-  { id: 'anthropic/claude-sonnet-5.6', name: 'Claude Sonnet 5.6', looks: 0 },
-];
-export const DRAW_CREDITS = 25; // what one part of about ten seconds takes at most, as a rule
 export const DRAW_MOST = 95;    // seconds; a longer video is told with ready-made pieces (js/story.js)
 
 // What a client gets unless they choose otherwise.
-export const DEFAULT_EDITOR = 'zhorts-one';
+export const DEFAULT_EDITOR = 'zhorts-lite';
 // The model picker: pipelines first, then single models (one model plans the edit; the other steps follow the default pipeline).
 export const EDITOR_MODELS = [
   ...PIPELINES.map(p => ({ id: p.id, name: p.name, pipeline: true })),
@@ -63,12 +64,13 @@ export const EDITOR_MODELS = [
   { id: 'google/gemma-4-31b-it', name: 'Gemma 4 31B' },
   { id: 'meta-llama/llama-4-scout', name: 'Llama 4 Scout' },
 ];
+// The Zhorts model behind the chosen editor: its own, or for a single model (and an unknown one) the default.
+export const pipelineOf = editorId => PIPELINES.find(p => p.id === editorId) || PIPELINES.find(p => p.id === DEFAULT_EDITOR);
 // The models a step is sent to, in order, for the chosen editor ('' or unknown = the default).
 export function routeFor(editorId, step) {
-  const e = EDITOR_MODELS.find(m => m.id === editorId) || EDITOR_MODELS.find(m => m.id === DEFAULT_EDITOR);
-  const pl = PIPELINES.find(p => p.id === e.id) || PIPELINES.find(p => p.id === DEFAULT_EDITOR);
-  if (!e.pipeline && step === 'edit') return [e.model ?? e.id];
-  return pl.steps[step] || [''];
+  const e = EDITOR_MODELS.find(m => m.id === editorId);
+  if (e && !e.pipeline && step === 'edit') return [e.model ?? e.id];
+  return pipelineOf(editorId).steps[step] || [''];
 }
 
 // Turn on once the Google provider is configured in Supabase → Authentication → Providers.

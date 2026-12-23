@@ -7,9 +7,10 @@
 //   DEEPSEEK_API_KEY    — DeepSeek (default provider)
 //   DEEPSEEK_MODEL      — default "deepseek-flash"
 //   CREDIT_MARGIN       — default 30
-//   DRAW_CREDIT_MARGIN  — for drawing a video from scratch (task "draw"), default 3
-//   DRAW_MODELS         — comma-separated: who may draw (default below); each must be in OPENROUTER_MODELS too
-//   DRAW_MAX_OUTPUT     — the longest drawing, in tokens, default 10000 (a request may last 150 seconds in all)
+//   PRO_MODELS          — comma-separated: the strong models behind Zhorts Pro and Max, which may also draw a video from
+//                         scratch (task "draw"); default below. They are allowed without being in OPENROUTER_MODELS.
+//   PRO_CREDIT_MARGIN   — for everything those models do, default 3
+//   PRO_MAX_OUTPUT      — their longest answer, in tokens, default 10000 (a request may last 150 seconds in all)
 //   SPEECH_CREDIT_MARGIN — for transcribing, default 5 (js/transcribe.js estimates with the same number)
 //   DEEPSEEK_ASR_USD_PER_HOUR — speech-to-text price, default 0.116 (list price)
 //   RUNPOD_API_KEY, RUNPOD_ESTONIAN_ENDPOINT — Estonian speech to text on our own server (server/estonian-speech).
@@ -40,11 +41,11 @@ const DEEPSEEK_MODEL = Deno.env.get('DEEPSEEK_MODEL') || 'deepseek-flash';
 const MARGIN = Number(Deno.env.get('CREDIT_MARGIN') || 30);
 const CREDITS_PER_USD = 100; // 1 credit = $0.01 charged to the user
 const MAX_OUTPUT = 6000;
-// Drawing a whole video as code takes a strong model and long answers, so it has a margin of its own.
-const DRAW_MARGIN = Number(Deno.env.get('DRAW_CREDIT_MARGIN') || 3);
-const DRAW_MODELS = (Deno.env.get('DRAW_MODELS') || 'openai/gpt-6.2-sol,anthropic/claude-sonnet-5.6').split(',').map(x => x.trim()).filter(Boolean);
-const DRAW_MAX_OUTPUT = Number(Deno.env.get('DRAW_MAX_OUTPUT') || 10000);
-const DRAW_USUAL_OUTPUT = 5500; // what is put on hold for it
+// The strong models cost 20 to 100 times what the others do, so they have a margin of their own.
+const PRO_MARGIN = Number(Deno.env.get('PRO_CREDIT_MARGIN') || 3);
+const PRO_MODELS = (Deno.env.get('PRO_MODELS') || 'openai/gpt-6.2-sol,anthropic/claude-sonnet-5.6,anthropic/claude-opus-5.6').split(',').map(x => x.trim()).filter(Boolean);
+const PRO_MAX_OUTPUT = Number(Deno.env.get('PRO_MAX_OUTPUT') || 10000);
+const DRAW_USUAL_OUTPUT = 5500, PRO_USUAL_OUTPUT = 2500; // tokens a drawing, and any other answer of a strong model, comes to as a rule
 const LONGEST = 135_000;        // ms one call to a model may take, so there is time left to settle the credits
 
 // ---------------------------------------------------------------- API prices (USD per 1M tokens, peak)
@@ -140,7 +141,7 @@ async function deepseek(system: string, messages: Msg[], think = false): Promise
 // ---------------------------------------------------------------- OpenRouter (one key, many models)
 // A request may name a model from the allowlist: another editor (e.g. GPT) or a vision model that looks at frames.
 // OpenRouter reports what each call cost (usage.cost, USD); that is what gets billed.
-const OPENROUTER_MODELS = (Deno.env.get('OPENROUTER_MODELS') || 'openai/gpt-6-luna,openai/gpt-6-sol,openai/gpt-5.4,qwen/qwen3-vl-30b-a3b-instruct,qwen/qwen3-vl-235b-a22b-instruct,qwen/qwen4-35b-a3b,google/gemma-4-31b-it,meta-llama/llama-4-scout').split(',').map(x => x.trim()).filter(Boolean);
+const OPENROUTER_MODELS = (Deno.env.get('OPENROUTER_MODELS') || 'openai/gpt-6-luna,openai/gpt-6-sol,openai/gpt-5.4,qwen/qwen3-vl-30b-a3b-instruct,qwen/qwen3-vl-235b-a22b-instruct,qwen/qwen4-35b-a3b,google/gemma-4-31b-it,meta-llama/llama-4-scout').split(',').map(x => x.trim()).filter(Boolean).concat(PRO_MODELS);
 const FALLBACK_RATE = { in: 5, out: 30 }; // USD per 1M tokens, used only when a price can't be looked up
 let priceCache: { at: number; map: Record<string, { in: number; out: number }> } | null = null;
 async function openrouterRate(model: string) {
@@ -171,9 +172,10 @@ async function openrouter(model: string, system: string, messages: Msg[], task: 
   const rate = await openrouterRate(model);
   const total: Usage = { model, input: 0, cached: 0, output: 0, costUSD: 0, goodUSD: 0 };
   const gone = (e: Error): never => { console.error('openrouter gave no answer', model, e.name); throw Object.assign(new Error(e.name === 'TimeoutError' ? 'The model took too long. Try again.' : 'OpenRouter could not be reached. Try again.'), { status: 504, usage: total }); };
-  const draw = task === 'draw'; // long, so there is no time for a second attempt: the app asks another model itself
-  for (let attempt = 0; attempt < (edit && !draw ? 2 : 1); attempt++) {
-    const body: Record<string, unknown> = { model, messages: chat, max_tokens: draw ? DRAW_MAX_OUTPUT : edit ? MAX_OUTPUT : DESCRIBE_OUTPUT, usage: { include: true } };
+  // a drawing, and any edit by a strong model, takes long: there is no time for a second attempt, the app asks another model itself
+  const long = task === 'draw' || (edit && PRO_MODELS.includes(model));
+  for (let attempt = 0; attempt < (edit && !long ? 2 : 1); attempt++) {
+    const body: Record<string, unknown> = { model, messages: chat, max_tokens: long ? PRO_MAX_OUTPUT : edit ? MAX_OUTPUT : DESCRIBE_OUTPUT, usage: { include: true } };
     if (edit) body.response_format = { type: 'json_object' };
     // keep the model's private reasoning from eating the whole output allowance (an empty answer is still billed)
     if (edit) body.reasoning = { effort: attempt ? 'low' : effort === 'high' ? 'medium' : 'low' };
@@ -181,7 +183,7 @@ async function openrouter(model: string, system: string, messages: Msg[], task: 
       method: 'POST',
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', 'X-Title': 'Zhorts' },
       body: JSON.stringify(body),
-      ...(draw ? { signal: AbortSignal.timeout(LONGEST) } : {}),
+      ...(long ? { signal: AbortSignal.timeout(LONGEST) } : {}),
     }).catch(gone);
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
@@ -210,21 +212,26 @@ async function openrouter(model: string, system: string, messages: Msg[], task: 
   throw Object.assign(new Error('The model returned an empty answer. Try again.'), { status: 502, usage: total });
 }
 
-// Worst case for one request, used to put credits on hold before calling the API.
-async function estimateCredits(system: string, messages: Msg[], model: string | null, task: string) {
+// What to put on hold for one request before calling the API (the worst case; for a strong model what it usually comes to),
+// and the least someone must have left for it.
+async function estimateCredits(system: string, messages: Msg[], model: string | null, task: string): Promise<{ hold: number; least: number }> {
   const chars = system.length + JSON_RULES.length + messages.reduce((n, m) => n + textOf(m).length, 0);
+  const few = (usd: number) => { const hold = toCredits(usd); return { hold, least: Math.min(0.5, hold) }; };
   const inTok = Math.ceil(chars / 2.5) + 50 + imagesIn(messages) * 1500; // generous: real text averages 3–4 characters per token
   if (model) {
     const r = await openrouterRate(model), edit = task !== 'describe';
-    if (task === 'draw') return toCredits((inTok * r.in + DRAW_USUAL_OUTPUT * r.out) / 1e6, DRAW_MARGIN);
-    return toCredits((edit ? 2 : 1) * (inTok * r.in + (edit ? MAX_OUTPUT : DESCRIBE_OUTPUT) * r.out) / 1e6);
+    if (PRO_MODELS.includes(model)) {
+      const hold = toCredits((inTok * r.in + (task === 'draw' ? DRAW_USUAL_OUTPUT : edit ? PRO_USUAL_OUTPUT : DESCRIBE_OUTPUT) * r.out) / 1e6, PRO_MARGIN);
+      return { hold, least: hold / 2 };
+    }
+    return few((edit ? 2 : 1) * (inTok * r.in + (edit ? MAX_OUTPUT : DESCRIBE_OUTPUT) * r.out) / 1e6);
   }
   if (PROVIDER === 'anthropic') {
     const { inRate, outRate } = anthropicRates();
-    return toCredits((inTok * inRate + 16000 * outRate) / 1e6);
+    return few((inTok * inRate + 16000 * outRate) / 1e6);
   }
   const p = DEEPSEEK_PRICES[DEEPSEEK_MODEL] || DEEPSEEK_PRICES['deepseek-flash'];
-  return toCredits(2 * (inTok * p.miss + MAX_OUTPUT * p.out) / 1e6); // peak prices, room for one retry
+  return few(2 * (inTok * p.miss + MAX_OUTPUT * p.out) / 1e6); // peak prices, room for one retry
 }
 
 // ---------------------------------------------------------------- Claude (kept for switching back)
@@ -427,7 +434,7 @@ Deno.serve(async req => {
   if (action === 'transcribe-et') return transcribe(admin, user.id, req, ESTONIAN_ASR);
   if (action === 'abilities') { // what this server can do, for an app that may be newer or older than it
     const { error } = await admin.from('ai_requests').select('id').limit(1);
-    return json({ abilities: { draw: Deno.env.get('OPENROUTER_API_KEY') ? DRAW_MODELS.filter(m => OPENROUTER_MODELS.includes(m)) : [], requests: !error } });
+    return json({ abilities: { draw: Deno.env.get('OPENROUTER_API_KEY') ? PRO_MODELS : [], requests: !error } });
   }
 
   // what they sent
@@ -440,22 +447,22 @@ Deno.serve(async req => {
   const model = typeof body.model === 'string' && body.model ? body.model : null;
   if (model && !OPENROUTER_MODELS.includes(model)) return json({ error: 'That model is not enabled on the server.' }, 400);
   if (task === 'describe' && !model) return json({ error: 'Bad request' }, 400);
-  if (task === 'draw' && !(model && DRAW_MODELS.includes(model))) return json({ error: 'That model does not draw.' }, 400);
+  if (task === 'draw' && !(model && PRO_MODELS.includes(model))) return json({ error: 'That model does not draw.' }, 400);
   if (typeof system !== 'string' || system.length > 30000) return json({ error: 'Bad request' }, 400);
   if (!Array.isArray(messages) || !messages.length || messages.length > 20) return json({ error: 'Bad request' }, 400);
   if (JSON.stringify(messages).length > 4_000_000) return json({ error: 'That request is too large.' }, 413);
 
   // put credits on hold, call the AI, then charge what it really cost
-  const provider = model ? 'openrouter' : PROVIDER, margin = task === 'draw' ? DRAW_MARGIN : MARGIN;
+  const provider = model ? 'openrouter' : PROVIDER, margin = model && PRO_MODELS.includes(model) ? PRO_MARGIN : MARGIN;
   const work = async (): Promise<Answer> => {
-    let estimate: number;
+    let estimate: { hold: number; least: number };
     try { estimate = await estimateCredits(system, messages, model, task); } catch (e) { return { status: 503, body: { error: (e as Error).message } }; }
-    const { data: hold, error: holdError } = await admin.rpc('hold_credits', { p_user: user.id, p_estimate: estimate, p_min: task === 'draw' ? estimate / 2 : Math.min(0.5, estimate) });
+    const { data: hold, error: holdError } = await admin.rpc('hold_credits', { p_user: user.id, p_estimate: estimate.hold, p_min: estimate.least });
     if (holdError) { console.error('hold failed', holdError); return { status: 500, body: { error: 'Billing check failed.' } }; }
     if (!hold) {
       const { data: acct } = await admin.from('credit_accounts').select('monthly_balance, extra_balance').eq('user_id', user.id).single();
       const left = acct ? Number(acct.monthly_balance) + Number(acct.extra_balance) : 0;
-      return { status: 402, body: { error: left >= 0.5 ? 'You don’t have enough AI credits left for this drawing.' : "You're out of AI credits. They refill at the start of next month, or upgrade on the Pricing page.", code: 'no_credits', balance: left } };
+      return { status: 402, body: { error: left >= 0.5 ? 'You don’t have enough AI credits left for this model.' : "You're out of AI credits. They refill at the start of next month, or upgrade on the Pricing page.", code: 'no_credits', balance: left } };
     }
     const settle = async (u: Usage | undefined, provider: string | null) => {
       const credits = u ? toCredits(u.goodUSD, margin) : 0;

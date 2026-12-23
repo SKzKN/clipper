@@ -560,7 +560,7 @@ export function mountPricing(root) {
 
     <section class="z-wrap z-sec">
       ${faqHTML('Billing questions', [
-        ['What are AI credits?', 'Every time the AI edits your video it uses a few credits, depending on how much it reads and writes. A typical edit costs 3–9 credits, and writing a whole new script costs a bit more. You can see the cost under each reply. The built-in editor (no AI) is always free.'],
+        ['What are AI credits?', 'Every time the AI edits your video it uses a few credits, depending on how much it reads and writes. With Zhorts Lite, a typical edit costs 3–9 credits and a whole new Short about 15. Zhorts Pro and Zhorts Max use stronger AI for the design, so they take more. You can see the cost under each reply. The built-in editor (no AI) is always free.'],
         ['What happens when I run out of credits?', 'Editing keeps working with the built-in engine, and you can still change anything by hand in Studio. Your monthly credits refill on the 1st.'],
         [WHEN, 'Paid plans aren’t open yet. Everyone is on Free for now. We’ll show the prices here when they open.'],
         ['Can I use my own Claude API key?', 'Yes. Add it under Settings in the editor. Your key is stored only in your browser and sent straight to Anthropic.'],

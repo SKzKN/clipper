@@ -5,7 +5,7 @@
 //   3. The other parts are drawn at the same time, with the first one as the model for the look.
 //   4. A program goes through every part (does it run, is the face free, does a word leave the frame …) and the designer sees
 //      its own pictures and repairs them. The version with fewer faults is kept.
-// Designers take turns (DESIGNERS in js/config.js), so two videos in a row do not come from the same hand.
+// Who draws depends on the Zhorts model the client chose (PIPELINES in js/config.js); another one steps in when it cannot.
 import { FACES, framesAt, paintStrokes, textsIn, filmIn, stripOf, drawnAt, RATE } from './drawn.js';
 import { FONTS, contrast, hexOf, mix, readable, normalizeKit, kitTheme, drawBlockCaption, loadFonts } from './graphics.js';
 import { faceBox } from './face.js';
@@ -161,9 +161,11 @@ export async function drawVideo(o) {
   const plan = argsOf(plan0, 'plan')[0] || {}, kit = drawnKit(plan, o.brand), theme = kitTheme(normalizeKit(kit)); let hint = Array.isArray(plan.face) && plan.face.length === 4 && plan.face.every(v => isFinite(+v)) ? plan.face.map(Number) : null; if (hint && (hint[2] < 6 || hint[3] < 5 || hint[0] + hint[2] > 104 || hint[1] + hint[3] > 104)) hint = null; await loadFonts([kit.fonts.head, kit.fonts.body]);
   o.note?.('draw', `${first.name}: ${plan.name || ''}. ${plan.about || ''}`.slice(0, 200));
   const code1 = codeIn(plan0), world = `The look of the whole video: “${plan.name || ''}”. ${plan.about || ''}\n${plan.world || ''}`, picture = i => (plan.parts || []).find(p => +p?.n === i + 1)?.picture, faces = parts.map((_, i) => (hint ? faceBox(shotsFor(i).filter((_, k) => k % 3 === 0).map(s => s.canvas), hint) : null)), seams = i => (i > 0 ? 1 : 0) | (i < parts.length - 1 ? 2 : 0);
-  const more = i => ({ by: first.id, part: i + 1, of: parts.length, idea: String(picture(i) || plan.about || '').slice(0, 400), ...(faces[i] ? { face: faces[i].map(v => +v.toFixed(1)) } : {}) });
+  const hand = [plan0.asked || first.id]; // who really drew each part
+  const more = i => ({ by: hand[i] || first.id,  part: i + 1, of: parts.length, idea: String(picture(i) || plan.about || '').slice(0, 400), ...(faces[i] ? { face: faces[i].map(v => +v.toFixed(1)) } : {}) });
   const check = (i, code) => review(drawing(parts[i], code, W, H), shotsFor(i), { face: faces[i], seams: seams(i), theme });
-  const fresh = async (i, models) => codeIn(await ask(`${base}\n\n${PART}`, [{ type: 'text', text: [about, world, picture(i) && `What this part shows: ${picture(i)}`, partText(i), `The code of part 1:\n${code1}`, 'The sheet with frames of your part follows.'].filter(Boolean).join('\n\n') }, ...image(frames(i, 6))], r => !!codeIn(r), 'draw', models));
+  const from = (i, r) => { const code = codeIn(r); if (code && r.asked) hand[i] = r.asked; return code; };
+  const fresh = async (i, models) => from(i, await ask(`${base}\n\n${PART}`, [{ type: 'text', text: [about, world, picture(i) && `What this part shows: ${picture(i)}`, partText(i), `The code of part 1:\n${code1}`, 'The sheet with frames of your part follows.'].filter(Boolean).join('\n\n') }, ...image(frames(i, 6))], r => !!codeIn(r), 'draw', models));
   const again = async (i, code, seen) => codeIn(await ask(`${base}\n\n${FIX}`, [{ type: 'text', text: [about, world, partText(i), `Faults a program found: ${seen.faults.length ? seen.faults.join('; ') : 'none'}.`, `The code so far:\n${code}`, seen.cells.length ? 'The sheet follows.' : ''].filter(Boolean).join('\n\n') }, ...(seen.cells.length ? image(o.sheetOf(seen.cells, W > H ? 320 : 216, cols)) : [])], r => !!codeIn(r), 'draw_look', [first.id]));
   // 2. the other parts at once, then every part is looked at and repaired
   const log = []; let out = null; const stopOn = e => { if (e.code === 'no_credits') out = e; console.warn('drawing a part failed', e.message); return null; }; // what is paid for already is used
@@ -172,7 +174,7 @@ export async function drawVideo(o) {
     if (first.looks > 0 || seen.score >= 3) { // a good first version of a sure hand is left alone
       const next = await again(i, code, seen).catch(stopOn); if (next) { const now = await check(i, next); if (now.score <= seen.score + (seen.fatal ? 0 : 1) && !now.fatal || now.score < seen.score) { code = next; seen = now; } }
     }
-    if (seen.fatal && o.designers[1]) { const next = await fresh(i, [o.designers[1].id]).catch(stopOn); if (next) { const now = await check(i, next); if (now.score < seen.score) { code = next; seen = now; } } }
+    if (seen.fatal && o.designers[1]) { const mine = hand[i], next = await fresh(i, [o.designers[1].id]).catch(stopOn), now = next && await check(i, next); if (now && now.score < seen.score) { code = next; seen = now; } else hand[i] = mine; }
     log[i] = `part ${i + 1}: ${was.score} → ${seen.score}${seen.faults.length ? ` (${seen.faults[0]})` : ''}`; if (seen.fatal) return null;
     return { part: parts[i], draw: { ...drawing(parts[i], code, W, H, more(i)), strip: seen.strip, texts: seen.texts, ...(seen.soft ? { soft: seen.soft } : {}) } };
   }));
@@ -188,7 +190,7 @@ export async function changeDrawing(clips, wish, o) {
     const q = c.graphic.draw, N = 12, at = Array.from({ length: N }, (_, i) => c.duration * (i + 0.5) / N), sw = q.w > q.h ? 480 : 270, shots = (await o.shotsOf(at.map(t => c.start + t), sw, Math.round(sw * q.h / q.w))).map((s, i) => ({ t: Math.min(q.secs - 0.05, Math.max(0, drawnAt(q, at[i] + (c.in || 0)))), canvas: s.canvas }));
     const theme = o.theme, opts = { face: q.face || null, seams: (q.part > 1 ? 1 : 0) | (q.part < q.of ? 2 : 0), theme }, was = await review(q, shots, opts);
     const text = [`What the client asks: ${wish}`, o.language && `Language of the video: ${o.language}. Every word on the screen is in it.`, q.idea && `What this part shows: ${q.idea}`, `This is part ${q.part || 1} of ${q.of || 1}, ${q.secs.toFixed(1)} seconds. What is said, each word with its second:\n${said(q.words.map(([w, t, end]) => ({ w, t, end })))}`, q.say && `Words the client already changed by hand (they are swapped in while drawing): ${Object.entries(q.say).map(([a, b]) => `“${a}” → “${b}”`).join(', ')}`, `The code:\n${q.code}`, 'The sheet follows.'].filter(Boolean).join('\n\n');
-    const r = await o.ask(`${brief(q.w, q.h, CYR.test(text))}${q.of > 1 ? '\n\n' + SEAM : ''}\n\n${CHANGE}`, [{ type: 'text', text }, ...image(o.sheetOf(was.cells, q.w > q.h ? 320 : 216, q.w > q.h ? 3 : 6))], x => !!codeIn(x) || (x.ops || []).some(p => p.op === 'fine'), 'draw', o.models(q.by)), code = codeIn(r); if (!code) return;
+    const r = await o.ask(`${brief(q.w, q.h, CYR.test(text))}${q.of > 1 ? '\n\n' + SEAM : ''}\n\n${CHANGE}`, [{ type: 'text', text }, ...image(o.sheetOf(was.cells, q.w > q.h ? 320 : 216, q.w > q.h ? 3 : 6))], x => !!codeIn(x) || (x.ops || []).some(p => p.op === 'fine'), 'draw', o.models), code = codeIn(r); if (!code) return;
     const next = { ...q, code }, now = await review(next, shots, opts); if (now.fatal) return; delete next.soft; Object.assign(next, { strip: now.strip, texts: now.texts, ...(now.soft ? { soft: now.soft } : {}) }); out.push([c.id, next]); if (r.reply) says.push(r.reply);
   }));
   return { changed: out, say: says[0] || '' };

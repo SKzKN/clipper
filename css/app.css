@@ -574,7 +574,22 @@ select.chip option { background: #1c1c1e; color: #eee; }
 .acct-credits .bar { height: 5px; border-radius: 3px; background: var(--panel2); margin: 7px 0 6px; overflow: hidden; }
 .acct-credits .bar i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
 .acct-credits small { color: var(--dim); font-size: 11.5px; }
-#engine-tag.low { color: #ff8a3d !important; }
+/* the Zhorts model that edits, and the credits left (js/vibe.js): opens the choice of models */
+.engine-tag { display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 30px; padding: 0 4px 0 8px; border: 0; border-radius: 999px; background: transparent; color: var(--dim); font-size: 11.5px; white-space: nowrap; cursor: pointer; }
+.engine-tag b { flex: none; font-weight: 500; color: var(--muted); }
+.engine-tag i { font-style: normal; }
+.composer .bar { container-type: inline-size; }
+.engine-tag .short { display: none; }
+@container (max-width: 440px) { .engine-tag i, .engine-tag .long { display: none; } .engine-tag .short { display: inline; } } /* “Max 1,000”: both fit beside the buttons */
+.engine-tag span { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.engine-tag .icon { flex: none; width: 12px; height: 12px; }
+.engine-tag:hover { background: var(--panel2); color: var(--muted); }
+.engine-tag:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.engine-tag.low span { color: #ff8a3d; }
+.dropdown .model-it { align-items: flex-start; }
+.dropdown .model-it > i { flex: none; width: 16px; height: 16px; margin-top: 1px; }
+.dropdown .model-it small { font-weight: 400; }
+.dropdown .model-it .icon { width: 16px; height: 16px; }
 
 /* transcripts of uploaded clips */
 .tx { display: flex; flex-direction: column; gap: 4px; margin-bottom: 8px; }

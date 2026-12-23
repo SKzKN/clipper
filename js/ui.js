@@ -1,8 +1,8 @@
 // Shared UI bits: icons, settings modal, export menu, render dialog
 import { langHTML } from './i18n.js';
-import { modal, toast, download, slug, esc } from './util.js';
-import { aiSettings } from './ai.js';
-import { EDITOR_MODELS, DEFAULT_EDITOR, PIPELINES } from './config.js';
+import { modal, toast, download, slug, esc, bus } from './util.js';
+import { aiSettings, zhortsModel, setModel } from './ai.js';
+import { EDITOR_MODELS, DEFAULT_EDITOR, PIPELINES, pipelineOf } from './config.js';
 import { LIBRARY } from './style-library.js';
 import { serverAIAvailable } from './cloud.js';
 import { FORMATS, exportTimeline, exportMusic, exportProjectFile, renderVideo, pickMime } from './export.js';
@@ -57,18 +57,19 @@ export const I = {
   diamond: `<svg viewBox="0 0 10 10"><path d="M5 0l5 5-5 5-5-5z" fill="currentColor"/></svg>`,
 };
 
+const aboutModel = id => { const m = PIPELINES.find(x => x.id === id) || (EDITOR_MODELS.some(x => x.id === id) ? null : pipelineOf()); return m ? `${m.name}: ${m.about} About ${m.short} credits for a short.` : 'This model plans the edit; Zhorts Lite does the rest.'; };
 export function openSettings() {
   const s = aiSettings.get();
   modal(`
     <h3>AI settings</h3>
     <div class="acct-lang set"><span>Language of the app</span>${langHTML()}</div>
     ${serverAIAvailable() ? `<div class="row">
-      <div class="field" style="flex:1">Model<select id="ed">${(cur => `<optgroup label="Recommended">${EDITOR_MODELS.filter(m => m.pipeline).map(m => `<option value="${m.id}" ${m.id === cur ? 'selected' : ''}>${m.name}</option>`).join('')}</optgroup><optgroup label="Single models">${EDITOR_MODELS.filter(m => !m.pipeline).map(m => `<option value="${m.id}" ${m.id === cur ? 'selected' : ''}>${m.name}</option>`).join('')}</optgroup>`)(EDITOR_MODELS.some(m => m.id === s.editor) ? s.editor : DEFAULT_EDITOR)}</select></div>
+      <div class="field" style="flex:1">Model<select id="ed">${(cur => `<optgroup label="Zhorts">${EDITOR_MODELS.filter(m => m.pipeline).map(m => `<option value="${m.id}" ${m.id === cur ? 'selected' : ''}>${m.name}</option>`).join('')}</optgroup><optgroup label="Single models">${EDITOR_MODELS.filter(m => !m.pipeline).map(m => `<option value="${m.id}" ${m.id === cur ? 'selected' : ''}>${m.name}</option>`).join('')}</optgroup>`)(EDITOR_MODELS.some(m => m.id === s.editor) ? s.editor : DEFAULT_EDITOR)}</select></div>
       ${true ? `<div class="field" style="flex:1">Look at the footage<select id="vi"><option value="1" ${s.vision !== false ? 'selected' : ''}>On (vision model)</option><option value="0" ${s.vision === false ? 'selected' : ''}>Off</option></select></div>` : ''}
       <div class="field" style="flex:1">Quality check<select id="qa"><option value="" ${s.qa !== 'off' ? 'selected' : ''}>On (every step is reviewed)</option><option value="off" ${s.qa === 'off' ? 'selected' : ''}>Off</option></select></div>
     </div>
     <div class="row"><div class="field" style="flex:1;min-width:0">Template<select id="tp" style="width:100%;min-width:0"><option value="">Auto (the AI picks or designs one)</option><optgroup label="Style library">${LIBRARY.map(k => `<option value="${k.id}" ${k.id === s.template ? 'selected' : ''}>${k.name}</option>`).join('')}</optgroup></select></div></div>
-    <p style="font-size:12px;color:var(--dim);margin-top:-2px">${PIPELINES[0].name}: ${PIPELINES[0].about.toLowerCase().replace(/\.$/, '')}. Edits run on the Zhorts server and use your credits. The fields below are only for using your own Claude key instead.</p>` : ''}
+    <p style="font-size:12px;color:var(--dim);margin-top:-2px"><span id="ed-about">${aboutModel(s.editor || DEFAULT_EDITOR)}</span> <span>Edits run on the Zhorts server and use your credits. The fields below are only for using your own Claude key instead.</span></p>` : ''}
     <p>Zhorts runs a built-in editing engine offline. Connect Claude for open-ended prompts and real, topic-specific scripts. Your key is stored only in this browser and sent straight to Anthropic.</p>
     <div class="field">Anthropic API key<input id="k" type="password" placeholder="sk-ant-…" value="${esc(s.key || '')}" autocomplete="off"></div>
     <div class="row">
@@ -83,7 +84,8 @@ export function openSettings() {
       ${s.key ? '<button class="btn" id="clr">Disconnect</button>' : ''}<button class="btn" data-close>Cancel</button><button class="btn primary" id="save">Save</button></div>
   `, {
     onMount(m, close) {
-      m.querySelector('#save').onclick = () => { aiSettings.set({ ...s, key: m.querySelector('#k').value.trim(), model: m.querySelector('#m').value, effort: m.querySelector('#e').value, ...(m.querySelector('#ed') ? { editor: m.querySelector('#ed').value } : {}), ...(m.querySelector('#tp') ? { template: m.querySelector('#tp').value } : {}), ...(m.querySelector('#vi') ? { vision: m.querySelector('#vi').value === '1' } : {}), ...(m.querySelector('#qa') ? { qa: m.querySelector('#qa').value } : {}) }); toast('Settings saved'); close(); };
+      m.querySelector('#save').onclick = () => { aiSettings.set({ ...s, key: m.querySelector('#k').value.trim(), model: m.querySelector('#m').value, effort: m.querySelector('#e').value, ...(m.querySelector('#ed') ? { editor: m.querySelector('#ed').value } : {}), ...(m.querySelector('#tp') ? { template: m.querySelector('#tp').value } : {}), ...(m.querySelector('#vi') ? { vision: m.querySelector('#vi').value === '1' } : {}), ...(m.querySelector('#qa') ? { qa: m.querySelector('#qa').value } : {}) }); bus.emit('model'); toast('Settings saved'); close(); };
+      const ed = m.querySelector('#ed'); if (ed) ed.onchange = () => { m.querySelector('#ed-about').textContent = aboutModel(ed.value); };
       const c = m.querySelector('#clr'); if (c) c.onclick = () => { aiSettings.set({ ...s, key: '' }); toast('Claude disconnected'); close(); };
     },
   });
@@ -92,15 +94,27 @@ export function openSettings() {
 export function dropdown(anchor, html, { align = 'right', onMount } = {}) {
   document.querySelectorAll('.dropdown').forEach(d => d.remove());
   const d = document.createElement('div'); d.className = 'dropdown'; d.innerHTML = html;
-  document.body.appendChild(d);
-  const r = anchor.getBoundingClientRect();
-  d.style.top = r.bottom + 6 + 'px';
-  if (align === 'right') d.style.right = Math.max(8, innerWidth - r.right) + 'px'; else d.style.left = r.left + 'px';
-  if (r.bottom + 6 + d.offsetHeight > innerHeight) d.style.top = Math.max(8, r.top - d.offsetHeight - 6) + 'px';
+  const r = anchor.getBoundingClientRect(), vw = innerWidth, vh = innerHeight; // measured first: a menu that sticks out makes a phone zoom out
+  d.style.left = d.style.top = '0'; document.body.appendChild(d); const w = d.offsetWidth, h = d.offsetHeight; d.style.left = '';
+  if (align === 'right') d.style.right = Math.max(8, vw - r.right) + 'px'; else if (r.left + w > vw - 8) d.style.right = '8px'; else d.style.left = r.left + 'px';
+  d.style.top = (r.bottom + 6 + h > vh ? Math.max(8, r.top - h - 6) : r.bottom + 6) + 'px';
   const off = e => { if (!d.contains(e.target) && e.target !== anchor) { d.remove(); removeEventListener('mousedown', off, true); } };
   setTimeout(() => addEventListener('mousedown', off, true));
   onMount?.(d, () => { d.remove(); removeEventListener('mousedown', off, true); });
   return d;
+}
+
+// Zhorts Lite, Pro or Max, and what a short takes with each
+export function modelMenu(anchor, done) {
+  const cur = zhortsModel().id, single = EDITOR_MODELS.find(m => !m.pipeline && m.id === aiSettings.get().editor);
+  dropdown(anchor, `<div class="lbl">Model</div>${PIPELINES.map(m => `<div class="it model-it${!single && m.id === cur ? ' on' : ''}" role="button" tabindex="0" data-model="${m.id}"><i aria-hidden="true">${!single && m.id === cur ? I.check : ''}</i><div>${m.name}<small>${m.about}</small><small>About ${m.short} credits for a short</small></div></div>`).join('')}`, {
+    align: 'left',
+    onMount(d, close) {
+      const take = e => { const it = e.target.closest('[data-model]'); if (!it) return; setModel(it.dataset.model); close(); done?.(); };
+      d.addEventListener('click', take); d.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); take(e); } else if (e.key === 'Escape') { close(); anchor.focus(); } });
+      d.querySelector('.it.on, .it')?.focus({ preventScroll: true });
+    },
+  });
 }
 
 export function exportMenu(anchor, { onStudio } = {}) {

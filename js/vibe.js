@@ -2,10 +2,10 @@
 import { LOGO_SVG, esc, fmt, toast, $, bus, clamp, modal } from './util.js';
 import { S, commit, undo, redo, setClipLength, scenes, end, ASPECTS, STYLES, importFile, saveProject, saveState, snapshotOf, restoreSnapshot, mediaOf, canvasSize } from './store.js';
 import { engine, collectHits } from './engine.js';
-import { plan, applyOps, HELP, HELP_SHORT, aiSettings, finalize, claudeMode, aiName, goesBack } from './ai.js';
+import { plan, applyOps, HELP, HELP_SHORT, aiSettings, finalize, claudeMode, aiName, zhortsModel, goesBack } from './ai.js';
 import { creditsNow, onCredits, fmtCredits, user } from './cloud.js';
 import { ensureTranscripts, awaitTranscripts, txStatus, retranscribe, transcribeMedia, askLanguage, unheard, SPEECH_LANGS } from './transcribe.js';
-import { I, openSettings, exportMenu } from './ui.js';
+import { I, openSettings, exportMenu, modelMenu } from './ui.js';
 import { liveProgress } from './progress.js';
 import { tr } from './i18n.js';
 
@@ -55,7 +55,7 @@ export function mountVibe(root, { home, studio }) {
               <button class="own-btn" type="button" id="own" aria-pressed="false">${I.sparkle}<span>Own style</span></button>
               <span id="selpill"></span>
               <div class="spacer"></div>
-              <span id="engine-tag" style="font-size:11.5px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0"></span>
+              <button class="engine-tag" type="button" id="engine-tag"></button>
               <button class="send" id="send" disabled>${I.up}</button>
             </div>
             <input type="file" id="file" multiple accept="video/*,image/*,audio/*" hidden>
@@ -224,8 +224,8 @@ export function mountVibe(root, { home, studio }) {
   // a style of its own for this video, designed from what is said in it (ownStyle in js/ai.js)
   const ownBtn = $('#own', root);
   const renderOwn = () => {
-    const on = !!p.own?.on; ownBtn.classList.toggle('on', on); ownBtn.setAttribute('aria-pressed', on);
-    ownBtn.title = !on ? 'Have this video drawn from scratch, from what is said in it. Takes about 20 credits for every 10 seconds.' : p.own.made ? 'This video has its own style. Ask for “a new style” to get another one.' : 'On: with your next request this video is also drawn from scratch. That takes about 20 credits for every 10 seconds.';
+    const on = !!p.own?.on, takes = zhortsModel().per10; ownBtn.classList.toggle('on', on); ownBtn.setAttribute('aria-pressed', on);
+    ownBtn.title = !on ? `Have this video drawn from scratch, from what is said in it. Takes about ${takes} credits for every 10 seconds.` : p.own.made ? 'This video has its own style. Ask for “a new style” to get another one.' : `On: with your next request this video is also drawn from scratch. That takes about ${takes} credits for every 10 seconds.`;
   };
   ownBtn.onclick = () => {
     p.own = { on: !p.own?.on, ...(p.own?.ways ? { ways: p.own.ways } : {}) }; saveProject(p); renderOwn(); renderSel(); input.focus();
@@ -593,11 +593,12 @@ export function mountVibe(root, { home, studio }) {
   function renderEngineTag() {
     const c = claudeMode() === 'server' ? creditsNow() : null;
     const tag = $('#engine-tag', root);
-    tag.textContent = (claudeMode() ? '● ' + aiName() : 'Built-in AI') + (c ? ` · ${fmtCredits(c.total)} credits` : '');
+    tag.innerHTML = `<b>${claudeMode() ? aiName().replace(/^Zhorts /, '<i>$&</i>') : 'Built-in AI'}</b>${c ? `<span class="long">${fmtCredits(c.total)} credits</span><span class="short">${fmtCredits(c.total)}</span>` : ''}${I.chev}`;
     tag.title = c ? `${fmtCredits(c.monthly)} of ${fmtCredits(c.allowance)} monthly credits left${Number(c.extra) ? ` + ${fmtCredits(c.extra)} extra` : ''}. Refills ${c.resets_on}.` : '';
     tag.classList.toggle('low', !!c && Number(c.total) < 5);
   }
-  const offCredits = onCredits(renderEngineTag);
+  $('#engine-tag', root).onclick = e => (claudeMode() === 'server' ? modelMenu(e.currentTarget, () => input.focus()) : openSettings());
+  const offCredits = onCredits(renderEngineTag), offModel = bus.on('model', () => { renderEngineTag(); renderOwn(); });
 
   // ---------- transcripts of the user's clips ----------
   const mmss = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
@@ -666,5 +667,5 @@ export function mountVibe(root, { home, studio }) {
   if (pend) { localStorage.removeItem('zhorts.pending.' + p.id); const { text, attachments } = JSON.parse(pend); setTimeout(() => doSend(text, attachments || []), 250); }
   else setTimeout(() => input.focus(), 50);
 
-  return () => { offT(); offS(); offChange(); offSaved(); offCredits(); offTx(); removeEventListener('keydown', onKey); removeEventListener('resize', onResize); engine.pause(); };
+  return () => { offT(); offS(); offChange(); offSaved(); offCredits(); offModel(); offTx(); removeEventListener('keydown', onKey); removeEventListener('resize', onResize); engine.pause(); };
 }
