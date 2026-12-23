@@ -152,7 +152,9 @@ export function drawnKit(plan, brand = null) {
 export async function drawVideo(o) {
   const { words, w: W, h: H, ask } = o, parts = partsOf(words, o.secs), many = parts.length > 1, first = o.designers[0], ids = o.designers.map(d => d.id), cyr = CYR.test(words.map(x => x.w).join('')), base = brief(W, H, cyr) + (many ? '\n\n' + SEAM : '');
   const sw = W > H ? 480 : 270, sh = Math.round(sw * H / W), N = 12, timesOf = p => Array.from({ length: N }, (_, i) => p.t + (p.end - p.t) * (i + 0.5) / N);
-  const shots = await o.shotsOf(parts.flatMap(timesOf), sw, sh), shotsFor = i => shots.slice(i * N, (i + 1) * N).map(s => ({ t: Math.min(parts[i].end - parts[i].t - 0.05, Math.max(0, s.t - parts[i].t)), canvas: s.canvas })), cols = W > H ? 3 : 6;
+  const shots = await o.shotsOf(parts.flatMap(timesOf), sw, sh);
+  if (shots.filter(s => s.blank).length > shots.length / 2) throw Object.assign(new Error('The footage is not loaded.'), { code: 'no_footage' }); // never paid for a drawing made blind
+  const shotsFor = i => shots.slice(i * N, (i + 1) * N).map(s => ({ t: Math.min(parts[i].end - parts[i].t - 0.05, Math.max(0, s.t - parts[i].t)), canvas: s.canvas })), cols = W > H ? 3 : 6;
   const frames = (i, n) => o.sheetOf(shotsFor(i).filter((_, k) => k % Math.round(N / n) === 0).map(s => ({ canvas: s.canvas, label: `${s.t.toFixed(1)} s` })), W > H ? 320 : 216, W > H ? 3 : n);
   const lenses = [...LENSES].sort(() => Math.random() - 0.5).slice(0, 3), about = [`What the client asked for: ${o.request}`, o.language && `Language of the video: ${o.language}. Every word you write on the screen is in it.`, o.seen && `Notes on the footage: ${o.seen}`, o.palette?.length && `Colours measured in the footage: ${o.palette.join(', ')}`, o.brandText && `The client's brand. Its colours are used:\n${o.brandText}`].filter(Boolean).join('\n');
   const partText = i => `PART ${i + 1} of ${parts.length}, ${(parts[i].end - parts[i].t).toFixed(1)} seconds long: t runs from 0 to ${(parts[i].end - parts[i].t).toFixed(1)}. ${many ? (i === 0 ? 'It opens the video: the first second has to stop a stranger, so something of the idea is there from t = 0. It ends on the plain footage.' : i === parts.length - 1 ? 'It begins on the plain footage and ends the video: finish the idea, and hold the last picture.' : 'It begins and ends on the plain footage.') : 'It is the whole video: the first second has to stop a stranger, so something of the idea is there from t = 0; at the end the idea is finished.'}\nWhat is said, each word with its second:\n${said(parts[i].words, parts[i].t)}`;
@@ -175,7 +177,7 @@ export async function drawVideo(o) {
       const next = await again(i, code, seen).catch(stopOn); if (next) { const now = await check(i, next); if (now.score <= seen.score + (seen.fatal ? 0 : 1) && !now.fatal || now.score < seen.score) { code = next; seen = now; } }
     }
     if (seen.fatal && o.designers[1]) { const mine = hand[i], next = await fresh(i, [o.designers[1].id]).catch(stopOn), now = next && await check(i, next); if (now && now.score < seen.score) { code = next; seen = now; } else hand[i] = mine; }
-    log[i] = `part ${i + 1}: ${was.score} → ${seen.score}${seen.faults.length ? ` (${seen.faults[0]})` : ''}`; if (seen.fatal) return null;
+    const why = x => `${x.score}${x.faults.length ? ` (${x.faults[0].slice(0, 160)})` : ''}`; log[i] = `part ${i + 1}: ${was === seen ? '' : `${why(was)} → `}${why(seen)}`; if (seen.fatal) return null;
     return { part: parts[i], draw: { ...drawing(parts[i], code, W, H, more(i)), strip: seen.strip, texts: seen.texts, ...(seen.soft ? { soft: seen.soft } : {}) } };
   }));
   o.note?.('draw_look', log.filter(Boolean).join('; ').slice(0, 300)); const good = done.filter(Boolean); if (!good.length || good.length < parts.length / 2) throw out || new Error('The drawing did not work out.');

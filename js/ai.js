@@ -1380,9 +1380,9 @@ export function heardWords(p) {
 async function shotsOf(p, times, w, h) {
   const els = {}, out = [];
   for (const t of times) {
-    const c = scenes(p).find(x => t >= x.start && t < end(x)) || scenes(p).pop(), url = c?.mediaId && mediaURL[c.mediaId], cv = document.createElement('canvas'); cv.width = w; cv.height = h; const cx = cv.getContext('2d'); cx.fillStyle = '#26262b'; cx.fillRect(0, 0, w, h); out.push({ t, canvas: cv }); if (!url || c.type !== 'video') continue;
+    const c = scenes(p).find(x => t >= x.start && t < end(x)) || scenes(p).pop(), url = c?.mediaId && mediaURL[c.mediaId], cv = document.createElement('canvas'); cv.width = w; cv.height = h; const cx = cv.getContext('2d'); cx.fillStyle = '#26262b'; cx.fillRect(0, 0, w, h); const shot = { t, canvas: cv }; out.push(shot); if (c?.type !== 'video') continue; if (!url) { shot.blank = true; continue; }
     let v = els[c.mediaId]; if (!v) { v = els[c.mediaId] = document.createElement('video'); v.muted = true; v.preload = 'auto'; v.src = url; await new Promise(r => { v.onloadeddata = r; v.onerror = r; setTimeout(r, 5000); }); }
-    await new Promise(r => { v.onseeked = r; v.currentTime = (c.in || 0) + (t - c.start) * (c.speed || 1); setTimeout(r, 2500); }); if (v.readyState < 2 || !v.videoWidth) continue;
+    await new Promise(r => { v.onseeked = r; v.currentTime = (c.in || 0) + (t - c.start) * (c.speed || 1); setTimeout(r, 2500); }); if (v.readyState < 2 || !v.videoWidth) { shot.blank = true; continue; }
     const z = Math.max(w / v.videoWidth, h / v.videoHeight), vw = v.videoWidth * z, vh = v.videoHeight * z; cx.drawImage(v, (w - vw) / 2, (h - vh) * 0.42, vw, vh);
   }
   for (const v of Object.values(els)) { v.removeAttribute('src'); v.load(); }
@@ -1412,9 +1412,10 @@ const askToDraw = async (system, content, good, step, models) => {
   return { reply: r?.reply || '', ops: r?.ops || [], model: r?.model, asked: r?.asked };
 };
 // The designers of the chosen Zhorts model that the server has, and what so many parts of a drawing take at most, as a rule.
+// once: a change to a drawing, which is not looked at a second time.
 async function whoDraws() {
   const can = (await abilities()).draw || [], m = zhortsModel(); if (can.length && !can.includes(m.draws[0].id)) under ||= 'failed';
-  return { designers: m.draws.filter(d => can.includes(d.id)).map(d => ({ ...d, looks: m.looks })), needs: parts => Math.ceil((parts * m.per10 * 1.25 + 10) / 5) * 5 };
+  return { designers: m.draws.filter(d => can.includes(d.id)).map(d => ({ ...d, looks: m.looks })), needs: (parts, once) => Math.ceil((parts * (once ? m.per10 / (1 + m.looks) : m.per10) * 1.25 + 10) / 5) * 5 };
 }
 async function drawStory(p, ops, text, ctx, keep = null) {
   if (claudeMode() !== 'server' || aiSettings.get().draw === false) return null;
@@ -1438,7 +1439,7 @@ async function drawStory(p, ops, text, ctx, keep = null) {
 async function redraw(p, ops, text) {
   const asked = ops.filter(o => o.op === 'redraw'), rest = ops.filter(o => o.op !== 'redraw'), all = p.clips.filter(isDrawn).sort((a, b) => a.start - b.start); if (!asked.length || !all.length) return { ops: rest };
   const wishes = new Map(); for (const o of asked) { const a = +o.from, b = +o.to, near = o.from != null && isFinite(a) ? all.filter(c => c.start < (o.to != null && b > a ? b : a + 0.1) && end(c) > a) : all; for (const c of near) wishes.set(c, [...(wishes.get(c) || []), String(o.ask || text).slice(0, 600) + (near.length < all.length && o.from != null ? ` (at ${Math.max(0, a - c.start).toFixed(1)}${o.to != null && b > a ? ` to ${Math.max(0, b - c.start).toFixed(1)}` : ''} s of this part)` : '')]); }
-  const { designers, needs } = await whoDraws(), able = designers.map(d => d.id), need = needs(wishes.size), have = (creditsNow() || await refreshCredits())?.total;
+  const { designers, needs } = await whoDraws(), able = designers.map(d => d.id), need = needs(wishes.size, true), have = (creditsNow() || await refreshCredits())?.total;
   if (!able.length || !wishes.size) return { ops: rest, failed: true }; if (have != null && have < need) return { ops: rest, failed: true, poor: { need, have: Math.floor(have) } };
   const D = await import('./designer.js'), before = drawSpent(), theme = kitTheme(kitOf(p) || normalizeKit(BARE)), done = await Promise.all([...wishes].map(([c, w]) => D.changeDrawing([c], [...new Set([...w, `In the client's own words: ${text}`])].join('\n'), { ask: askToDraw, theme, language: spokenLang(p), shotsOf: (times, a, b) => shotsOf(p, times, a, b), sheetOf, models: able }).catch(e => { console.warn('changing a drawing failed', e.message); return { changed: [], say: '' }; })));
   const items = done.flatMap(d => d.changed).map(([id, draw]) => ({ id, draw }));
@@ -1866,6 +1867,7 @@ function wear(r, own) {
   if (!own) return r;
   r.charged = (r.charged || 0) + (own.charged || 0);
   if (own.asked) return r;
+  if (own.blind) r.warning = [r.warning, 'Your footage was not loaded yet, so I put the video together from ready-made pieces this time. When you can see it in the player, ask for “a new style” and I will draw it from scratch.'].filter(Boolean).join('\n');
   if (own.poor) r.warning = [r.warning, `Drawing this video from scratch takes about ${own.poor.need} credits and you have ${own.poor.have}, so I put it together from ready-made pieces this time.`].filter(Boolean).join('\n');
   if (own.failed || !own.kit) { r.warning = [r.warning, `I couldn’t design a style this time${own.code === 'no_credits' ? ` (${own.failed})` : ''}, so ${own.kept ? 'I kept the one you have. Ask for “a new style” to try again.' : 'this edit uses an ordinary one. While “Own style” is on, your next request tries again.'}`].filter(Boolean).join('\n'); return r; }
   r.ops = [{ op: 'design_style', own: true, kit: own.kit }, ...(r.ops || []).filter(o => !isStyleOp(o) && o.op !== 'frame')];
@@ -1984,7 +1986,7 @@ Reply with: "reply" — one or two friendly sentences to the user describing wha
       let t = null;
       try {
         const before = drawSpent();
-        try { t = await drawStory(p, ops, text, ctx, keep); } catch (e) { console.warn('drawing from scratch failed', e.message); stepNote('draw', `failed: ${e.message}`); if (e.code === 'no_credits') throw e; } finally { extra += drawSpent() - before; }
+        try { t = await drawStory(p, ops, text, ctx, keep); } catch (e) { console.warn('drawing from scratch failed', e.message); stepNote('draw', `failed: ${e.message}`); if (e.code === 'no_credits') throw e; if (e.code === 'no_footage' && ctx.own) ctx.own.blind = true; } finally { extra += drawSpent() - before; }
         if (!t && keep?.way !== 'drawn') t = await tellStory(p, ops, text, ctx, keep);
         if (t) { told = true; extra += t.charged || 0; ops = [...ops.filter(o => !['graphics', 'add_title', 'zoom', 'frame', 'headlines'].includes(o.op)), t.op]; if (t.missing) warn = t.missing === 1 ? 'One part of the drawing did not work out, so your footage is shown plain there.' : 'Some parts of the drawing did not work out, so your footage is shown plain there.'; if (ctx.own) Object.assign(ctx.own, { kit: t.kit, say: t.say }); else if (t.say) reply = t.say; }
       } catch (e) { console.warn('telling the story failed', e.message); if (e.code === 'no_credits') throw e; stepNote('story', `failed: ${e.message}`); }
