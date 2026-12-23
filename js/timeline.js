@@ -185,12 +185,12 @@ export function createTimeline(host, opts = {}) {
       return;
     }
     // selection
-    const group = [c, ...linkedOf(c)];
+    const group = [c, ...linkedOf(c)], tapped = e.pointerType === 'touch' && !S.selection.has(c.id); // touch: the first tap chooses, then it can be dragged
     if (e.shiftKey || e.metaKey) { const on = !S.selection.has(c.id); group.forEach(x => on ? S.selection.add(x.id) : S.selection.delete(x.id)); }
     else if (!S.selection.has(c.id)) { S.selection.clear(); group.forEach(x => S.selection.add(x.id)); }
     bus.emit('select');
     rows.querySelectorAll('.clip').forEach(x => x.classList.toggle('sel', S.selection.has(x.dataset.id)));
-    if (tr.locked) return;
+    if (tr.locked || tapped) return;
     const edge = e.target.classList.contains('edge') ? (e.target.classList.contains('l') ? 'l' : 'r') : null;
     const moving = edge ? group : p.clips.filter(x => S.selection.has(x.id) && !p.tracks.find(t => t.id === x.trackId)?.locked);
     drag = { mode: edge ? 'trim' : 'move', edge, c, x0: e.clientX, before: snapshotOf(p), moving, orig: new Map(moving.map(x => [x.id, { start: x.start, duration: x.duration, in: x.in, trackId: x.trackId }])), pts: snapPoints(new Set(moving.map(x => x.id))), moved: false, ripple: TL.tool === 'trim' };
@@ -270,7 +270,12 @@ export function createTimeline(host, opts = {}) {
     pushUndo(d.mode === 'move' ? 'Move clip' : 'Trim clip', d.before);
   };
   rows.addEventListener('pointerup', endDrag);
-  rows.addEventListener('pointercancel', endDrag);
+  rows.addEventListener('pointercancel', () => { // the system took the gesture over: put everything back
+    if (!drag) return;
+    const d = drag; drag = null; showSnap(null);
+    for (const x of [...d.moving, ...(d.followers || [])]) Object.assign(x, d.orig.get(x.id));
+    render(); engine.draw();
+  });
   rows.addEventListener('dblclick', e => { const el = e.target.closest('.clip'); if (el) { const c = S.project.clips.find(x => x.id === el.dataset.id); if (c) engine.seek(c.start); } });
 
   // ruler scrub + markers
