@@ -42,13 +42,12 @@ const STEPS = {
 const DESIGN = ['director', 'graphics', 'looks', 'story', 'scenes', 'look_over'];
 const designedBy = (...who) => ({ ...STEPS, ...Object.fromEntries(DESIGN.map(s => [s, [...who.map(m => m.id), ...STEPS[s]]])) });
 // short: credits for an ordinary short (Lite and Max measured on one of 40 s, Pro reckoned from its price) · per10: credits for ten
-// seconds drawn from scratch (measured on 24 Dec 2026: Lite 7, Pro 27, Max 64 for its first drawing; its second look is reckoned to
-// cost the same) · draws: who draws, and who steps in · looks: always shown its own drawing once to improve it (0: only when a
-// program found faults in it)
+// seconds drawn from scratch (measured on 24 Dec 2026: Lite 7, Pro 27, Max 86 and then 71 for its second look) · draws: who draws,
+// and who steps in · looks: always shown its own drawing once to improve it (0: only when a program found faults in it)
 export const PIPELINES = [
   { id: 'zhorts-lite', name: 'Zhorts Lite', about: 'Quick and low-cost.', short: 15, per10: 10, draws: [SOL, SONNET], looks: 0, steps: STEPS },
   { id: 'zhorts-pro', name: 'Zhorts Pro', about: 'Stronger ideas and design.', short: 30, per10: 30, draws: [SONNET, SOL], looks: 0, steps: designedBy(SONNET) },
-  { id: 'zhorts-max', name: 'Zhorts Max', about: 'The best design Zhorts can make.', short: 60, per10: 130, draws: [OPUS, SONNET], looks: 1, steps: designedBy(OPUS, SONNET) },
+  { id: 'zhorts-max', name: 'Zhorts Max', about: 'The best design Zhorts can make.', short: 60, per10: 160, draws: [OPUS, SONNET], looks: 1, steps: designedBy(OPUS, SONNET) },
 ];
 export const DRAW_MOST = 95;    // seconds; a longer video is told with ready-made pieces (js/story.js)
 
