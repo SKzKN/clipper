@@ -7,6 +7,7 @@
 // Results live on the media item as m.transcript = { status, lang, engine, segments:[{start,end,text}], text }.
 import { serverAIAvailable, transcribeAudio, transcribeEstonian, creditsNow } from './cloud.js';
 import { checkSpeech } from './speech-check.js';
+import { openSound, hasSound } from './sound.js';
 import { S, mediaStore, mediaOf, commit, saveProject } from './store.js';
 import { bus } from './util.js';
 
@@ -45,7 +46,11 @@ export function askLanguage(m) {
   return c.ok ? null : { guess: c.guess };
 }
 
-export const needsTranscript = m => (m.type === 'video' || m.type === 'audio') && m.hasAudio !== false && !m.transcript && !live.has(m.id);
+// 'none' without `checked` is from before 23 Dec 2026, when sound the browser couldn't open was called "no speech": listen again
+export const needsTranscript = m => (m.type === 'video' || m.type === 'audio') && m.hasAudio !== false && (!m.transcript || (m.transcript.status === 'none' && !m.transcript.checked)) && !live.has(m.id);
+
+// A clip that has sound we could not turn into words → its media item, once: after `told`, the edit goes ahead without the words
+export const unheard = p => p.media.find(m => m.transcript?.status === 'error' && !m.transcript.told && !live.has(m.id)) || null;
 
 // Start (or join) transcription of every clip in the project that has none yet.
 export function ensureTranscripts(p) { for (const m of p.media) if (needsTranscript(m)) transcribeMedia(p, m); }
@@ -123,8 +128,8 @@ export function transcribeMedia(p, m, lang = p.settings.speechLang || 'auto', su
     } catch (e) {
       console.warn('transcription failed', e);
       if (e.code === 'missing') return null; // try again once the file has downloaded
-      const noAudio = /decod|audio/i.test(e?.message || '') && !/large|device/.test(e.message);
-      apply(p, m.id, { status: noAudio ? 'none' : 'error', lang, message: noAudio ? 'No speech or audio track found.' : e.message, code: e.code, at: Date.now() });
+      const silent = e.code === 'silent';
+      apply(p, m.id, { status: silent ? 'none' : 'error', lang, message: e.message, code: e.code, ...(silent ? { checked: true } : {}), at: Date.now() });
       return null;
     } finally {
       live.delete(m.id); emit(m.id);
@@ -238,7 +243,7 @@ async function pool(items, n, fn) {
 // → mono, 16 kHz. Decoding straight to 16 kHz keeps an hour of sound at a third of the memory it takes at 48 kHz.
 async function decode16k(blob) {
   try {
-    const b = await new OfflineAudioContext(1, 1, SR).decodeAudioData(await blob.arrayBuffer());
+    const b = await openSound(blob, () => new OfflineAudioContext(1, 1, SR));
     if (b.sampleRate === SR) {
       const x = b.getChannelData(0), n = b.numberOfChannels;
       for (let c = 1; c < n; c++) { const y = b.getChannelData(c); for (let i = 0; i < x.length; i++) x[i] += y[i]; }
@@ -248,8 +253,11 @@ async function decode16k(blob) {
   } catch (e) { console.warn('decoding at 16 kHz failed, trying the usual way', e.message); }
   const ac = new (window.AudioContext || window.webkitAudioContext)();
   let buf;
-  try { buf = await ac.decodeAudioData(await blob.arrayBuffer()); }
-  catch { throw new Error('Could not decode the audio track.'); }
+  try { buf = await openSound(blob, () => ac); }
+  catch {
+    if (await hasSound(blob).catch(() => null) === false) throw Object.assign(new Error('This clip has no sound.'), { code: 'silent' });
+    throw Object.assign(new Error('This browser couldn’t open the sound of this clip.'), { code: 'sound' });
+  }
   finally { ac.close(); }
   const off = new OfflineAudioContext(1, Math.max(1, Math.ceil(buf.duration * SR)), SR); // mono, 16 kHz
   const src = off.createBufferSource(); src.buffer = buf; src.connect(off.destination); src.start();

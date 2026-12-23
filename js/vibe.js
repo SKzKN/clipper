@@ -4,7 +4,7 @@ import { S, commit, undo, redo, setClipLength, scenes, end, ASPECTS, STYLES, imp
 import { engine, collectHits } from './engine.js';
 import { plan, applyOps, HELP, HELP_SHORT, SUGGESTIONS, aiSettings, finalize, claudeMode, aiName } from './ai.js';
 import { creditsNow, onCredits, fmtCredits, user } from './cloud.js';
-import { ensureTranscripts, awaitTranscripts, txStatus, retranscribe, askLanguage, SPEECH_LANGS } from './transcribe.js';
+import { ensureTranscripts, awaitTranscripts, txStatus, retranscribe, askLanguage, unheard, SPEECH_LANGS } from './transcribe.js';
 import { I, openSettings, exportMenu } from './ui.js';
 import { liveProgress } from './progress.js';
 
@@ -154,6 +154,12 @@ export function mountVibe(root, { home, studio }) {
     if (unclear) {
       const g = askLanguage(unclear).guess;
       res = { ops: [], reply: `I couldn’t make out the speech in “${unclear.name}”, so I haven’t started and this edit cost nothing. Which language is it${g ? ` (it might be ${g})` : ''}? Choose it next to the clip, then send your request again: it’s still in the box.` };
+      if (!sent.length) { input.value = typed; autosize(); }
+      pendingAtts.push(...attachments); renderAtts();
+    } else if (claudeMode() === 'server' && unheard(p)) {
+      // the same when the words are missing altogether, or the AI makes up a video of its own; sent a second time, it goes ahead
+      const m = unheard(p), t = m.transcript; t.told = true;
+      res = { ops: [], reply: `I couldn’t get the words from “${m.name}”, so I haven’t started and this edit cost nothing. ${t.code === 'sound' ? 'This browser couldn’t open its sound: try the video in Chrome on a computer.' : `${t.message} Press Retry next to the clip.`} Your request is still in the box. Send it again if you want the edit without the words.` };
       if (!sent.length) { input.value = typed; autosize(); }
       pendingAtts.push(...attachments); renderAtts();
     } else try { res = await plan(p, text, ctx); } catch (e) { res = { ops: [], reply: 'Something went wrong: ' + e.message }; }
