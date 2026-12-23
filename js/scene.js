@@ -118,6 +118,7 @@ function drawParts(ctx, parts, E, e, scale, T, pass) {
       ctx.strokeStyle = { r: C.r, g: C.g, y: C.y, d: C.mark, u: C.u, n: C.mark }[q.f || q.l] || C.line;
       if (q.solid) { ctx.fillStyle = C.line; ctx.fill(path); ctx.restore(); continue; }
       const cut = Math.min(e, q.cut ?? 1); if (cut <= 0) { ctx.restore(); continue; }
+      if (E.glass && q.f && /Z/i.test(q.d)) { ctx.save(); ctx.globalAlpha *= 0.46 * clamp(cut * 2 - 1, 0, 1); ctx.fillStyle = '#101014'; ctx.fill(path); ctx.restore(); } // a dark body, so the line is seen on any picture
       ctx.lineWidth = q.l ? Math.max(lw * 0.7, Math.min(q.w, lw * 1.5)) : lw; if (cut < 1 && !q.dyn) { const N = pathLen(q.d); ctx.setLineDash([N, N]); ctx.lineDashOffset = N * (1 - cut); } else if (q.dash) ctx.setLineDash(q.dash);
       ctx.stroke(path); ctx.restore(); continue;
     }
@@ -180,7 +181,7 @@ function drawActor(ctx, a, E, T, t, i) {
 // The scene into a box: its canvas is fitted in and stands in the middle.
 export function drawActors(ctx, b, q, T, u, t, ground, view = null) {
   const [vw, vh] = view ? [view.w, view.h] : CANVAS[q.place] || CANVAS.full, U = Math.min(b.w / vw, b.h / vh), E = { ...colours(T, ground, q.hand), u, scale: U, t };
-  if (q.hand === 'line') { const onPicture = q.place === 'over' || q.place === 'low'; E.C = { ...E.C, line: onPicture ? '#FFFFFF' : readable(E.of('ink'), E.g, 4.5), mark: onPicture ? pick([E.of('accent'), E.of('accent2'), '#FFD166'], c => lumOf(c) > 0.28) || '#FFD166' : readable(E.of('accent'), E.g, 2.6) }; }
+  if (q.hand === 'line') { const onPicture = q.place === 'over' || q.place === 'low'; E.glass = onPicture; E.C = { ...E.C, line: onPicture ? '#FFFFFF' : readable(E.of('ink'), E.g, 4.5), mark: onPicture ? pick([E.of('accent'), E.of('accent2'), '#FFD166'], c => lumOf(c) > 0.28) || '#FFD166' : readable(E.of('accent'), E.g, 2.6) }; }
   const put = c => { c.save(); c.translate(b.x + (b.w - vw * U) / 2, b.y + (b.h - vh * U) * (q.place === 'low' ? 1 : 0.5)); if (view) c.translate(-view.x * U, -view.y * U); q.actors.forEach((a, i) => { c.save(); drawActor(c, a, E, T, t, i); c.restore(); }); c.restore(); };
   if (q.place !== 'over' || q.hand === 'paper') return put(ctx);
   // on the footage: one soft shadow round the whole drawing, so it stands off whatever is behind it
@@ -198,7 +199,8 @@ function roomsOver(face, tall) {
   const [fx, fy, fw, fh] = face || HOLD, hair = fw * 0.12, out = [], add = r => { if (r.w > 14 && r.h > 9) out.push(r); };
   add({ at: 'left', x: 5, y: tall ? 9 : 10, w: fx + hair - 6, h: tall ? 60 : 62 }); add({ at: 'right', x: fx + fw - hair + 1, y: tall ? 9 : 10, w: 94 - fx - fw + hair, h: tall ? 60 : 62 });
   if (tall) { add({ at: 'above', x: 6, y: 7, w: 88, h: fy - 8 }); const y = Math.max(fy + fh + 1.5, 44); add({ at: 'below', x: 6, y, w: 88, h: 79.5 - y, cap: 0.848 }); }
-  return out.length ? out : [{ at: 'below', x: 6, y: 63, w: 88, h: 16.5, cap: 0.848 }];
+  // a face that fills the picture: rather over the forehead than over the mouth
+  return out.length ? out : fy + fh > 66 ? [{ at: 'above', x: 6, y: 6, w: 88, h: Math.max(13, fy + fh * 0.24 - 6) }] : [{ at: 'below', x: 6, y: 63, w: 88, h: 16.5, cap: 0.848 }];
 }
 // The part where a scene can be shown largest, and how large: nothing wider than half the frame unless it holds words.
 function bestRoom(q, W, H, tall) {

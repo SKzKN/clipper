@@ -184,13 +184,17 @@ export function buildScene(raw, m, i, story, words) {
   const W = WAYS[story.way], view = CANVAS[m.place], len = m.end - m.t, sec = (e, d) => { const t = e?.on != null ? whenSaid(words, e.on, m.a, m.b) : e?.at != null && isFinite(+e.at) ? m.t + +e.at : null; return t == null ? d : Math.max(0, Math.min(len - 0.6, t - m.t - 0.08)); };
   let given = (Array.isArray(raw?.actors) ? raw.actors : []).filter(a => a && typeof a === 'object'); if (W.only) given = given.filter(a => String(a.is).toLowerCase() === W.only || a.is === 'text');
   const actors = given.map((a, k) => { const at = sec(a, a.on != null ? Math.min(len * 0.5, 0.25 * k) : 0), does = (Array.isArray(a.does) ? a.does : a.does ? [a.does] : []).filter(e => e && typeof e === 'object'); return { ...a, at, does: does.map((e, j) => ({ ...e, at: Math.max(at + (e.do === 'move' && a.x != null && (a.x < 0 || a.x > 100) ? 0 : 0.3), sec(e, at + 0.7 + j * 0.6)) })) }; });
-  const flip = story.flip, q = normalizeScene({ place: m.place, hand: W.hand, words: m.words, wordsAt: flip === (i % 2 === 0) ? 'bottom' : 'top', align: story.way === 'moments' && i % 2 ? 'center' : undefined, back: raw?.back, floor: m.place === 'full' || m.place === 'beside' ? raw?.floor : undefined, low: m.place === 'beside' && (story.way === 'thread' ? flip : flip === (i % 2 === 0)), come: W.come[i % W.come.length], face: story.face, actors }); if (!q) return null;
+  const flip = story.flip, q = normalizeScene({ place: m.place, hand: W.hand, words: m.words, wordsAt: flip === (i % 2 === 0) ? 'bottom' : 'top', align: story.way === 'moments' && i % 2 ? 'center' : undefined, back: raw?.back, floor: m.place === 'full' || m.place === 'beside' ? raw?.floor : undefined, low: m.place === 'beside' && (story.way === 'thread' ? flip : flip === (i % 2 === 0)), come: W.come[i % W.come.length], face: m.face || story.face, actors }); if (!q) return null;
   if (story.way === 'thread') q.wordsAt = 'top';
   for (const a of q.actors) { // long enough to be seen: nothing comes in the last second or leaves right after it came
     if (len < 12) a.at = Math.min(a.at, Math.max(0, len - (W.only ? 0.7 : 1.4))); a.does = a.does.filter(e => e.do !== 'leave' || (e.at = Math.max(e.at, a.at + (W.only ? 0.6 : 1.4))) < len - 0.2);
   }
   q.actors = q.actors.filter(a => a.is !== 'bubble' || a.say); if (q.actors.every(a => MARKS.includes(a.is))) return null; // a mark belongs to something
-  if (m.place === 'over') q.actors = q.actors.filter(a => !['arrow', 'loop', 'stroke'].includes(a.is)); // beside a face the group is moved, so these would point at nothing
+  if (m.place === 'over') { // beside a face the group is moved, so arrows and rings would point at nothing, also those the AI drew itself
+    const strokes = a => ['arrow', 'loop', 'stroke'].includes(a.is) || (a.is === 'shape' && a.parts.every(x => x.line)); if (q.actors.some(a => !strokes(a))) q.actors = q.actors.filter(a => !strokes(a));
+  }
+  // a scene in which nothing happens: its main thing does what it can do
+  if (!W.only && !q.actors.some(a => a.does.length)) { const main = q.actors.filter(a => PROPS[a.is]?.[3]?.verb && !MARKS.includes(a.is)).sort((a, b) => b.size - a.size)[0]; if (main && len - main.at > 1.6) main.does = [{ at: Math.min(main.at + 1, len - 1.2), do: 'act' }]; }
   // everything that comes to rest on the stage rests inside it
   for (const a of q.actors) {
     const mv = a.does.filter(e => e.do === 'move').pop(), rest = { ...a, x: mv?.x ?? a.x, y: mv?.y ?? a.y, size: a.does.filter(e => e.do === 'size').pop()?.size ?? a.size };
