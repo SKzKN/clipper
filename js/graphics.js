@@ -10,6 +10,7 @@
 import { clamp, easeOut, easeInOut, lerp } from './util.js';
 import { normalizeDesign, drawDesignGraphic, speaker, pageState, makeRoom, pageMove, inOut, inRoom } from './design.js';
 import { drawPicture } from './infographic.js';
+import { drawSceneGraphic } from './scene.js';
 
 export const GRAPHIC_KINDS = ['infographic', 'page', 'statement', 'points', 'cards', 'stat', 'quote', 'article', 'chart', 'chapter', 'lower', 'cta', 'endcard'];
 
@@ -134,6 +135,7 @@ export function normalizeKit(k = {}) {
     direction: String(k.direction || '').slice(0, 400), base: /^lib_[a-z_]+$/.test(k.base || '') ? k.base : null,
     ...(k.design ? { design: normalizeDesign(k.design) } : {}), // a look composed for one brand (js/design.js)
     ...(k.brand ? { brand: String(k.brand) } : {}), // laid over with a brand look (js/brand.js)
+    ...(/^[a-z]{2,12}$/.test(k.way || '') ? { way: k.way } : {}), // how the video it was made for is told (js/story.js)
   };
 }
 export function kitTheme(k, brandColor) {
@@ -453,6 +455,7 @@ export function scaleToFit(ctx, g, box, T, u, maxH, maxUp = 1) {
 // opts: { under: canvas with the frame beneath (the speaker) or null, media: img/video for the page window,
 //         capsOn, hit(x, y, w, h) }. Returns { capY, capX, capW } so captions can move out of the way.
 export function drawGraphic(ctx, W, H, g, lt, d, T, opts = {}) {
+  if (g.draw?.type === 'scene') { UP = false; LT = lt; const r = drawSceneGraphic(ctx, W, H, g, lt, d, T, opts); if (g.draw.place === 'beside' && opts.under) pageState.over = 'split'; return r; } // a drawn scene (js/scene.js)
   if (g.kind === 'infographic' && g.draw) { UP = !!T.upper; LT = lt; return drawInfographic(ctx, W, H, g, lt, d, T, opts); }
   if (T.design && g.kind !== 'lower') { UP = false; LT = lt; return drawDesignGraphic(ctx, W, H, g, lt, d, T, opts); }
   const u = Math.min(W, H) / 1080, vertical = H > W;

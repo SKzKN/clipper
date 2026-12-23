@@ -33,6 +33,9 @@ export const PIPELINES = [
       director: ['openai/gpt-6-luna', ''],   // creative director: writes the direction for the graphics, beat by beat
       graphics: ['openai/gpt-6-luna', ''],   // designer: builds the graphics the director asked for
       looks: ['openai/gpt-6-luna', ''],      // brand looks: directions and layouts (Luna also sees the brandbook pages)
+      story: ['openai/gpt-6-luna', ''],      // "Own style": sees frames of the cut, picks a way of telling and the moments to show
+      scenes: ['openai/gpt-6-luna', ''],     //   stages those moments with things that act them out
+      look_over: ['openai/gpt-6-luna'],      //   is shown the result and repairs it (needs a model that sees)
       qa: ['', 'openai/gpt-6-luna'],         // quality control: a different model from the designer checks the result
     },
   },
