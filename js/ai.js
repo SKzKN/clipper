@@ -945,7 +945,7 @@ function wordsNote(p, text) {
 function transcriptOf(m) {
   const t = m.transcript;
   if (!t) return (m.type === 'video' || m.type === 'audio') ? { transcript: 'not transcribed yet' } : {};
-  if (t.status !== 'done') return { transcript: t.status === 'none' ? 'no speech' : 'transcription failed' };
+  if (t.status !== 'done') return { transcript: t.status === 'none' ? 'no speech' : 'unknown: the clip has sound, but it could not be turned into words. Never tell the user it has no speech, and keep the clip in the video.' };
   // around the part in use a little more is listed, so "add the sentence before" works
   const part = FOCUS?.[m.id], near = part && (FOCUS.short ? part : part.map(r => ({ start: r.start - 20, end: r.end + 20 })));
   let out = '';

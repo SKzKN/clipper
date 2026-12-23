@@ -3,6 +3,7 @@ import { S, end, carve, splitClip, makeClip, mediaOf, mediaURL, snapshotOf, push
 import { engine } from './engine.js';
 import { clamp, esc, tc, uid, snapFrame, bus } from './util.js';
 import { MOOD_DEF } from './music.js';
+import { openSound } from './sound.js';
 
 export const TL = { tool: 'select', snap: true, linked: true };
 
@@ -12,8 +13,7 @@ async function peaks(mediaId) {
   peaksCache[mediaId] = 'loading';
   try {
     const blob = await mediaStore.get(mediaId);
-    const ac = new OfflineAudioContext(1, 44100, 44100);
-    const buf = await ac.decodeAudioData(await blob.arrayBuffer());
+    const buf = await openSound(blob, () => new OfflineAudioContext(1, 44100, 44100));
     const d = buf.getChannelData(0), N = Math.min(6000, Math.ceil(buf.duration * 100));
     const out = new Float32Array(N), step = Math.floor(d.length / N);
     for (let i = 0; i < N; i++) { let m = 0; for (let j = i * step; j < (i + 1) * step; j += 4) m = Math.max(m, Math.abs(d[j])); out[i] = m; }
