@@ -3,6 +3,7 @@
 // what the speaker says; nothing is stock footage and no figure is made up (a trend without data has no numbers on it).
 import { clamp, lerp, easeOut, easeInOut } from './util.js';
 import { drawSketch } from './sketch.js';
+import { normalizeScene } from './scene.js';
 
 export const DRAW_TYPES = ['hub', 'flow', 'crowd', 'map', 'trend', 'compare', 'calendar', 'object', 'share', 'stack'];
 
@@ -90,6 +91,7 @@ const str = (v, n = 40) => String(v ?? '').replace(/\*/g, '').trim().slice(0, n)
 const item = q => { const o = typeof q === 'string' ? { label: q } : q && typeof q === 'object' ? q : {}; const label = str(o.label ?? o.title ?? o.text, 34), value = str(o.value, 14); return label || value || ICONS[o.icon] ? { icon: iconFor(label, o.icon), label, ...(value ? { value } : {}) } : null; };
 const num = v => { const m = String(v ?? '').replace(/,/g, '').match(/-?\d+(\.\d+)?/); return m ? +m[0] : null; };
 export function normalizeDraw(d) {
+  if (d?.type === 'scene') return normalizeScene(d);
   if (!d || typeof d !== 'object' || !DRAW_TYPES.includes(d.type)) return null;
   const items = (Array.isArray(d.items) ? d.items : []).map(item).filter(Boolean).slice(0, 6), out = { type: d.type };
   if (items.length) out.items = items;

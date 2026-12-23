@@ -42,10 +42,20 @@ export function pickedShort(text, list, placed) {
 // Measured by the recogniser (seg.at), or estimated: words share the voiced part of the phrase by their length, and the
 // end of a sentence or clause is put on the pause that is really there. runs: the voiced parts of the clip (media.speech)
 // → { at: when each word starts, to: when it ends }
+// The recogniser sometimes puts several words on one instant, often before the voice even starts: they get the least time
+// a word takes, one after another, so none of them is lost. voice: when the voice starts.
+function spread(at, words, voice, end) {
+  const least = w => 0.05 + 0.018 * Math.min(8, w.length); if (!at.some((t, i) => i && t - at[i - 1] < 0.04)) return at;
+  const out = [...at]; if (out.length > 1 && out[1] - out[0] < 0.04) out[0] = Math.max(out[0], Math.min(voice, end));
+  for (let i = 1; i < out.length; i++) out[i] = Math.max(out[i], out[i - 1] + least(words[i - 1]));
+  for (let i = out.length - 1, top = end - 0.05; i >= 0; i--) { out[i] = Math.min(out[i], top); top = out[i] - 0.03; } // and never past the end of the phrase
+  return out;
+}
 export function wordTimes(seg, words, runs) {
   const on = (runs || []).map(([a, b]) => [Math.max(a, seg.start), Math.min(b, seg.end)]).filter(([a, b]) => b - a > 0.05);
   if (!on.length) on.push([seg.start, seg.end]);
-  if (seg.at?.length === words.length) return { at: seg.at, to: words.map((_, i) => { const t = seg.at[i], next = seg.at[i + 1] ?? seg.end, run = on.find(q => q[1] > t + 0.1); return run ? Math.min(next, Math.max(run[1], t)) : next; }) };
+  const at = seg.at?.length === words.length && spread(seg.at, words, on[0][0], seg.end);
+  if (at) return { at, to: words.map((_, i) => { const t = at[i], next = at[i + 1] ?? seg.end, run = on.find(q => q[1] > t + 0.1); return run ? Math.min(next, Math.max(run[1], t)) : next; }) };
   const ends = []; let v = 0; for (const [a, b] of on) ends.push(v += b - a); // voiced time up to the end of each run
   const total = words.reduce((n, w) => n + w.length + 1, 0), edge = [0]; for (const w of words) edge.push(edge[edge.length - 1] + (w.length + 1) / total * v);
   const pins = [[0, 0]]; // [word, voiced time]

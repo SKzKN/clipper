@@ -227,7 +227,7 @@ export function mountVibe(root, { home, studio }) {
     ownBtn.title = !on ? 'Design a new style just for this video, from what is said in it' : p.own.made ? 'This video has its own style. Ask for “a new style” to get another one.' : 'On: your next request also designs a new style for this video. This uses some extra credits.';
   };
   ownBtn.onclick = () => {
-    p.own = { on: !p.own?.on }; saveProject(p); renderOwn(); renderSel(); input.focus();
+    p.own = { on: !p.own?.on, ...(p.own?.ways ? { ways: p.own.ways } : {}) }; saveProject(p); renderOwn(); renderSel(); input.focus();
     if (p.own.on && claudeMode() == null) toast('Log in to have a style designed for this video.');
   };
   renderOwn();
