@@ -4,6 +4,7 @@
 import { SUPABASE_URL, SUPABASE_ANON_KEY, BILLING } from './config.js';
 import { S, cloudHooks, allLocalProjects, loadProject, putLocalProject, saveProjectNow, flushProject, saveState, deleteProject, mediaStore } from './store.js';
 import { toast } from './util.js';
+import { lang } from './i18n.js';
 
 export const cloudEnabled = !!(SUPABASE_URL && SUPABASE_ANON_KEY);
 const AFTER_LOGIN = 'zhorts.afterLogin';
@@ -30,7 +31,7 @@ function setBalance(b) {
   credits = { ...credits, monthly: b.monthly, extra: b.extra, total: b.total };
   emitCredits();
 }
-export const fmtCredits = n => { const v = Number(n) || 0; return Math.abs(v) >= 100 ? Math.round(v).toLocaleString() : (Math.round(v * 10) / 10).toLocaleString(); };
+export const fmtCredits = n => { const v = Number(n) || 0, there = lang() === 'en' ? undefined : lang(); return Math.abs(v) >= 100 ? Math.round(v).toLocaleString(there) : (Math.round(v * 10) / 10).toLocaleString(there); };
 export function onAuthChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 const emit = () => listeners.forEach(f => { try { f(user()); } catch (e) { console.warn(e); } });
 

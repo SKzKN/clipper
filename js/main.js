@@ -13,6 +13,7 @@ import { initCloud, cloudEnabled, user, onAuthChange, rememberAfterLogin, passwo
 import { mountLogin } from './login.js';
 import { mountImport, mountClaim } from './handoff.js';
 import { mountDashboard } from './dashboard.js';
+import { langReady } from './i18n.js';
 
 const app = document.getElementById('app');
 let dispose = null, current = 0, shown = null;
@@ -128,7 +129,16 @@ onAuthChange(u => {
   if (/^\/(p|studio)\//.test(h) && u) return; // keep editing undisturbed
   route();
 });
-openProjects().then(initCloud).finally(() => { route(); syncBrands(); });
+Promise.all([langReady, openProjects().then(initCloud)]).finally(() => { route(); syncBrands(); });
+// The texts change by themselves (js/i18n.js); a page with pictures drawn in the old language is put up again, unless something was started on it.
+bus.on('lang', () => {
+  if (/^#\/(p|studio|login|import|claim)\b/.test(location.hash)) return;
+  const begun = app.querySelector('.attach, .z-dots') || [...app.querySelectorAll('textarea, input:not([type=file], [type=checkbox], [type=radio], [type=range], [type=color])')].some(x => x.value !== x.defaultValue);
+  if (begun) return;
+  const y = app.firstElementChild?.scrollTop || 0;
+  document.querySelectorAll('.dropdown').forEach(d => d.remove());
+  route(); if (app.firstElementChild) app.firstElementChild.scrollTop = y;
+});
 
 // Another tab saved the open project: pick up its copy instead of keeping a stale one (unless this tab has unsaved edits).
 bus.on('saved-elsewhere', ({ id }) => {

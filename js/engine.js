@@ -5,6 +5,7 @@ import { MusicPlayer, musicLevel } from './music.js';
 import { cover, drawGraphic, drawBlockCaption, drawGlowCaption, themeFor, fontsReady, drawProgress, paperGrid, hexOf, contrast } from './graphics.js';
 import { CAPTION_THEMES, drawThemedCaption } from './captions.js';
 import { boardFits, boardAt, modeOf, drawBoardGround, drawBoardFootage, drawBoardEdge, drawBoardTitle, drawBoardGraphic, boardClip } from './board.js';
+import { tr as word } from './i18n.js';
 import { drawStageLogo, drawDesignFootage, drawDesignLogo, pageState } from './design.js';
 
 const KF_PROPS = ['x', 'y', 'scale', 'rotation', 'opacity'];
@@ -358,7 +359,7 @@ function drawOffline(ctx, W, H, name) {
   ctx.fillStyle = '#5a0f12'; ctx.fillRect(0, 0, W, H);
   const u = Math.min(W, H) / 1080;
   ctx.fillStyle = '#fff'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.font = `700 ${60 * u}px Inter, sans-serif`; ctx.fillText('Media Offline', W / 2, H / 2 - 30 * u);
+  ctx.font = `700 ${60 * u}px Inter, sans-serif`; ctx.fillText(word('Media Offline'), W / 2, H / 2 - 30 * u);
   ctx.font = `400 ${32 * u}px Inter, sans-serif`; ctx.fillText(name || '', W / 2, H / 2 + 40 * u);
 }
 

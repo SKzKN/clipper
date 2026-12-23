@@ -5,6 +5,7 @@ import { I, openSettings } from './ui.js';
 import { LIBRARY, libraryKit } from './style-library.js';
 import { Engine } from './engine.js';
 import { loadFonts } from './graphics.js';
+import { tr, lang } from './i18n.js';
 import { localPlan, applyOps } from './ai.js';
 import { headerHTML, bindHeader, footerHTML, bindAspect, isLoggedIn, IMPORT_IC, ytBoxHTML, bindYtBox, youtubeId, YT_LINK, faqHTML } from './marketing.js';
 import { brandPillHTML, bindBrandPill, pickedBrand } from './brand-ui.js';
@@ -80,15 +81,16 @@ const importBtn = cls => `<label class="zb ${cls}" tabindex="0">${IMPORT_IC}<spa
 let thumbEngine;
 const thumbCache = new Map();
 function templateThumb(t) {
-  if (thumbCache.has(t.title)) return thumbCache.get(t.title);
+  const id = lang() + t.title; if (thumbCache.has(id)) return thumbCache.get(id);
   thumbEngine ||= new Engine();
   const p = newProject(t.title); p.settings.style = t.style; p.settings.aspect = t.aspect;
   applyOps(p, localPlan(p, t.prompt).ops.map(o => (o.op === 'generate' ? { ...o, style: t.style, aspect: t.aspect } : o)));
-  if (t.hook && p.clips[0]?.scene) { p.clips[0].scene.headline = t.hook; p.clips = p.clips.filter(c => c.type !== 'caption'); p.settings.captions.on = false; }
+  const hook = tr(t.hook || (lang() === 'en' ? '' : t.title));
+  if (hook && p.clips[0]?.scene) { p.clips[0].scene.headline = hook; p.clips = p.clips.filter(c => c.type !== 'caption'); p.settings.captions.on = false; }
   thumbEngine.p = p; thumbEngine.resize(0.5);
   const [aw, ah] = t.aspect.split(':').map(Number);
   const c = thumbEngine.still(Math.min(1.6, p.clips[0]?.duration * 0.7 || 1), Math.min(900, Math.round(CARD_H * 2 * aw / ah)));
-  const url = c.toDataURL('image/jpeg', 0.8); thumbCache.set(t.title, url);
+  const url = c.toDataURL('image/jpeg', 0.8); thumbCache.set(id, url);
   return url;
 }
 const PICK = 'zhorts.tpl'; // the template chosen on the Templates page, attached to the home prompt on arrival
@@ -181,7 +183,7 @@ ${signedIn ? '' : '<div class="z-glow" aria-hidden="true"></div>'}
     // a YouTube link can't be downloaded, so it goes to the page that asks for the creator's own copy
     const link = !files.length && !picked && text.split(/\s+/).find(w => youtubeId(w));
     if (link) { sessionStorage.setItem(YT_LINK, JSON.stringify({ url: link, ask: text.replace(link, '').replace(/\s+/g, ' ').trim() })); location.hash = '#/youtube'; return; }
-    const p = newProject();
+    const p = newProject(tr('Untitled short'));
     p.settings.aspect = opts.aspect || $('#aspect', root).value;
     const st = opts.style || $('#style', root).value;
     if (st) p.settings.style = st;
@@ -193,14 +195,14 @@ ${signedIn ? '' : '<div class="z-glow" aria-hidden="true"></div>'}
     for (const f of files) { try { ids.push((await importFile(p, f)).id); } catch (e) { toast(e.message, 'error'); } }
     // With a template attached: its own brief when nothing is typed, otherwise the user's idea built on the template.
     const clips = files.some(f => f.type.startsWith('video/')); // with clips attached a template is a look, never a script that replaces them
-    let prompt = picked && clips ? `${text || 'Make an engaging short from my clip.'}\n\nMy clip is the video: keep me on screen and cut it. I picked the “${picked.title}” template for its look, and the project is already set to it (current_style): keep that style, and make moving infographics and b-roll about what I say in it.` : picked ? (text ? `${text}\n\nBuild it on the “${picked.title}” template: same look, format and structure as “${picked.prompt}”.` : picked.prompt) : text || 'Make a short from my clips';
-    if (st && !new RegExp(STYLES[st].name, 'i').test(prompt)) prompt += ` (${STYLES[st].name.toLowerCase()} style)`;
+    let prompt = picked && clips ? `${text || tr('Make an engaging short from my clip.')}\n\n${tr(`My clip is the video: keep me on screen and cut it. I picked the “${picked.title}” template for its look, and the project is already set to it (current_style): keep that style, and make moving infographics and b-roll about what I say in it.`)}` : picked ? (text ? `${text}\n\n${tr(`Build it on the “${picked.title}” template: same look, format and structure as “${picked.prompt}”.`)}` : tr(picked.prompt)) : text || tr('Make a short from my clips');
+    if (st && !new RegExp(STYLES[st].name, 'i').test(prompt)) prompt += ' ' + tr(`(${STYLES[st].name.toLowerCase()} style)`);
     saveProjectNow(p);
     localStorage.setItem('zhorts.pending.' + p.id, JSON.stringify({ text: prompt, attachments: ids }));
     open(p.id);
   }
   go.onclick = () => create();
-  root.querySelectorAll('[data-sug]').forEach(b => (b.onclick = () => { ta.value = b.dataset.sug; upd(); ta.focus(); }));
+  root.querySelectorAll('[data-sug]').forEach(b => (b.onclick = () => { ta.value = tr(b.dataset.sug); upd(); ta.focus(); }));
   bindHeader(root, { onStart: () => ta.focus() });
 
   bindAspect(root);

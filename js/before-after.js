@@ -5,6 +5,7 @@ import { Engine } from './engine.js';
 import { loadFonts } from './graphics.js';
 import { finalize } from './ai.js';
 import { libraryKit } from './style-library.js';
+import { tr as word } from './i18n.js';
 
 const W = 540, H = 960, STYLE = 'lib_keynote', MEDIA = 'm_demo_speaker';
 // The take, second by second: what is kept, and what is cut out of it.
@@ -82,8 +83,8 @@ function editedProject() {
   p.settings.look = 'warm'; p.settings.captions = { ...p.settings.captions, on: true, style: 'block' }; p.settings.music.on = false;
   p.media = [{ id: MEDIA, type: 'image', name: 'take.mp4', width: W, height: H }];
   let at = 0;
-  TAKE.filter(x => x[0] === 'keep').forEach(([, d, text], i) => { p.clips.push(makeClip('image', 'V1', at, d, { name: 'take', mediaId: MEDIA, motion: i % 2 ? 'pull' : 'push', caption: text })); at += d; });
-  p.clips.push(makeClip('graphic', 'V2', 6.6, 3.2, { name: 'Graphic', graphic: { kind: 'stat', layout: 'overlay', kicker: 'EVERY MORNING', stat: '2 h', label: 'for the work that matters', headline: '' } }));
+  TAKE.filter(x => x[0] === 'keep').forEach(([, d, text], i) => { p.clips.push(makeClip('image', 'V1', at, d, { name: 'take', mediaId: MEDIA, motion: i % 2 ? 'pull' : 'push', caption: word(text) })); at += d; });
+  p.clips.push(makeClip('graphic', 'V2', 6.6, 3.2, { name: 'Graphic', graphic: { kind: 'stat', layout: 'overlay', kicker: word('EVERY MORNING'), stat: '2 h', label: word('for the work that matters'), headline: '' } }));
   finalize(p);
   return p;
 }

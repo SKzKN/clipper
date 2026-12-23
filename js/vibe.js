@@ -2,11 +2,12 @@
 import { LOGO_SVG, esc, fmt, toast, $, bus, clamp, modal } from './util.js';
 import { S, commit, undo, redo, setClipLength, scenes, end, ASPECTS, STYLES, importFile, saveProject, saveState, snapshotOf, restoreSnapshot, mediaOf, canvasSize } from './store.js';
 import { engine, collectHits } from './engine.js';
-import { plan, applyOps, HELP, HELP_SHORT, aiSettings, finalize, claudeMode, aiName } from './ai.js';
+import { plan, applyOps, HELP, HELP_SHORT, aiSettings, finalize, claudeMode, aiName, goesBack } from './ai.js';
 import { creditsNow, onCredits, fmtCredits, user } from './cloud.js';
 import { ensureTranscripts, awaitTranscripts, txStatus, retranscribe, transcribeMedia, askLanguage, unheard, SPEECH_LANGS } from './transcribe.js';
 import { I, openSettings, exportMenu } from './ui.js';
 import { liveProgress } from './progress.js';
+import { tr } from './i18n.js';
 
 const SVG = d => `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const PEN = SVG('<path d="M4 20l4.5-1L19 8.5 15.5 5 5 15.5z"/><path d="M13.5 7l3.5 3.5"/>');
@@ -65,9 +66,8 @@ export function mountVibe(root, { home, studio }) {
         <div class="stage" id="stage"><div class="frame" id="frame"></div><div class="bigplay paused" id="bigplay"><div>${I.play}</div></div>
           <canvas class="draw-layer" id="drawlayer"></canvas>
           <div class="cm-layer" id="cmlayer"></div>
-          <button class="draw-btn cm-btn" id="cmbtn" title="Pin a comment to a moment (C)" aria-pressed="false">${NOTE} <span>Comment</span></button>
+          <div class="stage-btns"><button class="draw-btn cm-btn" id="cmbtn" title="Pin a comment to a moment (C)" aria-pressed="false">${NOTE} <span>Comment</span></button><button class="draw-btn" id="drawbtn" title="Draw on the frame to show what to change (D)">${PEN} Draw</button></div>
           <div class="cm-hint" id="cmhint">Click the frame, or drag along the timeline below</div>
-          <button class="draw-btn" id="drawbtn" title="Draw on the frame to show what to change (D)">${PEN} Draw</button>
           <div class="draw-bar" id="drawbar">
             <button data-dt="pen" title="Pen">${PEN}</button><button data-dt="box" title="Box">${BOX}</button><button data-dt="arrow" title="Arrow">${ARROW}</button>
             <span class="sep"></span>${INK.map(c => `<button class="sw" data-dc="${c}" style="--c:${c}" title="Colour"></button>`).join('')}
@@ -133,8 +133,8 @@ export function mountVibe(root, { home, studio }) {
     text = text.trim();
     const sent = notes ? comments() : [], at = sent.map(moment), typed = text;
     if ((!text && !attachments.length && !sent.length) || busy) return;
-    if (sent.length) text = `${text ? text + '\n\n' : ''}My comments on the video:\n${sent.map((c, i) => `${i + 1}. [${when(at[i])}] ${c.text}`).join('\n')}`;
-    else if (!text) text = 'Make a short from my clips';
+    if (sent.length) text = `${text ? text + '\n\n' : ''}${tr('My comments on the video:')}\n${sent.map((c, i) => `${i + 1}. [${when(at[i])}] ${c.text}`).join('\n')}`;
+    else if (!text) text = tr('Make a short from my clips');
     busy = true; send.disabled = true;
     if (sent.length) { p.comments = []; closeNote(); setNoting(false); renderNotes(); }
     const mk = markup; markup = null;
@@ -146,7 +146,7 @@ export function mountVibe(root, { home, studio }) {
     const t0 = performance.now();
     const ctx = { selected: mk ? mk.scene : selected, attachments, markup: mk, ...(pick ? { pick } : {}), ...(sent.length ? { typed, comments: sent.map((c, i) => ({ text: c.text, ...at[i], ...(c.point ? { point: c.point, targets: c.targets, img: c.img } : {}) })) } : {}) };
     // let the AI hear the clips: try again where the words are missing, and wait for any transcription still running
-    const deaf = () => claudeMode() === 'server' && !/^\s*(undo|redo)\b/i.test(text) && unheard(p).length > 0;
+    const deaf = () => claudeMode() === 'server' && !goesBack(text) && unheard(p).length > 0;
     if (deaf()) unheard(p).forEach(m => transcribeMedia(p, m, m.transcript.lang));
     ensureTranscripts(p);
     const listening = p.media.filter(m => txStatus(m.id)).map(m => m.id);
@@ -246,7 +246,7 @@ export function mountVibe(root, { home, studio }) {
     if (mk) {
       const [i, n] = mk.dataset.short.split(':').map(Number), from = p.chat[i].shorts, s = from.list.find(x => x.n === n);
       if (!mediaOf(p, from.media)?.shorts?.list.some(x => x.n === n && x.title === s.title)) return toast('That list is out of date. Ask for the shorts again.', 'error');
-      return doSend(`Make short ${n}: “${s.title}”`, [], false, { media: from.media, n });
+      return doSend(tr(`Make short ${n}: “${s.title}”`), [], false, { media: from.media, n });
     }
     if (e.target.closest('[data-nowords]')) {
       if (busy) return;
@@ -284,7 +284,7 @@ export function mountVibe(root, { home, studio }) {
     highlightPlaying();
   }
   $('#strip', root).onclick = e => {
-    if (e.target.closest('[data-addscene]')) { doSend('add a scene "Your next idea"'); return; }
+    if (e.target.closest('[data-addscene]')) { doSend(tr('add a scene "Your next idea"')); return; }
     const c = e.target.closest('.scene-card'); if (!c) return;
     const i = +c.dataset.i;
     selected = selected === i ? null : i;

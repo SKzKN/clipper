@@ -6,6 +6,7 @@ import { I, dropdown } from './ui.js';
 import { cloudEnabled, user, signOut, creditsNow, refreshCredits, fmtCredits, billingEnabled, billing } from './cloud.js';
 import { Engine } from './engine.js';
 import { localPlan, applyOps } from './ai.js';
+import { tr, lang, langHTML } from './i18n.js';
 
 // ------------------------------------------------------------------ shared chrome
 const check = `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`;
@@ -24,8 +25,8 @@ export function headerHTML(active = '') {
   return `<nav class="z-nav">
       <a class="z-brand" href="#/" aria-label="Zhorts home">${LOGO_SVG(26)}${WORDMARK}</a>
       <div class="z-navlinks">${links}</div>
-      <div class="z-navright">${accountHTML()}<button class="z-menu" type="button" aria-label="Menu" aria-expanded="false" aria-controls="z-mnav" data-menu><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button></div>
-      <div class="z-mnav" id="z-mnav" hidden>${links}${login}</div>
+      <div class="z-navright">${langHTML()}${accountHTML()}<button class="z-menu" type="button" aria-label="Menu" aria-expanded="false" aria-controls="z-mnav" data-menu><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button></div>
+      <div class="z-mnav" id="z-mnav" hidden>${links}${login}${langHTML()}</div>
     </nav>`;
 }
 // Right side of the header: the account button when signed in, otherwise Log in and Get started.
@@ -69,6 +70,7 @@ export function bindHeader(root, { onStart } = {}) {
       <div class="sep"></div>
       <div class="it" data-go="projects">Your projects</div>
       <div class="it" data-go="pricing">Plans &amp; pricing</div>
+      <div class="acct-lang"><span>Language</span>${langHTML()}</div>
       <div class="sep"></div>
       <div class="it" data-go="out">Log out</div>`, {
       align: acct.getBoundingClientRect().left < 320 ? 'left' : 'right', // in the workspace sidebar the menu opens to the right
@@ -148,8 +150,8 @@ const SAMPLES = {
 };
 function buildSample(key) {
   const s = SAMPLES[key];
-  const p = newProject(s.title); p.settings.style = s.style; p.settings.aspect = s.aspect;
-  applyOps(p, localPlan(p, s.prompt).ops.map(o => (o.op === 'generate' ? { ...o, style: s.style, aspect: s.aspect, scenes: s.scenes || o.scenes } : o)));
+  const p = newProject(s.title), scenes = s.scenes?.map(x => Object.fromEntries(Object.entries(x).map(([k, v]) => [k, k === 'layout' ? v : tr(v)]))); p.settings.style = s.style; p.settings.aspect = s.aspect;
+  applyOps(p, localPlan(p, s.prompt).ops.map(o => (o.op === 'generate' ? { ...o, style: s.style, aspect: s.aspect, scenes: scenes || o.scenes } : o)));
   return p;
 }
 // One engine renders every preview canvas on the page; stops when the page unmounts.
@@ -176,7 +178,7 @@ const phone = (key, label, color, tag) => `<figure class="z-phone"><div class="t
 
 // ------------------------------------------------------------------ project creation helper
 async function startProject({ name, prompt, files = [], aspect = '9:16', style = '', source = null }) {
-  const p = newProject(name || 'Untitled short');
+  const p = newProject(name || tr('Untitled short'));
   p.settings.aspect = aspect; if (style) p.settings.style = style;
   useBrand(p, pickedBrand(), style);
   if (source) p.source = source;
@@ -257,12 +259,12 @@ export function bindYtBox(root) {
     if (!vid) { shake(); toast('Paste a YouTube link, like youtube.com/watch?v=… or youtu.be/…', 'error', 3200); input.focus(); return; }
     step.hidden = false;
   };
-  const title = () => info?.title || 'my YouTube video';
+  const title = () => info?.title || tr('my YouTube video');
   const source = () => ({ type: 'youtube', id: vid, url: `https://www.youtube.com/watch?v=${vid}`, title: info?.title || null });
   async function fromFile(f) {
     if (!f) return;
     if (!f.type.startsWith('video/')) return toast('That isn\'t a video file', 'error');
-    await startProject({ name: info?.title || f.name.replace(/\.\w+$/, ''), prompt: `Make a ${len} second short from my clips${vid ? ` about "${title()}"` : ''}${ask ? `. ${ask}` : ''}`, files: [f], style, source: vid ? source() : null });
+    await startProject({ name: info?.title || f.name.replace(/\.\w+$/, ''), prompt: tr(`Make a ${len} second short from my clips${vid ? ` about "${title()}"` : ''}`) + (ask ? `. ${ask}` : ''), files: [f], style, source: vid ? source() : null });
   }
   $('#ytpick', root).onclick = () => fileIn.click();
   fileIn.onchange = e => fromFile(e.target.files[0]);
@@ -270,7 +272,7 @@ export function bindYtBox(root) {
   drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
   drop.addEventListener('dragleave', () => drop.classList.remove('over'));
   drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); fromFile(e.dataTransfer.files[0]); });
-  $('#ytdraft', root).onclick = e => { e.preventDefault(); startProject({ name: info?.title || 'YouTube short', prompt: `Make a ${len} second short about ${title()}${ask ? `. ${ask}` : ''}`, style, source: source() }); };
+  $('#ytdraft', root).onclick = e => { e.preventDefault(); startProject({ name: info?.title || tr('YouTube short'), prompt: tr(`Make a ${len} second short about ${title()}`) + (ask ? `. ${ask}` : ''), style, source: source() }); };
   $('#upl', root).onclick = e => { e.preventDefault(); vid = null; fileIn.click(); };
   const came = sessionStorage.getItem(YT_LINK);
   if (came) { sessionStorage.removeItem(YT_LINK); try { const c = JSON.parse(came); ask = c.ask || ''; input.value = c.url; onLink(); go.click(); } catch {} }
@@ -498,11 +500,11 @@ export function mountEditors(root) {
   pb.addEventListener('drop', e => { e.preventDefault(); pb.style.borderColor = ''; addFiles(e.dataTransfer.files); });
   function create() {
     go.disabled = true;
-    const text = ta.value.trim() || 'Make a short from my clips';
-    startProject({ name: 'Untitled edit', prompt: text, files, aspect: $('#aspect', root).value });
+    const text = ta.value.trim() || tr('Make a short from my clips');
+    startProject({ name: tr('Untitled edit'), prompt: text, files, aspect: $('#aspect', root).value });
   }
   go.onclick = create;
-  root.querySelectorAll('[data-sug]').forEach(b => (b.onclick = () => { ta.value = b.dataset.sug; upd(); ta.focus(); }));
+  root.querySelectorAll('[data-sug]').forEach(b => (b.onclick = () => { ta.value = tr(b.dataset.sug); upd(); ta.focus(); }));
   root.querySelectorAll('[data-top]').forEach(a => (a.onclick = e => { e.preventDefault(); root.querySelector('.landing').scrollTo({ top: 0, behavior: 'smooth' }); setTimeout(() => ta.focus(), 400); }));
 
   // playhead in the mock timeline follows the live viewer
@@ -538,7 +540,7 @@ const INCLUDED = [
 ];
 
 const WHEN = 'When can I upgrade?';
-const money = p => new Intl.NumberFormat('en-US', { style: 'currency', currency: p.currency, minimumFractionDigits: p.amount % 100 ? 2 : 0 }).format(p.amount / 100);
+const money = p => new Intl.NumberFormat(lang() === 'en' ? 'en-US' : lang(), { style: 'currency', currency: p.currency, minimumFractionDigits: p.amount % 100 ? 2 : 0 }).format(p.amount / 100);
 
 const OPEN_LEAD = 'Start for free. Upgrade when you need more AI credits, and cancel any time.';
 export function mountPricing(root) {
@@ -600,7 +602,7 @@ export function mountPricing(root) {
     if (gone) return;
     $('#plans', root).innerHTML = PLANS.map((p, i) => `<div class="z-plan z-sweep" style="animation-delay:${[-5, 0, -9, -2][i]}s">
         <div><h2>${p.name}</h2><p class="blurb">${p.blurb}</p></div>
-        ${offer ? `<div class="price">${offer[p.key] ? `<b>${money(offer[p.key])}</b> a month + tax` : p.key === 'free' ? '<b>$0</b>' : '&nbsp;'}${note(p)}</div>` : ''}
+        ${offer ? `<div class="price">${offer[p.key] ? `<b>${money(offer[p.key])}</b> a month + tax` : p.key === 'free' ? `<b>${money({ amount: 0, currency: Object.values(offer)[0]?.currency || 'usd' })}</b>` : '&nbsp;'}${note(p)}</div>` : ''}
         ${button(p)}
         <ul>${p.feats.map(f => `<li>${check}<span>${f}</span></li>`).join('')}</ul>
       </div>`).join('');
@@ -620,7 +622,7 @@ export function mountPricing(root) {
     offer = plans; waiting = false;
     $('#plans-tax', root).hidden = false;
     $('#plans-lead', root).textContent = OPEN_LEAD;
-    root.querySelectorAll('.z-faq details, details').forEach(d => { if (d.querySelector('summary')?.textContent.trim().startsWith(WHEN)) d.remove(); });
+    root.querySelectorAll('.z-faq details, details').forEach(d => { if ([WHEN, tr(WHEN)].some(w => d.querySelector('summary')?.textContent.trim().startsWith(w))) d.remove(); });
     render();
     if (back === 'paid') creditsNow()?.subscription ? toast(`You’re on ${creditsNow().plan_name} now. Your credits are ready.`, 'ok', 5000) : toast('Stripe is still confirming your payment. Your credits will show up here in a minute.', 'info', 6000);
   };

@@ -13,6 +13,7 @@ import { brandKit, brandForAI, keepBrand } from './brand.js';
 import { normalizeDraw, pictureOf, ICON_NAMES } from './infographic.js';
 import { GRAPHIC_KINDS, FONTS, normalizeKit, markWords, GLOW, drawGraphic, kitTheme, loadFonts } from './graphics.js';
 import { sceneWords } from './scene.js';
+import { isEnglish, lang, script, understand } from './i18n.js';
 
 // ---------------------------------------------------------------- helpers
 const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
@@ -259,32 +260,35 @@ export function extractTopic(text) {
   return t.slice(0, 60) || 'your idea';
 }
 
-function writeScript(text, topic, n, secs) {
+const SCRIPT = { // the words around the topic; js/lang/<code>.js can bring its own
+  isPromo: /\b(product|launch|promo|ad|app|brand|startup|teaser|sale|store)\b/, isHowto: /\b(how to|steps|recipe|guide|tutorial)\b/, points: POINTS, promo: PROMO_POINTS,
+  hook: (t, kind, seed, secs) => kind === 'promo' ? `Meet *${cap(t)}*` : kind === 'howto' ? `How to *${t.replace(/^how to\s+/i, '')}*` : pick(HOOKS, seed)(t).replace('60 seconds', `${Math.round(secs)} seconds`),
+  upgrade: 'The upgrade you didn\'t know you needed.', fresh: 'New', know: 'Here\'s what you need to know.', step: 'Step', buy: ['Try it *today*', 'Link in bio.', 'Try it today. Link in bio.'], more: t => ['Follow for *more*', `More on ${t} every week.`, `Follow for more on ${t}.`],
+};
+function writeScript(text, topic, n, secs, W = SCRIPT) {
   const lower = text.toLowerCase();
   const seed = hash(topic);
   const yours = topic.replace(/^(my|our)\b/i, 'your'); // body lines speak to the viewer: "my coffee routine" → "your coffee routine"
-  const promo = /\b(product|launch|promo|ad|app|brand|startup|teaser|sale|store)\b/.test(lower);
-  const howto = /\b(how to|steps|recipe|guide|tutorial)\b/.test(lower);
+  const promo = W.isPromo.test(lower), howto = W.isHowto.test(lower);
   const emoji = Object.entries(EMOJI).find(([k]) => lower.includes(k))?.[1] || '';
   // explicit bullet points in the prompt become scenes
   const bullets = text.split(/\n|;|•/).map(s => s.replace(/^\s*[-*\d.)]+\s*/, '').trim()).filter(s => s && s.length < 90);
   const quoted = [...text.matchAll(/["“]([^"”]{2,80})["”]/g)].map(m => m[1]);
   const custom = quoted.length >= 2 ? quoted : bullets.length >= 3 ? bullets.slice(1) : null;
   const out = [];
-  const hook = promo ? `Meet *${cap(topic)}*` : howto ? `How to *${topic.replace(/^how to\s+/i, '')}*` : pick(HOOKS, seed)(topic).replace('60 seconds', `${Math.round(secs)} seconds`);
-  out.push({ headline: hook, sub: promo ? 'The upgrade you didn\'t know you needed.' : '', kicker: promo ? 'New' : '', emoji: /\bemojis?\b/.test(lower) ? emoji : '', voiceover: hook.replace(/\*/g, '') + (promo ? '. The upgrade you didn\'t know you needed.' : '. Here\'s what you need to know.') });
+  const hook = W.hook(topic, promo ? 'promo' : howto ? 'howto' : '', seed, secs);
+  out.push({ headline: hook, sub: promo ? W.upgrade : '', kicker: promo ? W.fresh : '', emoji: /\bemojis?\b/.test(lower) ? emoji : '', voiceover: `${hook.replace(/\*/g, '')}. ${promo ? W.upgrade : W.know}` });
   const body = custom || [];
-  const bank = promo ? PROMO_POINTS : POINTS;
+  const bank = promo ? W.promo : W.points;
   const count = custom ? custom.length : n - 2;
   for (let i = 0; i < count; i++) {
     if (custom) { out.push({ headline: custom[i], kicker: String(i + 1).padStart(2, '0'), sub: '', voiceover: custom[i] }); continue; }
     const [h, s] = bank[(Math.abs(seed) + i) % bank.length];
-    const kicker = howto ? `Step ${i + 1}` : String(i + 1).padStart(2, '0');
+    const kicker = howto ? `${W.step} ${i + 1}` : String(i + 1).padStart(2, '0');
     out.push({ headline: h, sub: s(yours), kicker, voiceover: `${h.replace(/\*/g, '')}. ${s(yours)}` });
   }
-  out.push(promo
-    ? { headline: 'Try it *today*', sub: 'Link in bio.', kicker: '', voiceover: 'Try it today. Link in bio.', layout: 'big' }
-    : { headline: 'Follow for *more*', sub: `More on ${yours} every week.`, kicker: '', voiceover: `Follow for more on ${yours}.`, layout: 'big' });
+  const [bye, under, said] = promo ? W.buy : W.more(yours);
+  out.push({ headline: bye, sub: under, kicker: '', voiceover: said, layout: 'big' });
   const per = secs / out.length;
   out.forEach((s, i) => { s.duration = clamp(i === 0 ? per * 0.9 : per, 1.5, 8); s.pi = i; });
   return out;
@@ -310,6 +314,7 @@ function sceneRef(lower, p, ctx) {
 }
 
 export function localPlan(p, text, ctx = {}) {
+  const typed = text, W = isEnglish(text) ? null : script(); text = understand(text); // it knows English words only; what it writes is in the language of the request
   const lower = text.toLowerCase();
   const ops = [];
   const n = scenes(p).length;
@@ -330,12 +335,12 @@ export function localPlan(p, text, ctx = {}) {
   if (/^\s*undo\b/.test(lower)) return { ops: [{ op: 'undo' }] };
 
   if (ctx.attachments?.length && (/\b(my|these|this|the)\s+(clips?|footage|videos?|photos?|images?|media)\b/.test(lower) || !wantsNew || n === 0)) {
-    ops.push({ op: 'use_media', ids: ctx.attachments, seconds: secs, topic: extractTopic(text) });
+    ops.push({ op: 'use_media', ids: ctx.attachments, seconds: secs, topic: W ? W.topic(typed) : extractTopic(text) });
   } else if (wantsNew) {
-    const topic = extractTopic(text);
+    const topic = W ? W.topic(typed) : extractTopic(text);
     const total = secs || (aspect === '16:9' ? 30 : 20);
     const count = clamp(Math.round(total / 3.6), 3, 12);
-    ops.push({ op: 'generate', topic, style: style || null, aspect, scenes: writeScript(text, topic, count, total) });
+    ops.push({ op: 'generate', topic, style: style || null, aspect, scenes: W ? writeScript(typed, topic, count, total, W) : writeScript(text, topic, count, total) });
     if (/\bno music\b/.test(lower)) ops.push({ op: 'music', on: false });
     if (/\bno captions?\b/.test(lower)) ops.push({ op: 'captions', on: false });
     const look = LOOK_WORDS.find(([re]) => re.test(lower));
@@ -1009,9 +1014,10 @@ let FOCUS = null, ROOM = 9000;
 let WORDS = '';
 function wordsNote(p, text) {
   const langs = [...new Set(p.media.filter(m => m.transcript?.segments?.length).map(m => m.transcript.lang))];
-  if (!langs.length || (langs.length === 1 && langs[0] === 'en')) return '';
+  const chat = lang() === 'en' ? '' : `\n\nThe client uses the app in ${{ et: 'Estonian' }[lang()] || lang()}: write "reply" in that language too, unless their request is written in another one.`;
+  if (!langs.length || (langs.length === 1 && langs[0] === 'en')) return chat;
   const known = langs.length === 1 && langs[0] !== 'auto' && SPEECH_LANGS[langs[0]];
-  return `\n\nLanguage: every word on screen is in ${known || 'the language spoken in the video'}: headlines, lines, the end card, and the small labels in caps too (label, kicker, system, words inside draw). The examples in your instructions are in English only because the instructions are; a label like “02 · THE SHIFT” must be translated. Names of people, brands and products stay as they are, and so do words the client dictates. Only if the client asks for on-screen text in another language, use that one. The client wrote: ${JSON.stringify(String(text).slice(0, 400))}. All this is about the words on screen only. "reply" and "reply_to_client" are a chat message to the client: write them in the language the client writes in, as quoted here, whatever the language of the video is.`;
+  return `\n\nLanguage: every word on screen is in ${known || 'the language spoken in the video'}: headlines, lines, the end card, and the small labels in caps too (label, kicker, system, words inside draw). The examples in your instructions are in English only because the instructions are; a label like “02 · THE SHIFT” must be translated. Names of people, brands and products stay as they are, and so do words the client dictates. Only if the client asks for on-screen text in another language, use that one. The client wrote: ${JSON.stringify(String(text).slice(0, 400))}. All this is about the words on screen only. "reply" and "reply_to_client" are a chat message to the client: write them in the language the client writes in, as quoted here, whatever the language of the video is.${chat}`;
 }
 function transcriptOf(m) {
   const t = m.transcript;
@@ -1738,6 +1744,7 @@ function maxOf(p, text, ctx) {
 // p.own = { on, made }: the button next to the chat box. While it is on and nothing was made yet, the next edit starts
 // with a style designed from what is said; `made` is that style, and later edits keep it until a new one is asked for.
 const NEW_STYLE = /\b(new|another|different|other|fresh)\s+(\w+\s+)?(style|template|design|look|version|variant|approach|idea|take|way)\b|\bre-?design\b|\b(from scratch|start over|differently)\b|(^|\s)(uus|uue|uut|teine|teise|teist|teistsugu\w*)\s+(\w+\s+)?(stiil|kujundus|mall|disain|versioon|variant|idee|lähenemi|lahendus)\w*|(^|\s)(teistmoodi|nullist)(?=$|[\s.,!?])/i;
+export const goesBack = text => /^\s*(undo|redo)\b|^\s*(võta (see |viimane )?tagasi(?=$|[\s.!])|tühista( (see|viimane|muudatus|viimane muudatus))?[\s.!]*$)/i.test(text);
 export const wantsOwnStyle = (p, text) => !!p.own?.on && (!p.own.made || NEW_STYLE.test(text));
 const isStyleOp = o => ['use_style', 'design_style', 'set_style'].includes(o.op);
 // what is said in the part this edit is about; of a long talk phrases from all over it, so it fits
@@ -1746,7 +1753,7 @@ function talkOf(p, ctx) {
   const every = Math.ceil(size / room); return (every > 1 ? all.filter((_, i) => Math.floor(i / 6) % every === 0) : all).join(' ').slice(0, room);
 }
 async function ownStyle(p, text, ctx) {
-  if (!wantsOwnStyle(p, text) || /^\s*(undo|redo)\b/i.test(text)) return null;
+  if (!wantsOwnStyle(p, text) || goesBack(text)) return null;
   const before = spentOn('looks');
   try {
     for (const m of p.media) if (!m.palette && (m.type === 'video' || m.type === 'image')) { try { m.palette = await paletteOf(m); } catch {} }
@@ -1765,7 +1772,7 @@ async function ownStyle(p, text, ctx) {
   } catch (e) { console.warn('designing a style failed', e.message); return { failed: e.message, code: e.code, kept: !!p.own.made, charged: RUN ? spentOn('looks') - before : 0 }; }
 }
 // the project as it will look, for the steps that write for the style
-const tells = (p, text) => p.own?.on && speaks(p) && !asksForPages(text) && !/^\s*(undo|redo)\b/i.test(text);
+const tells = (p, text) => p.own?.on && speaks(p) && !asksForPages(text) && !goesBack(text);
 const BARE = { id: 'own_story', name: 'Own style', colors: { bg: '#2A2024', ink: '#FFF4E4', accent: '#F5C26B' }, fonts: { head: 'DM Sans', body: 'DM Sans', label: 'DM Sans' }, caption: { shape: 'block', y: 0.78 }, frame: false, texture: 'plain', design: { footage: { x: 0, y: 0, w: 100, h: 100, r: 0, border: 0 }, layers: [], pages: {} } }; // until the story brings its own
 const dressed = (p, kit) => { const { template, board, ...settings } = p.settings; return { ...p, kit, settings: { ...settings, style: kit.id, frame: 'full' } }; };
 function wear(r, own) {
