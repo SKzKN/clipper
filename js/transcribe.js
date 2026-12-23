@@ -46,8 +46,11 @@ export function askLanguage(m) {
   return c.ok ? null : { guess: c.guess };
 }
 
-// 'none' without `checked` is from before 23 Dec 2026, when sound the browser couldn't open was called "no speech": listen again
-export const needsTranscript = m => (m.type === 'video' || m.type === 'audio') && m.hasAudio !== false && (!m.transcript || (m.transcript.status === 'none' && !m.transcript.checked)) && !live.has(m.id);
+// Sound that couldn't be opened is tried again in another browser, or by a newer version of js/sound.js (count EARS up when
+// it learns to open more). 'none' without `checked` is from when such clips were called "no speech".
+const EARS = 2, BY = `${EARS} ${navigator.userAgent}`;
+const tryAgain = t => (t.status === 'none' && !t.checked) || (t.status === 'error' && t.code === 'sound' && t.by !== BY);
+export const needsTranscript = m => (m.type === 'video' || m.type === 'audio') && m.hasAudio !== false && (!m.transcript || tryAgain(m.transcript)) && !live.has(m.id);
 
 // A clip that has sound we could not turn into words → its media item, once: after `told`, the edit goes ahead without the words
 export const unheard = p => p.media.find(m => m.transcript?.status === 'error' && !m.transcript.told && !live.has(m.id)) || null;
@@ -129,7 +132,7 @@ export function transcribeMedia(p, m, lang = p.settings.speechLang || 'auto', su
       console.warn('transcription failed', e);
       if (e.code === 'missing') return null; // try again once the file has downloaded
       const silent = e.code === 'silent';
-      apply(p, m.id, { status: silent ? 'none' : 'error', lang, message: e.message, code: e.code, ...(silent ? { checked: true } : {}), at: Date.now() });
+      apply(p, m.id, { status: silent ? 'none' : 'error', lang, message: e.message, code: e.code, ...(silent ? { checked: true } : {}), ...(e.code === 'sound' ? { by: BY, why: e.why } : {}), at: Date.now() });
       return null;
     } finally {
       live.delete(m.id); emit(m.id);
@@ -254,9 +257,9 @@ async function decode16k(blob) {
   const ac = new (window.AudioContext || window.webkitAudioContext)();
   let buf;
   try { buf = await openSound(blob, () => ac); }
-  catch {
+  catch (e) {
     if (await hasSound(blob).catch(() => null) === false) throw Object.assign(new Error('This clip has no sound.'), { code: 'silent' });
-    throw Object.assign(new Error('This browser couldn’t open the sound of this clip.'), { code: 'sound' });
+    throw Object.assign(new Error('This browser couldn’t open the sound of this clip.'), { code: 'sound', why: e.message });
   }
   finally { ac.close(); }
   const off = new OfflineAudioContext(1, Math.max(1, Math.ceil(buf.duration * SR)), SR); // mono, 16 kHz
