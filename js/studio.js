@@ -276,6 +276,7 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
         ${viewerHTML('Timeline Viewer')}
         <div class="pnl"><div class="pnl-h">Inspector</div><div class="pnl-b insp" id="e-insp"></div></div>
       </div>
+      <div class="m-tabs"><button type="button" data-mt="tl" class="on">Timeline</button><button type="button" data-mt="insp">Clip settings</button></div>
       <div class="tl-wrap">
         <div class="tl-tools">
           <span class="tcd"></span>
@@ -301,6 +302,8 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
     const tl = createTimeline($('#e-tl', el), { onZoom: v => ($('#zoom', el).value = v) });
     bindProps(insp, () => p.clips.find(c => S.selection.has(c.id) && c.type !== 'audio') || selClip());
     el.addEventListener('click', e => {
+      const mt = e.target.closest('.m-tabs [data-mt]'); // phones show the timeline or the settings, not both
+      if (mt) { el.dataset.m = mt.dataset.mt; el.querySelectorAll('.m-tabs button').forEach(x => x.classList.toggle('on', x === mt)); tl.render(); return; }
       const t = e.target.closest('[data-lt]'); if (t) { leftTab = t.dataset.lt; el.querySelectorAll('[data-lt]').forEach(x => x.classList.toggle('on', x === t)); renderLeft(); }
       const tool = e.target.closest('[data-tool]'); if (tool) { TL.tool = tool.dataset.tool; refreshTools(); tl.render(); }
       const tog = e.target.closest('[data-tog]'); if (tog) { TL[tog.dataset.tog] = !TL[tog.dataset.tog]; refreshTools(); }
@@ -609,9 +612,10 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
 
   // ----------------------------------------------------------------- Ask Zhorts side panel
   const aiEl = $('#st-ai', root), aiMsgs = $('#ai-msgs', root), aiIn = $('#ai-cmd', root), aiSend = $('#ai-send', root);
-  let aiOpen = localStorage.getItem(AI_OPEN_KEY) !== '0', aiBusy = false, aiLabel = '';
+  const phone = matchMedia('(max-width: 1000px)'); // phones and upright tablets: the panel covers the video, so it starts closed and is not remembered
+  let aiOpen = !phone.matches && localStorage.getItem(AI_OPEN_KEY) !== '0', aiBusy = false, aiLabel = '';
   function setAI(open) {
-    aiOpen = open; localStorage.setItem(AI_OPEN_KEY, open ? '1' : '0');
+    aiOpen = open; if (!phone.matches) localStorage.setItem(AI_OPEN_KEY, open ? '1' : '0');
     root.querySelector('.studio').classList.toggle('ai-off', !open);
     $('#ai-toggle', root).classList.toggle('on', open);
     requestAnimationFrame(() => built[page]?.refresh());   // timeline/viewer re-measure their width
