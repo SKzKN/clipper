@@ -76,7 +76,7 @@ Think it through before you answer, without writing this part down:
 2. Which concrete things belong to it? Objects, places, materials, tools, gestures and pictures in the speaker's own words. Prefer the specific one nobody else would use over the usual symbol of the subject (for money: not coins, not a dollar sign).
 3. Take three of those and imagine a way of composing a frame out of each: what fills it, where the words sit, which shapes, which type, which light. Drop the one anybody would have made and the one that is hard to read on a phone. Keep the one that says the most.
 
-What can be drawn: flat colours and gradients; rectangles, circles, rings, polygons, triangles, waves, rules, stripes, grids, dots and giant letters or numbers, cropped by the frame if you like; horizontal type, tilted a little at most, in any size; footage edge to edge or in one rectangular window, square or rounded, at least 62% of the frame wide. No footage in other shapes, no vertical type, no 3D, no illustrations, no textures from photos, no one-pixel lines.
+What can be drawn: flat colours and gradients; rectangles, circles, rings, polygons, triangles, waves, rules, stripes, grids, dots and giant letters or numbers, cropped by the frame if you like; horizontal type, tilted a little at most, in any size; footage edge to edge or in one rectangular window, square or rounded, at least 86% of the frame wide and 76% high: a small picture in an empty border looks unfinished. No footage in other shapes, no vertical type, no 3D, no illustrations, no textures from photos, no one-pixel lines.
 
 The speaker is most of the video, so the look has to suit them: choose colours that live well next to the colours of the footage, and match the tone of the voice. A quiet, personal talk gets calm shapes and slow movement; a sales talk or a joke may be loud.
 Avoid the obvious: no cream background with a serif and a rust accent, no dark background with one neon accent, no soft purple gradients, no row of rounded cards.
@@ -156,6 +156,15 @@ export async function refineLook(b, look, kit, ask, shots = []) {
   const full = raw.look || raw.kit || raw, was = forAI(kit); // a partial answer only changes what it names
   return { kit: lookKit(b, { ...was, ...full, colors: { ...was.colors, ...full.colors }, fonts: { ...was.fonts, ...full.fonts }, caption: { ...was.caption, ...full.caption }, design: { ...was.design, ...full.design, pages: { ...was.design.pages, ...full.design?.pages } } }), reply: r.reply, charged: r.charged };
 }
+// In a look for one video the speaker is the picture: a window with a wide empty border around it is made larger.
+const LEAST_W = 86, LEAST_H = 76;
+export function roomy(kit) {
+  const f = kit.design.footage; if (f.w >= LEAST_W && f.h >= LEAST_H) return kit;
+  const w = Math.max(f.w, LEAST_W), h = Math.max(f.h, LEAST_H), at = (a, n, m) => Math.max(0, Math.min(100 - m, a + n / 2 - m / 2)), was = f.y + f.h;
+  Object.assign(f, { x: at(f.x, f.w, w), y: at(f.y, f.h, h), w, h });
+  const y = kit.caption.y * 100, low = f.y + f.h; if (y > was - 14 || y > f.y && y < f.y + f.h * 0.8) kit.caption.y = Math.min(0.9, Math.max(f.y + f.h * 0.8, Math.min(low - 5, y)) / 100); // the words stay low in the window
+  return kit;
+}
 // Design one look for one video from what is said in it. → { kit, name, idea, say, charged }
 //   talk: the transcript (or the request, without one) · language: of the words on screen · seen: what the camera shows
 //   palette: colours of the footage · had: looks made before, not to be repeated · brand: the project's brand, if any
@@ -168,10 +177,10 @@ export async function designFromTalk({ talk, request, language, seen, palette, h
   const r = await askDesigner(TALK, [{ type: 'text', text: `${about}\n\nDesign the look of this video: one direction.` }], x => argsOf(x, 'direction').some(d => d.name && d.brief));
   const d = argsOf(r, 'direction').find(x => x.name && x.brief); if (!d) throw new Error('The designer had no idea this time.');
   const own = brand || { name: d.name, about: d.idea, colors: {} };
-  const b = await askDesigner(BUILDER, [{ type: 'text', text: `${brandText(own)}\n\n${brand ? '' : 'This look is for one video, not for a company: there is no logo and no brand name, so never use {brand}, and leave no corner empty for a logo. '}Words inside a text layer are in ${language || 'the language of the video'}: one word or number at most, taken from the talk.\n\nThe direction to build, "${d.name}": ${d.idea}\n${d.brief}${d.colors && !brand ? `\nIts colours: ${JSON.stringify(d.colors)}` : ''}\n\nAnswer with one op "look".` }], x => argsOf(x, 'look').length);
+  const b = await askDesigner(BUILDER, [{ type: 'text', text: `${brandText(own)}\n\n${brand ? '' : 'This look is for one video, not for a company: there is no logo and no brand name, so never use {brand}, and leave no corner empty for a logo. '}The footage window is at least 86 wide and 76 high, or edge to edge. Words inside a text layer are in ${language || 'the language of the video'}: one word or number at most, taken from the talk.\n\nThe direction to build, "${d.name}": ${d.idea}\n${d.brief}${d.colors && !brand ? `\nIts colours: ${JSON.stringify(d.colors)}` : ''}\n\nAnswer with one op "look".` }], x => argsOf(x, 'look').length);
   const raw = argsOf(b, 'look')[0]; if (!raw) throw new Error('The designer sent nothing usable.');
   if (!brand && d.colors) { const at = raw.look || raw.kit || raw; at.colors = { ...d.colors, ...at.colors }; }
   const name = String(d.name).slice(0, 28), idea = String(d.idea || '').slice(0, 200);
-  return { kit: { ...lookKit(own, raw), name, mood: idea.slice(0, 120), keywords: [] }, name, idea, say: String(r.reply || '').trim(), charged: r.charged + b.charged };
+  return { kit: { ...roomy(lookKit(own, raw)), name, mood: idea.slice(0, 120), keywords: [] }, name, idea, say: String(r.reply || '').trim(), charged: r.charged + b.charged };
 }
 export const PROMPTS = { TALK, DIRECTOR, BUILDER, brandText };

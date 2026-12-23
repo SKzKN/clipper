@@ -8,7 +8,7 @@
 //              quote, name, role, data:[{label,value,hi?}], unit, unitPrefix, meta, number, url, button }
 // "*word*" (or "*two words*") in headline/quote/points marks the accent.
 import { clamp, easeOut, easeInOut, lerp } from './util.js';
-import { normalizeDesign, drawDesignGraphic, speaker, pageState } from './design.js';
+import { normalizeDesign, drawDesignGraphic, speaker, pageState, makeRoom, pageMove, inOut, inRoom } from './design.js';
 import { drawPicture } from './infographic.js';
 
 export const GRAPHIC_KINDS = ['infographic', 'page', 'statement', 'points', 'cards', 'stat', 'quote', 'article', 'chart', 'chapter', 'lower', 'cta', 'endcard'];
@@ -508,7 +508,7 @@ export function drawGraphic(ctx, W, H, g, lt, d, T, opts = {}) {
   }
 
   // full: a paper page slides in over the speaker and out again
-  const slideIn = opts.static ? 0 : 1 - easeOut(clamp(lt / 0.38, 0, 1)), slideOut = opts.static ? 0 : easeInOut(clamp((lt - d + 0.3) / 0.3, 0, 1));
+  const slideIn = opts.static || !under || opts.after ? 0 : 1 - easeOut(clamp(lt / 0.38, 0, 1)), slideOut = opts.static || !under || opts.before ? 0 : easeInOut(clamp((lt - d + 0.3) / 0.3, 0, 1));
   ctx.translate(slideIn * W - slideOut * W, 0);
   ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = 50 * u; ctx.fillStyle = T.paper; ctx.fillRect(0, 0, W, H); ctx.restore();
   paper(ctx, 0, 0, W, H, T, u, kind !== 'page' && kind !== 'cta');
@@ -526,26 +526,31 @@ export function drawGraphic(ctx, W, H, g, lt, d, T, opts = {}) {
 // A moving picture (js/infographic.js) with at most a label and one line of words above it. `full` fills the frame like
 // b-roll while the voice carries on, `split` sits under (or beside) the speaker, `overlay` is a card over the lower part.
 function drawInfographic(ctx, W, H, g, lt, d, T, opts) {
-  const u = Math.min(W, H) / 1080, tall = H > W, under = opts.under && T.design ? speaker(opts.under, T.design, W, H) : opts.under, layout = under ? g.layout || 'split' : 'full';
-  const k = opts.static ? 1 : easeInOut(clamp(lt / 0.45, 0, 1)) * (1 - easeInOut(clamp((lt - d + 0.35) / 0.35, 0, 1))), v = opts.static ? 1 : Math.min(clamp((lt - 0.2) / 0.3, 0, 1), clamp((d - lt) / 0.25, 0, 1)), t = Math.max(0, lt - 0.2);
+  const u = Math.min(W, H) / 1080, tall = H > W, room = tall && opts.under && T.design, under = opts.under && T.design && !room ? speaker(opts.under, T.design, W, H) : opts.under, layout = under ? g.layout || 'split' : 'full';
+  const k = room ? inOut(lt, d, opts) : inOut(lt, d, opts, 0.45, 0.35), v = room ? inRoom(lt, d, opts) : opts.static ? 1 : Math.min(clamp((lt - 0.2) / 0.3, 0, 1), clamp((d - lt) / 0.25, 0, 1)), t = Math.max(0, lt - (opts.after ? 0 : 0.2));
+  const big = T.design ? 1.4 : 1; // a designed look speaks louder
   const fill = (R, TT, side) => {
     const small = contrast(hexOf(TT.muted) || TT.ink, TT.paper) >= 4 ? TT.muted : TT.ink; let y = R.y; const a = i => clamp((t - i * 0.12) / 0.35, 0, 1);
-    if (g.kicker) { const ks = 25 * u, kt = String(g.kicker).toUpperCase(); ctx.save(); ctx.globalAlpha *= a(0); ctx.font = `600 ${ks}px ${TT.mono}`; ctx.textBaseline = 'top'; ctx.fillStyle = TT.accent; ctx.fillRect(R.x, y + ks * 0.18, ks * 0.6, ks * 0.6); ctx.fillStyle = small; spaced(ctx, kt, R.x + ks, y, Math.min(ks * 0.16, Math.max(0, (R.w - ks - ctx.measureText(kt).width) / kt.length))); ctx.restore(); y += ks * 1.9; }
+    if (g.kicker) { const ks = 25 * u * big, kt = String(g.kicker).toUpperCase(); ctx.save(); ctx.globalAlpha *= a(0); ctx.font = `600 ${ks}px ${TT.mono}`; ctx.textBaseline = 'top'; ctx.fillStyle = TT.accent; ctx.fillRect(R.x, y + ks * 0.18, ks * 0.6, ks * 0.6); ctx.fillStyle = small; spaced(ctx, kt, R.x + ks, y, Math.min(ks * 0.16, Math.max(0, (R.w - ks - ctx.measureText(kt).width) / kt.length))); ctx.restore(); y += ks * 1.9; }
     if (g.headline) {
-      const words = accentSpans(g.headline, true), face = z => `${TT.hw} ${z}px ${TT.serif}`; let fs = fitWord(ctx, words, R.w, (side ? 62 : 84) * u, face), ls = wrapWords(ctx, words, R.w);
+      const words = accentSpans(g.headline, true), face = z => `${TT.hw} ${z}px ${TT.serif}`, hot = readable(hexOf(TT.accent) || TT.accent, hexOf(TT.paper) || '#FFFFFF', 3); let fs = fitWord(ctx, words, R.w, (side ? 62 : 84) * u * big, face), ls = wrapWords(ctx, words, R.w);
       for (let i = 0; i < 8 && ls.length > 2; i++) { fs *= 0.9; ctx.font = face(fs); ls = wrapWords(ctx, words, R.w); }
-      const q = a(1); ctx.save(); ctx.globalAlpha *= q; ctx.translate(0, (1 - easeOut(q)) * 18 * u); ctx.textBaseline = 'top'; ls.forEach((l, i) => drawWords(ctx, l, R.x, y + i * fs * 1.04, TT.ink, TT.accent)); ctx.restore(); y += ls.length * fs * 1.04 + 26 * u;
+      const q = a(1); ctx.save(); ctx.globalAlpha *= q; ctx.translate(0, (1 - easeOut(q)) * 18 * u); ctx.textBaseline = 'top'; ls.forEach((l, i) => drawWords(ctx, l, R.x, y + i * fs * 1.04, TT.ink, hot)); ctx.restore(); y += ls.length * fs * 1.04 + 26 * u;
     }
     const meta = String(g.meta || g.source || '').replace(/\*/g, ''), ms = 23 * u, foot = meta ? ms * 1.9 : 0;
     drawPicture(ctx, { x: R.x, y, w: R.w, h: R.y + R.h - y - foot }, g.draw, TT, u, t, d - 0.4, g.reveal?.map(x => (x == null ? null : Math.max(0.2, x - 0.2))));
     if (meta) { ctx.save(); ctx.globalAlpha *= a(5); ctx.font = `500 ${ms}px ${TT.mono}`; ctx.textBaseline = 'top'; ctx.fillStyle = small; ctx.fillText(meta.toUpperCase(), R.x, R.y + R.h - ms, R.w); ctx.restore(); }
   };
-  ctx.save();
+  ctx.save(); const capY = room && layout !== 'full' ? makeRoom(ctx, under, W, H, T, k, lt) : 0; if (capY && k > 0.3) pageState.over = 'split';
   if (layout === 'overlay') {
     const P = tall ? { x: W * 0.05, y: H * 0.52, w: W * 0.9, h: H * 0.4 } : { x: W * 0.52, y: H * 0.1, w: W * 0.43, h: H * 0.8 }, p = 44 * u;
-    ctx.globalAlpha = k; ctx.translate(0, (1 - k) * 60 * u); framedCard(ctx, P.x, P.y, P.w, P.h, T, u); opts.hit?.(P.x, P.y, P.w, P.h);
+    ctx.globalAlpha = room ? v : k; ctx.translate(0, (1 - (room ? easeOut(v) : k)) * 60 * u); framedCard(ctx, P.x, P.y, P.w, P.h, T, u); opts.hit?.(P.x, P.y, P.w, P.h);
     const ink = contrast(T.ink, T.card) >= 4.5 ? T.ink : contrast('#111111', T.card) > 4.5 ? '#111111' : '#FFFFFF'; fill({ x: P.x + p, y: P.y + p, w: P.w - 2 * p, h: P.h - 2 * p }, { ...T, ink, paper: T.card, accent: readable(T.accent, T.card, 3), muted: mix(ink, T.card, 0.35) }, true);
-    ctx.restore(); return tall ? { capY: 0.48 } : { capX: 0.26, capW: 0.46 };
+    ctx.restore(); return tall ? { capY: capY || 0.48 } : { capX: 0.26, capW: 0.46 };
+  }
+  if (room && layout === 'split') {
+    const R = { x: W * 0.065, y: H * 0.52, w: W * 0.87, h: H * 0.41 }; ctx.globalAlpha = v; ctx.translate(0, (1 - easeOut(v)) * 40 * u);
+    if (v > 0) fill(R, T, true); opts.hit?.(R.x, R.y, R.w, R.h); ctx.restore(); return { capY };
   }
   if (layout === 'split') {
     const S = tall ? { x: 0, y: 0, w: W, h: lerp(H, H * 0.42, k) } : { x: 0, y: 0, w: lerp(W, W * 0.36, k), h: H };
@@ -555,7 +560,9 @@ function drawInfographic(ctx, W, H, g, lt, d, T, opts) {
     ctx.restore(); if (k > 0.3) pageState.over = 'split'; return tall ? { capY: 0.365 } : { capX: 0.18, capW: 0.32 };
   }
   // full: cuts in like b-roll and keeps drifting
-  ctx.globalAlpha = opts.static ? 1 : Math.min(clamp(lt / 0.16, 0, 1), clamp((d - lt) / 0.16, 0, 1)); paper(ctx, 0, 0, W, H, T, u); const z = 1 + 0.035 * clamp(lt / Math.max(3, d), 0, 1); ctx.translate(W / 2, H / 2); ctx.scale(z, z); ctx.translate(-W / 2, -H / 2);
+  if (T.design && under) pageMove(ctx, T.design.motion.enter, inOut(lt, d, opts, 0.45, 0.35), W, H); // the way this look brings in its other pages
+  else ctx.globalAlpha = opts.static || !under ? 1 : Math.min(opts.after ? 1 : clamp(lt / 0.16, 0, 1), opts.before ? 1 : clamp((d - lt) / 0.16, 0, 1));
+  paper(ctx, 0, 0, W, H, T, u); const z = 1 + 0.035 * clamp(lt / Math.max(3, d), 0, 1); ctx.translate(W / 2, H / 2); ctx.scale(z, z); ctx.translate(-W / 2, -H / 2);
   const top = tall ? H * 0.1 : H * 0.07, R = { x: W * 0.07, y: top, w: W * 0.86, h: H * (opts.capsOn ? (tall ? 0.71 : 0.8) : 0.9) - top }; fill(R, T, !tall); opts.hit?.(R.x, R.y, R.w, R.h);
   ctx.restore(); return opts.capsOn ? { capY: tall ? 0.78 : Math.max(0.87, T.cap?.y ?? 0) } : {};
 }

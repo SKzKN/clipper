@@ -4,8 +4,8 @@
 //
 // The AI only proposes. What makes it safe is here: every value is clamped, text is sized to fit its box, boxes are moved
 // off the captions, the logo and each other, and text colours are checked against the pixels really behind them.
-import { clamp, easeOut, easeInOut, bus } from './util.js';
-import { FONTS, contrast, mix, hexOf, readable, rr, cover, content, scaleToFit } from './graphics.js';
+import { clamp, easeOut, easeInOut, lerp, bus } from './util.js';
+import { FONTS, contrast, mix, hexOf, readable, rr, cover, content, scaleToFit, paper } from './graphics.js';
 
 export const PAGES = ['hook', 'point', 'list', 'stat', 'quote', 'photo', 'end'];
 const SHAPES = ['rect', 'circle', 'ring', 'line', 'triangle', 'polygon', 'arc', 'stripes', 'grid', 'dots', 'wave', 'text', 'frame', 'noise'];
@@ -448,29 +448,61 @@ export function speaker(under, D, W, H) {
   CROP ||= document.createElement('canvas'); if (CROP.width !== w - 2 * i || CROP.height !== h - 2 * i) { CROP.width = w - 2 * i; CROP.height = h - 2 * i; }
   CROP.getContext('2d').drawImage(under, -Math.round(f.x / 100 * W) - i, -Math.round(f.y / 100 * H) - i); return CROP;
 }
+// How far a graphic is in: 0 → 1 → 0. Where it follows or is followed by another one (o.after, o.before) the change is a
+// straight cut: the frame doesn't open up again in between.
+export const inOut = (lt, d, o = {}, a = 0.5, b = 0.42) => (o.static ? 1 : (o.after ? 1 : easeInOut(clamp(lt / a, 0, 1))) * (o.before ? 1 : 1 - easeInOut(clamp((lt - d + b) / b, 0, 1))));
+// What stands in the room the speaker made: there once they have moved, gone before they come back.
+export const inRoom = (lt, d, o = {}) => (o.static ? 1 : Math.min(clamp((lt - (o.after ? 0 : 0.22)) / (o.after ? 0.16 : 0.3), 0, 1), o.before ? 1 : clamp((d - 0.3 - lt) / 0.16, 0, 1)));
+// The speaker makes room: from where they are (their window, or the whole frame) they glide up into a smaller window over
+// the picture or card below, whole face in view, and back again. under: the frame as it is without the graphic.
+// → where the spoken words go, on the lower edge of that window
+export function makeRoom(ctx, under, W, H, T, k, lt) {
+  const D = T.design, f = inset(D) ? windowOf(D, W, H) : { x: 0, y: 0, w: 100, h: 100, r: 0, border: 0 }, S = Math.min(W, H), u = S / 1080;
+  const from = { x: f.x / 100 * W, y: f.y / 100 * H, w: f.w / 100 * W, h: f.h / 100 * H }, h = H * 0.42, w = Math.min(W * 0.84, h * from.w / from.h / 0.72), to = { x: (W - w) / 2, y: H * 0.045, w, h };
+  const R = { x: lerp(from.x, to.x, k), y: lerp(from.y, to.y, k), w: lerp(from.w, to.w, k), h: lerp(from.h, to.h, k) }, z = R.w / from.w, r = inset(D) ? f.r / 100 * S * z : D.panel.r / 100 * W * k, b = inset(D) ? f.border / 100 * S : 0;
+  if (inset(D)) drawGround(ctx, { x: 0, y: 0, w: W, h: H }, 'footage', T, lt, { brand: T.brand || '', n: '', total: '' });
+  ctx.save(); if (inset(D)) ctx.globalAlpha *= k; paper(ctx, 0, 0, W, H, T, u); ctx.restore();
+  if (b) { ctx.fillStyle = col(f.color, T); rr(ctx, R.x - b, R.y - b, R.w + 2 * b, R.h + 2 * b, r ? r + b : 0); ctx.fill(); }
+  const sh = Math.min(from.h, R.h / z), sy = from.y + clamp(from.h * 0.42 - sh / 2, 0, from.h - sh);
+  ctx.save(); rr(ctx, R.x, R.y, R.w, R.h, r); ctx.clip(); ctx.drawImage(under, from.x, sy, from.w, sh, R.x, R.y, R.w, R.h); ctx.restore();
+  return lerp(T.cap?.y ?? 0.76, (to.y + to.h) / H, k);
+}
+// How a full page comes in over the footage in this look, and leaves. k: 0 = away, 1 = there
+export function pageMove(ctx, go, k, W, H) {
+  const q = 1 - k;
+  if (go === 'left') ctx.translate(q * W, 0); else if (go === 'right') ctx.translate(-q * W, 0); else if (go === 'up') ctx.translate(0, q * H); else if (go === 'down') ctx.translate(0, -q * H);
+  else if (go === 'fade') ctx.globalAlpha *= k; else if (go === 'zoom') { ctx.globalAlpha *= k; const z = 1 + q * 0.12; ctx.translate(W / 2, H / 2); ctx.scale(z, z); ctx.translate(-W / 2, -H / 2); } else if (go === 'wipe') clipIn(ctx, 0, 0, W, H, k);
+}
 // A graphic over footage: a full page that comes in over it, a page beside the speaker, or a card on top.
 export function drawDesignGraphic(ctx, W, H, g, lt, d, T, o) {
   const D = T.design, full = { x: 0, y: 0, w: W, h: H }, tall = H > W, u = Math.min(W, H) / 1080;
   const layout = !o.under || ['cta', 'endcard', 'page'].includes(g.kind) ? 'full' : g.layout || 'full';
   if (o.static) { drawDesignPage(ctx, full, g, lt, d, T, o); return {}; }
-  const kin = easeOut(clamp(lt / 0.4, 0, 1)), kout = g.kind === 'endcard' || g.kind === 'cta' ? 0 : easeInOut(clamp((lt - d + 0.3) / 0.3, 0, 1)), k = kin * (1 - kout);
+  const last = g.kind === 'endcard' || g.kind === 'cta', kin = o.after && !last ? 1 : easeOut(clamp(lt / 0.4, 0, 1)), kout = last || o.before ? 0 : easeInOut(clamp((lt - d + 0.3) / 0.3, 0, 1)), k = o.under ? kin * (1 - kout) : 1; // with nothing beneath it, a page is simply there: no black
   ctx.save();
   if (layout === 'overlay') {
     const m = 0.05 * W, P = tall ? { x: m, w: W - 2 * m, bottom: H * 0.94, max: H * 0.42 } : { x: W * 0.54, w: W * 0.42, bottom: H * 0.9, max: H * 0.8 }, pad = 54 * u;
     const win = windowOf(D, W, H), above = tall && inset(D) && win.y >= 30; if (above) { P.bottom = (win.y + 5) / 100 * H; P.max = P.bottom - 0.12 * H; }
+    const up = tall && !above ? makeRoom(ctx, o.under, W, H, T, inOut(lt, d, o), lt) : null, kc = up == null ? k : inRoom(lt, d, o);
     const fill = col(D.panel.fill, T), ink = contrast(T.ink, fill) >= 4.5 ? T.ink : contrast(T.paper, fill) >= 4.5 ? T.paper : contrast('#111111', fill) > 4.5 ? '#111111' : '#FFFFFF';
     const TT = { ...T, ink, card: fill, accent: readable(T.accent, fill, 3), muted: readable(mix(ink, fill, 0.35), fill, 4.5), tint: mix(fill, ink, 0.06), frame: mix(fill, ink, 0.25), line: mix(fill, ink, 0.15) }, box = { x: P.x + pad, w: P.w - 2 * pad, vertical: true };
     const s = scaleToFit(ctx, g, box, TT, u, P.max - 2 * pad, 1.2), h = content(ctx, g, { ...box, y: 0 }, TT, u, s, () => 1, false) + 2 * pad, y = tall ? P.bottom - h : P.bottom - (P.max + h) / 2, r = D.panel.r / 100 * W;
-    ctx.globalAlpha = k; ctx.translate(0, (1 - kin) * 60 * u);
+    ctx.globalAlpha = kc; ctx.translate(0, (up == null ? 1 - kin : 1 - easeOut(kc)) * 60 * u);
     ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = 40 * u; ctx.fillStyle = fill; rr(ctx, P.x, y, P.w, h, r); ctx.fill(); ctx.restore();
     if (D.panel.border) { ctx.strokeStyle = col(D.panel.color, T); ctx.lineWidth = D.panel.border / 100 * W; rr(ctx, P.x, y, P.w, h, r); ctx.stroke(); }
     if (D.panel.side !== 'none') { ctx.save(); rr(ctx, P.x, y, P.w, h, r); ctx.clip(); ctx.fillStyle = T.accent; const q = 14 * u; D.panel.side === 'left' ? ctx.fillRect(P.x, y, q, h) : ctx.fillRect(P.x, D.panel.side === 'top' ? y : y + h - q, P.w, q); ctx.restore(); }
     const n = Math.max(1, g.points?.length || g.data?.length || 1), st = clamp((d - 1.4) / (n + 2), 0.2, 0.9);
     content(ctx, g, { ...box, y: y + pad }, TT, u, s, i => clamp((lt - 0.2 - (i <= 2 ? i * 0.12 : i >= 9 ? 0.5 + n * st * 0.6 : 0.36 + (i - 2) * st)) / 0.35, 0, 1), true);
-    o.hit?.(P.x, y, P.w, h); ctx.restore(); return above ? {} : tall ? { capY: (y - 70 * u) / H } : { capX: 0.27, capW: 0.46 };
+    o.hit?.(P.x, y, P.w, h); ctx.restore(); if (up != null && kc > 0.3) pageState.over = 'split'; return above ? {} : tall ? { capY: up } : { capX: 0.27, capW: 0.46 };
   }
   if (layout === 'split') {
     // the speaker keeps a strip, the page takes the rest
+    if (tall && inset(D)) { // from their own window: the page slides in under them
+      const kk = inOut(lt, d, o), capY = makeRoom(ctx, o.under, W, H, T, kk, lt), R = { x: 0, y: H * 0.5, w: W, h: H * 0.5 };
+      ctx.beginPath(); ctx.rect(0, R.y, W, R.h); ctx.clip(); ctx.translate(0, (1 - kk) * R.h);
+      drawDesignPage(ctx, R, g, lt - 0.15, d, T, { ...o, part: true }); ctx.restore(); if (kk > 0.3) pageState.over = 'split';
+      return { capY };
+    }
     const R = tall ? { x: 0, y: H * 0.42, w: W, h: H * 0.58 } : { x: W * 0.36, y: 0, w: W * 0.64, h: H };
     ctx.translate(tall ? 0 : (1 - k) * R.w, tall ? (1 - k) * R.h : 0);
     const sp = tall ? { x: 0, y: -(1 - k) * R.h, w: W, h: H * 0.42 + (1 - k) * R.h } : { x: -(1 - k) * R.w, y: 0, w: W * 0.36 + (1 - k) * R.w, h: H };
@@ -482,9 +514,7 @@ export function drawDesignGraphic(ctx, W, H, g, lt, d, T, o) {
     const seen = ['block', 'pill'].includes(T.cap.shape) || groundUnder(pg, T, R.w / R.h, { x: 12, y: 3, w: 76, h: 7 }).every(b => contrast(T.cap.text, b) >= 3);
     return { capY: free && seen ? 0.457 : 0.388 };
   }
-  const go = D.motion.enter, q = 1 - k;
-  if (go === 'left') ctx.translate(q * W, 0); else if (go === 'right') ctx.translate(-q * W, 0); else if (go === 'up') ctx.translate(0, q * H); else if (go === 'down') ctx.translate(0, -q * H);
-  else if (go === 'fade') ctx.globalAlpha = k; else if (go === 'zoom') { ctx.globalAlpha = k; const z = 1 + q * 0.25; ctx.translate(W / 2, H / 2); ctx.scale(z, z); ctx.translate(-W / 2, -H / 2); } else if (go === 'wipe') clipIn(ctx, 0, 0, W, H, k);
+  pageMove(ctx, D.motion.enter, k, W, H);
   drawDesignPage(ctx, full, g, lt, d, T, o); ctx.restore(); return {};
 }
 

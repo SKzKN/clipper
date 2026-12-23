@@ -3,7 +3,7 @@
 import { CAPTION_THEMES } from './captions.js';
 import { serverAIAvailable, invokeAI } from './cloud.js';
 import { ensureSpeech, SPEECH_LANGS } from './transcribe.js';
-import { SHORT_MAX, isLong, wantedSeconds, wantsWhole, wantsSearch, wantsList, wantsOwnCut, wholeMoment, pickedShort, tightened, lasts, capRanges, within, merged as mergeRanges, phrasesIn, findPrompt, findRequest, readShorts } from './shorts.js';
+import { SHORT_MAX, isLong, wantedSeconds, wantsWhole, wantsSearch, wantsList, wantsOwnCut, wholeMoment, pickedShort, tightened, lasts, capRanges, wordTimes, wholeSentences, wholeTake, within, merged as mergeRanges, phrasesIn, findPrompt, findRequest, readShorts } from './shorts.js';
 import { EDITOR_MODELS, DEFAULT_EDITOR, routeFor } from './config.js';
 import { STYLES, LOOKS, MOODS, TRANSITIONS, CAPTION_STYLES, ASPECTS, makeClip, scenes, mainTrack, roleTrack, reflowMain, setClipLength, splitClip, end, timelineDuration, clipsOn, mediaOf, mediaURL, listKits, kitById, saveKit, registerKit, adoptStyle } from './store.js';
 import { LIBRARY, libraryKit, fromLibrary } from './style-library.js';
@@ -64,6 +64,8 @@ export function syncCaptions(p) {
     if (!segs?.length) continue;
     const sp = c.speed || 1, a = c.in || 0, b = a + c.duration * sp;
     const toT = t => c.start + (t - a) / sp;
+    const runs = mediaOf(p, c.mediaId).speech, plainly = (x, y) => Math.max(0, y - x), voiced = (x, y) => (runs?.length && y > x ? runs.reduce((n, r) => n + plainly(Math.max(x, r[0]), Math.min(y, r[1])), 0) : 0) || plainly(x, y) * 0.01;
+    const others = p.clips.filter(q => q !== c && q.mediaId === c.mediaId && q.type === c.type && q.volume !== 0).map(q => [q.in || 0, (q.in || 0) + q.duration * (q.speed || 1)]).filter(([x, y]) => y <= a + 0.01 || x >= b - 0.01);
     const lined = !!mediaOf(p, c.mediaId).transcript.lined; // segments are finished caption lines (an imported edit): show them as they are
     for (const seg of segs) {
       if (seg.end <= a || seg.start >= b) continue;
@@ -74,12 +76,16 @@ export function syncCaptions(p) {
       }
       const words = String(seg.text).split(/\s+/).filter(Boolean);
       if (!words.length) continue;
-      // time each word by its length within the segment, then group 3 words per caption (breaking after punctuation)
-      const total = words.reduce((n, w) => n + w.length + 1, 0), span = seg.end - seg.start;
-      let acc = 0;
-      const at = seg.at?.length === words.length ? seg.at : words.map(w => { const t = seg.start + (acc / total) * span; acc += w.length + 1; return t; }); // seg.at = measured word times, when the recogniser gave them
+      // when each word is said, then a few words per caption (breaking after punctuation)
+      const { at, to } = wordTimes(seg, words, mediaOf(p, c.mediaId).speech), here = k => {
+        const whole = voiced(at[k], to[k]), mine = voiced(Math.max(a, at[k]), Math.min(b, to[k])); let heard = mine;
+        for (const [x, y] of others) { const v = voiced(Math.max(x, at[k]), Math.min(y, to[k])); if (v > mine || (v === mine && x < a)) return false; heard += v; } // a word over a cut-out pause belongs to the piece with most of it
+        return mine > 0 && heard >= whole * 0.5;
+      };
       const groups = captionGroups(words, markWords(words, p.settings.keywords).ids);
-      for (const [i, j] of groups) {
+      for (let [i, j] of groups) {
+        while (i < j && !here(i)) i++; while (j > i && !here(j - 1)) j--; // a line across a cut: only the words that are heard here
+        if (i === j) continue;
         const s0 = Math.max(a, at[i]), s1 = Math.min(b, j < words.length ? at[j] : seg.end);
         if (s1 - s0 < 0.08) continue;
         const text = words.slice(i, j).join(' ').replace(/[.,;:]+$/, '');
@@ -119,6 +125,21 @@ function placeGraphics(p) {
     const nx = keep[i + 1]; if (nx && end(c) > nx.start) c.duration = snapFrame(Math.max(0.5, nx.start - c.start));
   });
 }
+// Rhythm for a video with the speaker in it, once, when its graphics are made (the stage has a rhythm of its own):
+// the speaker is never gone for long, the frame doesn't change back for a moment only to change again, and an end card
+// in silence is as long as it takes to read.
+const readTime = g => [itemWords(g), g.button, g.url].filter(Boolean).join(' ').split(/\s+/).filter(Boolean).length / 3.5 + 0.8;
+function paceGraphics(p) {
+  if (stageOn(p) || !scenes(p).some(c => c.type === 'video' && mediaOf(p, c.mediaId)?.transcript?.segments?.length)) return;
+  placeGraphics(p);
+  const all = p.clips.filter(c => c.type === 'graphic').sort((a, b) => a.start - b.start), on = all.filter(c => !c.atEnd);
+  const alone = c => !c.mediaId && c.graphic.kind !== 'lower' && (c.graphic.layout || 'full') === 'full';
+  for (const c of on) if (alone(c) && c.duration > 3.6) { if (!c.graphic.reveal && readTime(c.graphic) <= 3.5) c.duration = 3.5; else if (c.graphic.kind !== 'page') c.graphic.layout = 'split'; }
+  on.forEach((c, i) => { const nx = on[i + 1], gap = nx ? nx.start - end(c) : 0; if (c.graphic.kind !== 'lower' && gap > 0 && gap < (alone(c) || nx.graphic.kind === 'lower' ? 0.6 : 2) && c.duration + gap <= 14) c.duration = snapFrame(nx.start - c.start); });
+  if (!p.settings.music?.on) for (const c of all) if (c.atEnd) c.duration = Math.min(c.duration, clamp(readTime(c.graphic), 2.8, 4.5));
+}
+// The end card says it once: a graphic with the same headline right before it goes, and the last words stay on the face.
+const saysTwice = items => { const n = x => String(x?.headline || '').replace(/\*/g, '').toLowerCase().trim(), cta = items.find(it => it.kind === 'cta' || it.at === 'end'), body = items.filter(it => it !== cta), last = body[body.length - 1]; return cta && last && body.length > 1 && n(cta) && n(last) === n(cta) ? items.filter(it => it !== last) : items; };
 // full-screen footage over the speaker lives on its own track, between the main video and the titles
 function brollTrack(p) {
   let t = roleTrack(p, 'broll');
@@ -739,6 +760,7 @@ export function applyOps(p, ops, ctx = {}) {
             });
             p.clips.push(c); n++; if (isEnd) cta++;
           }
+          paceGraphics(p);
           const kinds = [...new Set(p.clips.filter(c => c.type === 'graphic').map(c => c.graphic.kind))];
           log.push(`Added ${n} motion graphic${n === 1 ? '' : 's'} over your footage (${kinds.join(', ')})${cta ? ' with an end card' : ''}`);
           break;
@@ -1142,13 +1164,13 @@ Think in this order:
 3. The beats. Go through the kept transcript sentence by sentence. A beat is a moment where showing something makes the point land harder than hearing it alone: a number, a list he enumerates (usually spread over several sentences), a named event/date/place, a named person, company or product, a contrast, a consequence, the invitation. For each beat decide:
    · said: the exact words, quoted from the transcript, and the source second they start (src) and end (until).
    · insight: what the viewer must understand at this moment, in your words. Not a repeat of the sentence: the point of it.
-   · form: the PICTURE that shows it, one of the app's moving drawings, and why this one: hub (one cause reaching several things), flow (cause → effect → result, steps), stack (layers on a base), compare (two sides, before → after), crowd (a number of people), share (a percentage), trend (up, down, volatile), map (places), calendar (a date), object (one thing drawn large, with its parts). Say what moves and what it turns into. Text forms (a list, a number, a statement, an article) are the exception: at most a third of the beats, at most one list. A list that is enumerated over time must BUILD line by line in sync with his voice. A number needs its unit and what it measures. An event needs date and place. A contrast needs two sides. Prefer one strong form over three weak ones.
+   · form: the PICTURE that shows it, one of the app's moving drawings, and why this one: hub (one cause reaching several things), flow (cause → effect → result, steps), stack (layers on a base), compare (two sides, before → after), crowd (a number of people), share (a percentage), trend (up, down, volatile), map (places), calendar (a date), object (one thing he names, drawn large: a viewer with the sound off must see from the drawing alone what he is talking about; never a sun, star, heart or bulb for an idea or a feeling, choose another form or no beat). Say what moves and what it turns into. Text forms (a list, a number, a statement, an article) are the exception: at most a third of the beats, at most one list. A list that is enumerated over time must BUILD line by line in sync with his voice. A number needs its unit and what it measures. An event needs date and place. A contrast needs two sides. Prefer one strong form over three weak ones.
    · on_screen: the exact words and figures to show: a short label in caps, a headline of at most 6 words with the ONE word to stress marked *like this*, and the lines or values. Tighten his wording, keep his facts. Never invent a fact, figure, date, name or quote that is not in the transcript.
    · sync: for a build, the source second each line is said.
    · weight: "hero" for the single most important beat of the video (exactly one), "support" for the rest.
    · placement: keep the speaker visible beside it ("split"), a card over the lower part ("overlay"), or take the whole frame like b-roll while the voice carries on ("full", 2–5 s, for two or three pictures). Alternate them so the frame keeps changing. Use the on-screen notes: never cover his face, and avoid the area where an object sits.
 4. Rhythm. Nothing in the first 2 seconds: let him land the hook. After a long build, leave a few seconds of clean footage so the next graphic hits. A 60 s video normally has 5–8 beats and something on screen roughly half the time. Cut any beat that only repeats what the captions already show.
-5. Continuity. Use the style as the world the pictures live in: if a template or style is named in the request, it sets the look only, not the content or the number of pages. Give the video one system: a recurring label style or numbering so the graphics read as chapters of one piece ("01 · THE SHIFT", "02 · THE LENS", …; each number once), and an ending that pays off the opening and tells the viewer what to do.
+5. Continuity. Use the style as the world the pictures live in: if a template or style is named in the request, it sets the look only, not the content or the number of pages. Give the video one system: a recurring label style so the graphics read as chapters of one piece (numbers, "01 · THE SHIFT", only when the talk really is a list), and an ending that pays off the opening and tells the viewer what to do, in other words than the last beat.
 6. Be brief in writing, exact in content: at most 7 beats; insight at most 20 words, form at most 25 words, note only when needed. The answer must be complete JSON.
 7. Check. Read your beats in order with the sound off. Do they tell the story through pictures, or is it a slideshow of words? Turn word pages into drawings. Is the hero really the strongest moment? Is any fact not in the transcript? Fix before answering.
 
@@ -1241,7 +1263,7 @@ async function directGraphics(p, ops, cfg) {
   const before = spentOn('graphics');
   const r = await routed('graphics', { system: DIRECTOR() + stageNote(p, 'designer'), messages: [{ role: 'user', content: `Edit so far:\n${brief}\n\nBuild the graphics.${need}${WORDS}` }], effort: direction_ ? 'medium' : 'high', think: !direction_ }, null, usable);
   const g = usable(r);
-  if (g) { g.items = morePictures(g.items, stageOn(p)); if (!g.titles?.length && direction_?.titles?.length) g.titles = direction_.titles; }
+  if (g) { g.items = saysTwice(morePictures(g.items, stageOn(p))); if (!g.titles?.length && direction_?.titles?.length) g.titles = direction_.titles; }
   stepNote('graphics', g ? `${g.items.length} graphics: ${g.items.map(i => i.draw?.type || i.kind).join(', ')}` : `no usable graphics op (ops: ${(r.ops || []).map(o => o.op).join(', ') || 'none'})`);
   return { op: g || null, note: g ? (RUN?.direction?.note || r.reply || '') : '', charged: (RUN ? spentOn('graphics') - before : r.credits?.charged || 0) + directorSpent };
 }
@@ -1581,6 +1603,17 @@ function fitCut(p, ops, text, ctx) {
   const all = o => !s && o.tighten === false && o.ranges.reduce((n, r) => n + (r.end - r.start), 0) >= 0.9 * [...new Set(o.ranges.map(r => r.id))].reduce((n, id) => n + (of(id)?.duration || 0), 0);
   return max ? ops.map(o => (o.op === 'clip_ranges' && Array.isArray(o.ranges) && !all(o) ? { ...o, ranges: capRanges(o.ranges.map(r => ({ ...r, start: +r.start, end: +r.end })), max, of, o.tighten !== false) } : o)) : ops;
 }
+// A first cut never starts or stops in mid-sentence, and a short clip is not thinned out, unless they asked for a cut of their own.
+function soundCut(p, ops, text, ctx) {
+  const i = ops.findIndex(o => o.op === 'clip_ranges'), of = mediaIn(p); if (i < 0 || ctx.short || scenes(p).length || ops[i].tighten === false) return ops;
+  const was = (ops[i].ranges || []).map(r => ({ ...r, start: +r.start, end: +r.end })); if (!was.length || !was.every(r => spoken(of(r.id)) && r.end > r.start)) return ops;
+  const wanted = wantedSeconds(text), max = wanted ? wanted * 1.2 : maxOf(p, text, ctx), talk = p.media.filter(m => m.type === 'video' && spoken(m)); let ranges = wholeSentences(was, of, max);
+  if (!max && talk.length === 1 && !wantsOwnCut(text)) ranges = wholeTake(ranges, talk[0], of);
+  const n = lasts(ranges, of), n0 = lasts(was, of); if (Math.abs(n - n0) < 0.3) return ops;
+  stepNote('edit', `whole sentences: ${n0.toFixed(1)} s → ${n.toFixed(1)} s`);
+  return ops.map((o, k) => (k === i ? { ...o, ranges } : o));
+}
+const spoken = m => m?.transcript?.status === 'done' && m.transcript.segments?.length > 0;
 // The most seconds a cut may last, or 0 for no limit.
 function maxOf(p, text, ctx) {
   if (ctx.short) return wantedSeconds(text.replace(ctx.short.title, ' ')) || Math.max(SHORT_MAX, mediaOf(p, ctx.short.media)?.shorts?.max || 0);
@@ -1724,6 +1757,7 @@ Reply with: "reply" — one or two friendly sentences to the user describing wha
     // quality control on the cut, before anything is built on it; and never longer than a short, unless they asked
     if (!whole) ops = fitCut(p, ops, text, ctx);
     if (qaOn() && !whole && ops.some(o => o.op === 'clip_ranges')) { try { ops = fitCut(p, await qaCut(p, ops, text, maxOf(p, text, ctx)), text, ctx); } catch (e) { console.warn('cut QA failed', e.message); } }
+    if (!whole) ops = soundCut(p, ops, text, ctx);
     // second pass: a director plans the graphics for the cut the editor chose
     // (not for a cutaway style: there the footage does that job)
     const styled = ops.filter(o => o.op === 'use_style' || o.op === 'design_style').pop(), sid = styled && (styled.id || styled.base || styled.kit?.base);
