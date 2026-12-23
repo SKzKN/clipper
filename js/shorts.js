@@ -77,6 +77,28 @@ export function merged(ranges, gap = 0) {
   for (const r of [...ranges].sort((a, b) => a.start - b.start)) { const l = out[out.length - 1]; if (l && r.start <= l.end + gap) l.end = Math.max(l.end, r.end); else out.push({ ...r }); }
   return out;
 }
+// The chosen moment as it is cut: all of it, from its first word to its last, because its beginning explains the rest.
+// Of what the editor left out (own = what it kept) only short stretches inside stay out: a repeat, a false start, an aside.
+export function wholeMoment(moment, own) {
+  const kept = merged(own, 0.05), gaps = [];
+  moment.forEach((r, i) => {
+    let at = r.start;
+    for (const k of [...kept.filter(x => x.end > r.start && x.start < r.end), { start: r.end, end: r.end }]) {
+      const g = { i, start: at, end: Math.min(k.start, r.end) };
+      if (len(g) > 0.3 && !(i === 0 && g.start <= r.start) && !(i === moment.length - 1 && g.end >= r.end)) gaps.push(g);
+      at = Math.max(at, k.end);
+    }
+  });
+  let room = sum(moment) * 0.25; const out = [];
+  for (const g of gaps.sort((a, b) => len(a) - len(b))) if (len(g) <= 8 && len(g) <= room) { out.push(g); room -= len(g); }
+  return moment.flatMap((r, i) => {
+    const parts = []; let at = r.start;
+    for (const g of out.filter(x => x.i === i).sort((a, b) => a.start - b.start)) { parts.push({ ...r, start: at, end: g.start }); at = g.end; }
+    return [...parts, { ...r, start: at }].filter(x => len(x) >= 0.25);
+  });
+}
+// The message asks for a cut of its own ("make short 2, but only 20 seconds", "without the part about the bank").
+export const wantsOwnCut = (text, title = '') => { const t = String(text).replace(title, ' '); return wantedSeconds(t) != null || /\b(only|just|without|except|shorter|shorten|trim|cut|skip|leave out|drop|start (at|with|from)|end (at|with)|ainult|ilma|lühem\w*|välja)\b/i.test(t); };
 export const phrasesIn = (m, ranges) => spoken(m).filter(s => ranges.some(r => Math.min(s.end, r.end) - Math.max(s.start, r.start) >= Math.min(0.3, (s.end - s.start) / 2)));
 
 // ---------------------------------------------------------------- the search
@@ -84,8 +106,9 @@ export const findPrompt = max => `You find the shorts inside a long recording. Y
 
 A good short:
 - makes ONE point, story or piece of advice, and is complete without the rest of the recording: hook, substance, payoff;
+- holds everything needed to understand it: what "it", "this" or "that" stands for is said in the short;
 - opens on a line that makes a stranger stop: a claim, a number, a question, a tension. Not a greeting, housekeeping or "so, as I said";
-- ends on the last word of a sentence that lands;
+- ends on the last word of a sentence that lands. The full stops are the machine's guess: read the next phrase too, and include it when it finishes the thought;
 - lasts ${Math.round(max * 0.5)}–${max} seconds, NEVER over ${max}. Check it: the second its last phrase ends minus the second its first phrase starts, added up over its parts.
 A short is one stretch of phrases, or 2–3 stretches ("parts") when leaving out what is between them makes it better. The parts play in the order you give them. Never join parts so that the meaning changes.
 If the request names a subject, a person or a kind of moment, only choose moments that fit it.
