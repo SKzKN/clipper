@@ -1358,14 +1358,19 @@ export async function tellStory(p, ops, text, ctx, keep = null) {
   const n = Math.min(12, Math.max(6, Math.round(secs / 3))), fw = ar.w > ar.h ? 300 : 190, shots = await shotsOf(q, Array.from({ length: n }, (_, i) => (i + 0.5) / n * secs), fw, Math.round(fw * ar.h / ar.w));
   const story = await S.findIdea({ words, secs, sheet: sheetOf(shots.map(s => ({ canvas: s.canvas, label: `${s.t.toFixed(1)} s` })), fw, Math.ceil(n / (ar.w > ar.h ? 3 : 2))), request: [ctx.short?.request, ctx.short ? `a short called “${ctx.short.title}”` : text].filter(Boolean).join(' / '), language,
     seen: p.media.map(m => m.vision?.text).filter(Boolean).join(' ').slice(0, 600), palette: [...new Set(p.media.flatMap(m => m.palette || []))].slice(0, 6), brand: p.brand || null, brandText: p.brand ? brandText(p.brand) : '', shape: ar.w / ar.h, used: usedWays(p), had: keep ? [] : [kitOf(p), ...listKits()].filter(k => k?.way).slice(0, 5).map(k => `${k.name} (ground ${k.colors.bg}, accent ${k.colors.accent})`), keep });
+  const { faceBox } = await import('./face.js'); story.face = faceBox(shots.map(s => s.canvas), story.face); // measured, not guessed
   story.flip = Math.random() < 0.5; if (p.brand && !keep) story.kit.brand = p.brand.id; stepNote('story', `${S.WAYS[story.way].name}: ${story.moments.length} moments. ${story.about}`.slice(0, 200));
   const ms = S.timeMoments(story, words, secs); if (!ms.length) throw new Error('No moment could be placed.');
-  const { raw } = await S.stage(story, ms, { language }); let list = S.scenesOf(raw, story, ms, words); if (!list.some(Boolean)) throw new Error('Nothing usable was staged.');
+  // while the scenes are being written: pictures of each moment, to find the face in it and to see the scene on
+  const W = 540, H = Math.round(W * ar.h / ar.w), looks = ms.map(m => { const len = m.end - m.t; return [0.1, Math.min(len, 60) * 0.5, len * 0.75, len - 0.45].map(t => m.t + Math.max(0, t)); });
+  const [{ raw }, seen] = await Promise.all([S.stage(story, ms, { language }), shotsOf(q, looks.flat(), W, H).catch(() => [])]); const lookOf = (i, k) => seen[i * 4 + k]?.canvas;
+  if (story.way !== 'thread') ms.forEach((m, i) => { const fr = [0, 1, 2, 3].map(k => lookOf(i, k)).filter(Boolean); if (fr.length) m.face = faceBox(fr, story.face); });
+  let list = S.scenesOf(raw, story, ms, words); if (!list.some(Boolean)) throw new Error('Nothing usable was staged.');
   // it looks at what it made, on the footage, and repairs what is wrong
   try {
     if (claudeMode() === 'server') {
-      const W = 540, H = Math.round(W * ar.h / ar.w), T = kitTheme(normalizeKit(story.kit)), at = ms.flatMap((m, i) => (list[i] ? [[i, Math.min(m.end - m.t, 60) * 0.5, 'begun'], [i, m.end - m.t - 0.45, 'at its end']] : [])).slice(0, 18); await loadFonts([story.kit.fonts.head, story.kit.fonts.body]);
-      const under = await shotsOf(q, at.map(([i, t]) => ms[i].t + t), W, H), cells = at.map(([i, t, what], k) => { const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const cx = cv.getContext('2d'); cx.drawImage(under[k].canvas, 0, 0); drawGraphic(cx, W, H, { kind: 'infographic', draw: list[i] }, t, ms[i].end - ms[i].t + 1, T, { under: under[k].canvas, capsOn: true, after: true }); return { canvas: cv, label: `${i + 1} · ${what}` }; });
+      const T = kitTheme(normalizeKit(story.kit)), at = ms.flatMap((m, i) => (list[i] && lookOf(i, 3) ? [[i, Math.min(m.end - m.t, 60) * 0.5, 'begun', lookOf(i, 1)], [i, m.end - m.t - 0.45, 'at its end', lookOf(i, 3)]] : [])).slice(0, 18); await loadFonts([story.kit.fonts.head, story.kit.fonts.body]);
+      const cells = at.map(([i, t, what, under]) => { const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const cx = cv.getContext('2d'); cx.drawImage(under, 0, 0); drawGraphic(cx, W, H, { kind: 'infographic', draw: list[i] }, t, ms[i].end - ms[i].t + 1, T, { under, capsOn: true, after: true }); return { canvas: cv, label: `${i + 1} · ${what}` }; });
       const cols = Math.min(cells.length, ar.w > ar.h ? 4 : 8), r = await S.lookAgain(story, ms, raw, list, sheetOf(cells, ar.w > ar.h ? 320 : 220, cols)), done = S.mend(story, ms, words, raw, list, r.fixed); list = done.scenes;
       stepNote('look_over', `${r.faults.length} faults found, ${done.mended} scenes repaired. ${r.note || ''}`.slice(0, 200));
     }
