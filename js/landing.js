@@ -113,7 +113,7 @@ ${signedIn ? '' : '<div class="z-glow" aria-hidden="true"></div>'}
             <button class="zround" type="button" title="Attach clips, photos or audio" aria-label="Attach clips, photos or audio" data-attach>${I.plus}</button>
             <label class="zsel"><i class="ar" aria-hidden="true"></i><select id="aspect" aria-label="Aspect ratio">${Object.entries(ASPECTS).map(([k, a]) => `<option value="${k}">${k} ${a.label.split(' ')[0]}</option>`).join('')}</select></label>
             <label class="zsel"><select id="style" aria-label="Style"><option value="">Auto style</option>${Object.entries(STYLES).some(([, s]) => s.kit && !s.kit.library && !s.kit.brand) ? `<optgroup label="Client styles">${Object.entries(STYLES).filter(([, s]) => s.kit && !s.kit.library && !s.kit.brand).map(([k, s]) => `<option value="${k}">${s.name}</option>`).join('')}</optgroup>` : ''}<optgroup label="Style library">${LIBRARY.map(k => `<option value="${k.id}">${k.name}</option>`).join('')}</optgroup></select></label>
-            <button class="zsel own-btn" type="button" id="own" aria-pressed="false" title="Design a new style just for this video, from what is said in it. This uses some extra credits.">${I.sparkle}<span>Own style</span></button>
+            <button class="zsel own-btn" type="button" id="own" aria-pressed="false" title="Have this video drawn from scratch, from what is said in it. Takes about 20 credits for every 10 seconds.">${I.sparkle}<span>Own style</span></button>
             ${brandPillHTML()}
             <button class="zsend" type="button" id="go" disabled title="Create" aria-label="Create">${I.up}</button>
           </div>

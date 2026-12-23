@@ -40,6 +40,16 @@ export const PIPELINES = [
     },
   },
 ];
+// Who draws a video from scratch in "Own style" (js/designer.js). They take turns, so two videos in a row do not come from the
+// same hand; the other one steps in when the first cannot. looks: always shown its own result once to improve it (0: only
+// when a program found faults in it). From the 23 Dec 2026 test of ten models on the same twelve seconds.
+export const DESIGNERS = [
+  { id: 'openai/gpt-6.2-sol', name: 'GPT-6.2 Sol', looks: 1 },
+  { id: 'anthropic/claude-sonnet-5.6', name: 'Claude Sonnet 5.6', looks: 0 },
+];
+export const DRAW_CREDITS = 25; // what one part of about ten seconds takes at most, as a rule
+export const DRAW_MOST = 95;    // seconds; a longer video is told with ready-made pieces (js/story.js)
+
 // What a client gets unless they choose otherwise.
 export const DEFAULT_EDITOR = 'zhorts-one';
 // The model picker: pipelines first, then single models (one model plans the edit; the other steps follow the default pipeline).

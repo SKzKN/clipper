@@ -13,10 +13,11 @@ const STEPS = {
   cut: ['Checking the cut', 'Checked the cut'],
   ideas: ['Planning the graphics', 'Planned the graphics'],
   build: ['Creating the graphics', 'Created the graphics'],
+  draw: ['Drawing your video', 'Drew your video'],
   check: ['Checking every detail', 'Checked every detail'],
   apply: ['Putting it together', 'Put it together'],
 };
-const OF = { polish: 'listen', qa_transcript: 'listen', vision: 'watch', find: 'find', looks: 'style', edit: 'edit', qa_cut: 'cut', director: 'ideas', qa_direction: 'ideas', graphics: 'build', story: 'ideas', scenes: 'build', look_over: 'check', qa: 'check' };
+const OF = { polish: 'listen', qa_transcript: 'listen', vision: 'watch', find: 'find', looks: 'style', edit: 'edit', qa_cut: 'cut', director: 'ideas', qa_direction: 'ideas', graphics: 'build', story: 'ideas', scenes: 'build', look_over: 'check', draw: 'draw', draw_look: 'check', qa: 'check' };
 export const stepLabel = step => STEPS[OF[step] || step]?.[0];
 
 const NAMES = { generate: 'Script', clip_ranges: 'Cut', use_media: 'Clips', captions: 'Captions', keywords: 'Key words', music: 'Music', look: 'Look', color: 'Colour', transitions: 'Transitions', graphics: 'Graphics', cutaways: 'Cutaways', set_style: 'Style', use_style: 'Style', design_style: 'New style', add_title: 'Title', update_scene: 'Scene', add_scene: 'New scene', pacing: 'Pacing', set_duration: 'Length', set_aspect: 'Format', watermark: 'Logo', fix_caption: 'Caption fix', brand: 'Brand colour' };
@@ -40,6 +41,7 @@ function found(step, r) {
   if (step === 'director') { const b = opOf(r, 'direction')?.beats; if (Array.isArray(b)) { const t = b.map(x => itemText(x?.on_screen)).filter(Boolean); return { detail: count(b.length, 'idea'), tiles: t, text: true }; } }
   if (step === 'story') { const m = opOf(r, 'story')?.moments; if (Array.isArray(m)) return { detail: count(m.length, 'idea'), tiles: m.map(x => plain(x?.words || x?.said).slice(0, 60)).filter(Boolean), text: true }; }
   if (step === 'scenes') { const n = (Array.isArray(r?.ops) ? r.ops : []).filter(o => o?.op === 'scene').length; if (n) return { detail: count(n, 'drawing') }; }
+  if (step === 'draw') { const d = opOf(r, 'plan'); return d?.name ? { detail: plain(d.name).slice(0, 40), tiles: [plain(d.name).slice(0, 60)], text: true } : {}; }
   if (step === 'graphics') { const g = opOf(r, 'graphics')?.items; if (Array.isArray(g)) return { detail: count(g.length, 'graphic'), tiles: g.map(itemText).filter(Boolean), text: true, made: true }; }
   return {};
 }

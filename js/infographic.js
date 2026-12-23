@@ -4,6 +4,7 @@
 import { clamp, lerp, easeOut, easeInOut } from './util.js';
 import { drawSketch } from './sketch.js';
 import { normalizeScene } from './scene.js';
+import { normalizeCode } from './drawn.js';
 
 export const DRAW_TYPES = ['hub', 'flow', 'crowd', 'map', 'trend', 'compare', 'calendar', 'object', 'share', 'stack'];
 
@@ -92,6 +93,7 @@ const item = q => { const o = typeof q === 'string' ? { label: q } : q && typeof
 const num = v => { const m = String(v ?? '').replace(/,/g, '').match(/-?\d+(\.\d+)?/); return m ? +m[0] : null; };
 export function normalizeDraw(d) {
   if (d?.type === 'scene') return normalizeScene(d);
+  if (d?.type === 'code') return normalizeCode(d);
   if (!d || typeof d !== 'object' || !DRAW_TYPES.includes(d.type)) return null;
   const items = (Array.isArray(d.items) ? d.items : []).map(item).filter(Boolean).slice(0, 6), out = { type: d.type };
   if (items.length) out.items = items;

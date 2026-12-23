@@ -7,6 +7,7 @@ import { CAPTION_THEMES, drawThemedCaption } from './captions.js';
 import { boardFits, boardAt, modeOf, drawBoardGround, drawBoardFootage, drawBoardEdge, drawBoardTitle, drawBoardGraphic, boardClip } from './board.js';
 import { tr as word } from './i18n.js';
 import { drawStageLogo, drawDesignFootage, drawDesignLogo, pageState } from './design.js';
+import { isDrawn, warm, drawnReady, framesAt, drawnAt } from './drawn.js';
 
 const KF_PROPS = ['x', 'y', 'scale', 'rotation', 'opacity'];
 
@@ -370,7 +371,7 @@ export class Engine {
     this.ctx = this.canvas.getContext('2d');
     this.t = 0; this.playing = false; this.scale = 0.5; this.loop = false;
     this.els = {}; this.imgs = {}; this.layers = {};
-    fontsReady.then(() => this.draw()); bus.on('fonts', () => this.draw());
+    fontsReady.then(() => this.draw()); bus.on('fonts', () => this.draw()); bus.on('drawn', () => { if (!this.playing) this.draw(); });
     this.music = new MusicPlayer();
     this.timeFns = new Set(); this.stateFns = new Set();
     this.trackGains = {}; this.analysers = {};
@@ -469,6 +470,7 @@ export class Engine {
     if (!this.p) return;
     const t = this.viewT();
     for (const c of this.p.clips) {
+      if (this.playing && isDrawn(c) && !c.disabled && c.start > t && c.start - t < 1.6) warm(c.graphic.draw, c.in || 0, 1); // the pictures of the next part, before it begins
       if (c.type !== 'video' && c.type !== 'audio' && !(c.type === 'graphic' && c.mediaId && mediaOf(this.p, c.mediaId)?.type === 'video')) continue;
       const active = t >= c.start && t < end(c) && !c.disabled;
       let rec = this.els[c.id];
@@ -685,10 +687,21 @@ export class Engine {
     const place = q => (q.graphic.draw?.type === 'scene' ? q.graphic.draw.place + (q.graphic.draw.low ? ' low' : '') : q.atEnd || q.graphic.kind === 'endcard' || q.graphic.kind === 'cta' ? 'end' : (q.graphic.layout || (q.graphic.kind === 'infographic' ? 'split' : 'full')) === 'full' ? 'full' : 'beside');
     const near = p.clips.filter(x => x !== c && x.type === 'graphic' && !x.disabled && x.graphic && x.graphic.kind !== 'lower' && x.trackId === c.trackId), here = g.kind !== 'lower' && place(c) !== 'end'; // the ones right before and after it
     const r = drawGraphic(ctx, W, H, g, lt, c.duration, themeFor(p, st), {
-      under, media, after: here && near.some(x => Math.abs(end(x) - c.start) < 0.12 && place(x) === place(c)), before: here && near.some(x => Math.abs(x.start - end(c)) < 0.12 && (place(x) === place(c) || place(x) === 'end')) || (g.draw?.type === 'scene' && end(c) > timelineDuration(p) - 0.1), capsOn: p.settings.captions?.on,
+      under, media, ...(isDrawn(c) ? this.besides(c) : {}), after: here && near.some(x => Math.abs(end(x) - c.start) < 0.12 && place(x) === place(c)), before: here && near.some(x => Math.abs(x.start - end(c)) < 0.12 && (place(x) === place(c) || place(x) === 'end')) || (g.draw?.type === 'scene' && end(c) > timelineDuration(p) - 0.1), capsOn: p.settings.captions?.on,
       hit: (x, y, w, h) => hit('title', c, x, y, w, h, String(g.headline || g.quote || g.stat || g.name || '').replace(/\*/g, '')),
     });
     if (r && this._frame) Object.assign(this._frame.cap, r);
+  }
+  // Drawings are made a moment after they are asked for: a promise for when those at these seconds are there, or null when
+  // there is nothing to wait for. For small previews, which are drawn only once.
+  drawings(times) {
+    const wait = times.map(t => { const c = this.p?.clips.find(c => isDrawn(c) && !c.disabled && t >= c.start && t < end(c)), q = c?.graphic.draw; return c && !drawnReady([c], t, 0.01) ? framesAt(q, [drawnAt(q, t - c.start + (c.in || 0))]).catch(() => {}) : null; }).filter(Boolean);
+    return wait.length ? Promise.all(wait) : null;
+  }
+  // what a drawing (js/drawn.js) has to know of its place in the video
+  besides(c) {
+    const all = this.p.clips.filter(x => x !== c && isDrawn(x) && !x.disabled), b = all.find(x => Math.abs(end(x) - c.start) < 0.05), n = all.find(x => Math.abs(x.start - end(c)) < 0.05), same = x => x?.graphic.draw.code === c.graphic.draw.code;
+    return { playing: this.playing, from: c.in || 0, prev: b && !(same(b) && c.in) ? { draw: b.graphic.draw, at: b.duration + (b.in || 0) - 1 / 30 } : null, next: !!n, goesOn: same(n) && !!n.in, first: c.start < 0.05, last: end(c) > timelineDuration(this.p) - 0.1 };
   }
   graded(c) { return c.type === 'scene' || c.type === 'video' || c.type === 'image' || c.type === 'solid'; }
   drawClip(ctx, W, H, c, lt, alpha = 1) {

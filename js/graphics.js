@@ -11,6 +11,7 @@ import { clamp, easeOut, easeInOut, lerp } from './util.js';
 import { normalizeDesign, drawDesignGraphic, speaker, pageState, makeRoom, pageMove, inOut, inRoom } from './design.js';
 import { drawPicture } from './infographic.js';
 import { drawSceneGraphic } from './scene.js';
+import { drawCodeGraphic } from './drawn.js';
 
 export const GRAPHIC_KINDS = ['infographic', 'page', 'statement', 'points', 'cards', 'stat', 'quote', 'article', 'chart', 'chapter', 'lower', 'cta', 'endcard'];
 
@@ -456,6 +457,7 @@ export function scaleToFit(ctx, g, box, T, u, maxH, maxUp = 1) {
 //         capsOn, hit(x, y, w, h) }. Returns { capY, capX, capW } so captions can move out of the way.
 export function drawGraphic(ctx, W, H, g, lt, d, T, opts = {}) {
   if (g.draw?.type === 'scene') { UP = false; LT = lt; const r = drawSceneGraphic(ctx, W, H, g, lt, d, T, opts); if (g.draw.place === 'beside' && opts.under) pageState.over = 'split'; return r; } // a drawn scene (js/scene.js)
+  if (g.draw?.type === 'code') return drawCodeGraphic(ctx, W, H, g, lt, d, T, opts); // written as code by a designer (js/drawn.js)
   if (g.kind === 'infographic' && g.draw) { UP = !!T.upper; LT = lt; return drawInfographic(ctx, W, H, g, lt, d, T, opts); }
   if (T.design && g.kind !== 'lower') { UP = false; LT = lt; return drawDesignGraphic(ctx, W, H, g, lt, d, T, opts); }
   const u = Math.min(W, H) / 1080, vertical = H > W;
@@ -796,8 +798,10 @@ export function drawBlockCaption(ctx, W, H, text, lt, T, pos = {}) {
   const bw = tw + fs * (C.shape === 'pill' ? 1.3 : 0.9), bh = fs * 1.45;
   const cx = pos.capX != null ? pos.capX * W : C.align === 'left' ? W * 0.07 + bw / 2 : C.align === 'right' ? W * 0.93 - bw / 2 : W / 2;
   ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
+  let ink = C.text;
   if (C.shape === 'plain') {
-    if (T?.design && lum(C.text) > 0.4) { ctx.shadowColor = 'rgba(0,0,0,.75)'; ctx.shadowBlur = 18 * u; } // bare light words stay readable on footage
+    if (pos.on && contrast(ink, pos.on) < 3.2) ink = readable('#1A1714', pos.on, 4.5); // light words on a light picture turn dark
+    else if (T?.design && lum(C.text) > 0.4) { ctx.shadowColor = 'rgba(0,0,0,.75)'; ctx.shadowBlur = 18 * u; } // bare light words stay readable on footage
   } else if (C.shape === 'underline') { // bare words on a soft shadow, with a bar in the accent colour under them
     ctx.fillStyle = C.mark; ctx.fillRect(cx - tw / 2, cy + fs * 0.5, tw * easeOut(clamp(lt / 0.18, 0, 1)), fs * 0.13); ctx.shadowColor = 'rgba(0,0,0,.8)'; ctx.shadowBlur = 16 * u;
   } else if (C.shape === 'outline') {
@@ -806,8 +810,8 @@ export function drawBlockCaption(ctx, W, H, text, lt, T, pos = {}) {
     ctx.fillStyle = C.bg; rr(ctx, cx - bw / 2, cy - bh / 2, bw, bh, C.shape === 'pill' ? bh / 2 : (T?.r ? Math.min(T.r, 14) * u : 0)); ctx.fill();
   }
   const marks = T?.print && C.shape === 'plain' && pos.keywords?.length ? markWords(line.split(' '), pos.keywords).ids : [];
-  if (marks.some(i => i >= 0)) { ctx.textAlign = 'left'; let x = cx - tw / 2; const sp = ctx.measureText(' ').width; line.split(' ').forEach((w, i) => { ctx.fillStyle = marks[i] >= 0 ? C.mark : C.text; ctx.fillText(w, x, cy + fs * 0.04); x += ctx.measureText(w).width + sp; }); } // bare words: the key ones in the accent colour
-  else { ctx.fillStyle = C.text; ctx.fillText(line, cx, cy + fs * 0.04); }
+  if (marks.some(i => i >= 0)) { ctx.textAlign = 'left'; let x = cx - tw / 2; const sp = ctx.measureText(' ').width; line.split(' ').forEach((w, i) => { ctx.fillStyle = marks[i] >= 0 ? C.mark : ink; ctx.fillText(w, x, cy + fs * 0.04); x += ctx.measureText(w).width + sp; }); } // bare words: the key ones in the accent colour
+  else { ctx.fillStyle = ink; ctx.fillText(line, cx, cy + fs * 0.04); }
   ctx.restore();
   return { x: cx - bw / 2, y: cy - bh / 2, w: bw, h: bh };
 }

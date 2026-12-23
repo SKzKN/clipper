@@ -2,6 +2,7 @@
 import { LOGO_SVG, esc, tc, toast, $, $$, bus, clamp, snapFrame, uid, download, slug } from './util.js';
 import { S, commit, undo, redo, pushUndo, setClipLength, snapshotOf, end, clipsOn, timelineDuration, importFile, saveProject, mediaOf, mediaURL, makeClip, carve, splitClip, roleTrack, canvasSize, STYLES, adoptStyle, LOOKS, MOODS, TRANSITIONS, CAPTION_STYLES, ASPECTS, mediaStore } from './store.js';
 import { engine, transformAt } from './engine.js';
+import { isDrawn, drawnWords, reword } from './drawn.js';
 import { openCaptionGallery } from './caption-ui.js';
 import { createTimeline, TL, dropItem } from './timeline.js';
 import { I, openSettings, exportMenu, dropdown } from './ui.js';
@@ -160,6 +161,7 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
         } else if (path === 'speed') {
           const old = c.speed || 1; v = clamp(v, 0.1, 8);
           [c, ...p.clips.filter(x => c.linkId && x.linkId === c.linkId && x !== c)].forEach(x => { x.duration = snapFrame(x.duration * old / v); x.speed = v; });
+        } else if (path.startsWith('word.')) { if (final) { const q = c.graphic.draw, w = drawnWords(q)[+path.slice(5)]; if (w) c.graphic = { ...c.graphic, draw: reword(q, w[0], String(v).slice(0, 200)) }; }
         } else if (path === 'duration') setClipLength(p, c, v, fps());
         else if (path.startsWith('scene.colors.')) {
           if (!c.scene.colors) { const pals = STYLES[p.settings.style].palettes; c.scene.colors = [...pals[(c.scene.pi || 0) % pals.length]]; }
@@ -233,7 +235,11 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
         ${field('Background', sel('text.bg', { none: 'None', box: 'Box', pill: 'Pill' }, t.bg || 'none'))}
         ${t.bg && t.bg !== 'none' ? field('BG color', `<input type="color" data-path="text.bgColor" value="${t.bgColor || '#000000'}">`) : ''}` : `${prop('Position Y', 'text.y', t.y ?? 0.72, { min: 0, max: 1 })}${capField()}`}`);
     }
-    if (c.type === 'graphic' && focus !== 'transform') {
+    if (isDrawn(c) && focus !== 'transform') { // written as code by an AI designer: its words can be changed here, everything else by asking
+      const q = c.graphic.draw, words = drawnWords(q);
+      h += sec('Drawn from scratch', `${words.map(([, is], i) => field(i ? '' : 'Words', `<input type="text" data-path="word.${i}" value="${esc(is)}">`)).join('')}
+        <p style="margin:6px 0 0;color:var(--dim);font-size:12px;line-height:1.45">To change anything else in it, ask for it in the chat.</p>`);
+    } else if (c.type === 'graphic' && focus !== 'transform') {
       const g = c.graphic || {};
       h += sec('Motion graphic', `
         ${field('Kind', sel('graphic.kind', { ...(g.draw ? { infographic: 'Infographic' } : {}), page: 'Footage page', statement: 'Statement', points: 'Key points', cards: 'Cards', stat: 'Big number', chart: 'Bar chart', quote: 'Quote', article: 'Article', chapter: 'Chapter', lower: 'Lower third', cta: 'End card' }, g.kind))}

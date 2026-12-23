@@ -114,7 +114,7 @@ export function mountVibe(root, { home, studio }) {
       return `<div class="msg-ai">
         <div class="who">${LOGO_SVG(20)} Zhorts</div>
         ${m.thought ? `<div class="thought">${I.sparkle} Thought for ${m.thought}s${m.engine === 'claude' ? ' · ' + (m.engineName || 'Claude') : ''}${m.cost != null ? ` · ${fmtCredits(m.cost)} credit${m.cost === 1 ? '' : 's'}` : ''}</div>` : ''}
-        ${m.warning ? `<p class="warn">${esc(m.warning)}</p>` : ''}
+        ${m.warning ? m.warning.split('\n').map(w => `<p class="warn">${esc(w)}</p>`).join('') : ''}
         <p>${md(m.text)}</p>
         ${m.shorts ? m.shorts.list.map(s => `<div class="version" style="margin-top:8px;align-items:flex-start"><span class="vbadge">${s.n}</span><div style="flex:1;min-width:0"><b>${esc(s.title)}</b><div>${esc(s.why)}</div><div style="color:var(--dim)">${s.secs} s · from ${fmt(s.at)}</div></div><button class="btn sm" data-short="${i}:${s.n}">Make</button></div>`).join('') : ''}
         ${m.deaf && i === p.chat.length - 1 ? '<button class="btn sm" data-nowords style="margin-top:8px">Edit without the words</button>' : ''}
@@ -197,7 +197,8 @@ export function mountVibe(root, { home, studio }) {
     else if (log.length && selected != null) { const c = scenes(p)[selected]; if (c) engine.seek(c.start + Math.min(0.8, c.duration / 2)); }
   }
   function updateThumb() {
-    try { p.thumb = engine.still(Math.min(1.5, (scenes(p)[0]?.duration || 2) * 0.7), 260).toDataURL('image/jpeg', 0.75); } catch {}
+    const t = Math.min(1.5, (scenes(p)[0]?.duration || 2) * 0.7), take = () => { try { p.thumb = engine.still(t, 260).toDataURL('image/jpeg', 0.75); } catch {} };
+    take(); engine.drawings([t])?.then(() => { if (engine.p === p) { take(); saveProject(p); } });
   }
 
   // ---------- composer ----------
@@ -224,7 +225,7 @@ export function mountVibe(root, { home, studio }) {
   const ownBtn = $('#own', root);
   const renderOwn = () => {
     const on = !!p.own?.on; ownBtn.classList.toggle('on', on); ownBtn.setAttribute('aria-pressed', on);
-    ownBtn.title = !on ? 'Design a new style just for this video, from what is said in it' : p.own.made ? 'This video has its own style. Ask for “a new style” to get another one.' : 'On: your next request also designs a new style for this video. This uses some extra credits.';
+    ownBtn.title = !on ? 'Have this video drawn from scratch, from what is said in it. Takes about 20 credits for every 10 seconds.' : p.own.made ? 'This video has its own style. Ask for “a new style” to get another one.' : 'On: with your next request this video is also drawn from scratch. That takes about 20 credits for every 10 seconds.';
   };
   ownBtn.onclick = () => {
     p.own = { on: !p.own?.on, ...(p.own?.ways ? { ways: p.own.ways } : {}) }; saveProject(p); renderOwn(); renderSel(); input.focus();
@@ -264,8 +265,9 @@ export function mountVibe(root, { home, studio }) {
   // ---------- preview, strip, storyboard ----------
   const thumbH = 78;
   engine.posters().then(() => renderStrip()); // the small previews are drawn once, so draw them again when there is a still to show
-  function renderStrip() {
-    const list = scenes(p);
+  const stillAt = c => c.start + Math.min(1.2, c.duration * 0.6);
+  function renderStrip(again = true) {
+    const list = scenes(p); if (again) engine.drawings(list.map(stillAt))?.then(() => { if (root.isConnected && engine.p === p) renderStrip(false); });
     const { w, h } = canvasSize(p);
     const tw = Math.round(thumbH * (w / h));
     const strip = $('#strip', root); strip.innerHTML = '';
@@ -273,7 +275,7 @@ export function mountVibe(root, { home, studio }) {
       const card = document.createElement('div');
       card.className = 'scene-card' + (i === selected ? ' sel' : '');
       card.dataset.i = i;
-      const cv = engine.still(c.start + Math.min(1.2, c.duration * 0.6), tw * 2);
+      const cv = engine.still(stillAt(c), tw * 2);
       cv.style.height = thumbH + 'px'; cv.style.width = tw + 'px';
       card.appendChild(cv);
       card.insertAdjacentHTML('beforeend', `<span class="n">${i + 1}</span><span class="d">${c.duration.toFixed(1)}s</span>`);
@@ -295,12 +297,12 @@ export function mountVibe(root, { home, studio }) {
     const list = scenes(p), t = engine.t;
     root.querySelectorAll('.scene-card').forEach(el => { const c = list[+el.dataset.i]; el.classList.toggle('playing', !!c && t >= c.start && t < end(c)); });
   }
-  function renderBoard() {
+  function renderBoard(again = true) {
     if (view !== 'board') return;
-    const list = scenes(p);
+    const list = scenes(p); if (again) engine.drawings(list.map(stillAt))?.then(() => { if (view === 'board' && root.isConnected && engine.p === p && !$('#board', root).contains(document.activeElement)) renderBoard(false); });
     $('#board', root).innerHTML = list.length ? list.map((c, i) => `
       <div class="board-card ${i === selected ? 'sel' : ''}" data-i="${i}">
-        <div class="bthumb" data-seek="${i}"><img src="${engine.still(c.start + Math.min(1.2, c.duration * 0.6), 180).toDataURL('image/jpeg', .8)}"></div>
+        <div class="bthumb" data-seek="${i}"><img src="${engine.still(stillAt(c), 180).toDataURL('image/jpeg', .8)}"></div>
         <div class="bf">
           <div class="hd"><b style="color:var(--text)">Scene ${i + 1}</b> · <input type="number" step="0.1" min="0.5" value="${c.duration.toFixed(1)}" data-f="duration" style="width:62px;padding:2px 6px"> s<div class="spacer"></div>${c.type !== 'scene' ? esc(c.name) : ''}</div>
           ${c.scene ? `<input class="h" value="${esc(c.scene.headline)}" data-f="headline" placeholder="Headline (wrap a *word* to accent it)" title="Words wrapped in *stars* get the accent colour">
