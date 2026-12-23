@@ -3,8 +3,14 @@
 import { esc } from './util.js';
 import { CONTACT_EMAIL, BILLING } from './config.js';
 import { headerHTML, footerHTML, bindHeader } from './marketing.js';
+import { legalPages, lang } from './i18n.js';
 
 const UPDATED = '22 December 2026';
+// In another language the whole page comes from its dictionary (js/lang/et.js): change it there too.
+const translated = page => {
+  const L = legalPages(); if (!L) return null;
+  return L[page]({ updated: new Date(UPDATED + ' 12:00').toLocaleDateString(lang(), { day: 'numeric', month: 'long', year: 'numeric' }), contact: L.contact(esc(CONTACT_EMAIL)), billing: BILLING });
+};
 const contact = () => CONTACT_EMAIL
   ? `email <a href="mailto:${esc(CONTACT_EMAIL)}">${esc(CONTACT_EMAIL)}</a>`
   : 'contact us (a contact address will be listed here)';
@@ -83,7 +89,7 @@ export function mountLegal(root, page) {
   root.innerHTML = `
   <div class="landing z">
     ${headerHTML(page)}
-    <article class="z-wrap z-legal">${page === 'terms' ? TERMS() : PRIVACY()}</article>
+    <article class="z-wrap z-legal">${translated(page === 'terms' ? 'terms' : 'privacy') || (page === 'terms' ? TERMS() : PRIVACY())}</article>
     ${footerHTML()}
   </div>`;
   bindHeader(root);

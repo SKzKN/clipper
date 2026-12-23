@@ -1,4 +1,5 @@
 // Shared UI bits: icons, settings modal, export menu, render dialog
+import { langHTML } from './i18n.js';
 import { modal, toast, download, slug, esc } from './util.js';
 import { aiSettings } from './ai.js';
 import { EDITOR_MODELS, DEFAULT_EDITOR, PIPELINES } from './config.js';
@@ -60,6 +61,7 @@ export function openSettings() {
   const s = aiSettings.get();
   modal(`
     <h3>AI settings</h3>
+    <div class="acct-lang set"><span>Language of the app</span>${langHTML()}</div>
     ${serverAIAvailable() ? `<div class="row">
       <div class="field" style="flex:1">Model<select id="ed">${(cur => `<optgroup label="Recommended">${EDITOR_MODELS.filter(m => m.pipeline).map(m => `<option value="${m.id}" ${m.id === cur ? 'selected' : ''}>${m.name}</option>`).join('')}</optgroup><optgroup label="Single models">${EDITOR_MODELS.filter(m => !m.pipeline).map(m => `<option value="${m.id}" ${m.id === cur ? 'selected' : ''}>${m.name}</option>`).join('')}</optgroup>`)(EDITOR_MODELS.some(m => m.id === s.editor) ? s.editor : DEFAULT_EDITOR)}</select></div>
       ${true ? `<div class="field" style="flex:1">Look at the footage<select id="vi"><option value="1" ${s.vision !== false ? 'selected' : ''}>On (vision model)</option><option value="0" ${s.vision === false ? 'selected' : ''}>Off</option></select></div>` : ''}

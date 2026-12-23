@@ -4,6 +4,7 @@ import { listProjects, loadProject, saveProjectNow, deleteProject, cloudHooks } 
 import { I, dropdown } from './ui.js';
 import { cloudEnabled, user, creditsNow, refreshCredits, fmtCredits } from './cloud.js';
 import { bindHeader, accountHTML, avatarInner } from './marketing.js';
+import { tr } from './i18n.js';
 
 const IC = {
   search: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>`,
@@ -175,7 +176,7 @@ export function mountDashboard(root, { open }) {
           if (a === 'open') open(id);
           else if (a === 'rename') ask('Rename project', 'Name', x.name || '', 'Save', name => change(id, p => { p.name = name; }));
           else if (a === 'newf') newFolder(name => setFolder(id, name));
-          else if (a === 'del' && confirm(`Delete “${x.name}”? This cannot be undone.`)) { deleteProject(id); render(); }
+          else if (a === 'del' && confirm(tr(`Delete “${x.name}”? This cannot be undone.`))) { deleteProject(id); render(); }
         }));
       },
     });
@@ -191,7 +192,7 @@ export function mountDashboard(root, { open }) {
     if (t.closest('[data-focus-search]')) return void q.focus();
     if (t.closest('[data-del-folder]')) {
       const name = view.folder, n = all().filter(x => x.folder === name).length;
-      if (!confirm(n ? `Remove the folder “${name}”? Its ${n} project${n === 1 ? '' : 's'} will be kept, without a folder.` : `Remove the folder “${name}”?`)) return;
+      if (!confirm(tr(n ? `Remove the folder “${name}”? Its ${n} project${n === 1 ? '' : 's'} will be kept, without a folder.` : `Remove the folder “${name}”?`))) return;
       all().filter(x => x.folder === name).forEach(x => setFolder(x.id, ''));
       saveFolders(savedFolders().filter(x => x !== name)); view.folder = null; render(); toast('Folder removed');
       return;

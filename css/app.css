@@ -464,8 +464,8 @@ select.chip option { background: #1c1c1e; color: #eee; }
 .mk h1, .mk h2, .mk .sub, .mk-head p { text-wrap: balance; }
 
 /* ---------- Vibe: comments pinned to a moment ---------- */
-.stage .cm-btn { right: 104px; }
-.stage.noting .cm-btn { right: 14px; background: #fff; color: #111; }
+.stage-btns { position: absolute; top: 14px; right: 14px; z-index: 4; display: flex; gap: 8px; }
+.stage.noting .cm-btn { background: #fff; color: #111; }
 .stage.drawing .cm-btn, .stage.noting #drawbtn { display: none; }
 .stage.noting { box-shadow: inset 0 0 0 2px var(--accent); }
 .stage.noting .bigplay { display: none; }
@@ -510,7 +510,7 @@ select.chip option { background: #1c1c1e; color: #eee; }
 .stage.drawing .draw-layer { display: block; }
 .stage.drawing .bigplay { display: none; }
 .stage.drawing { box-shadow: inset 0 0 0 2px rgba(255,59,107,.55); }
-.draw-btn { position: absolute; top: 14px; right: 14px; z-index: 4; display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,.14); background: rgba(20,20,22,.78); backdrop-filter: blur(8px); color: #e8e8ea; font-size: 13px; font-weight: 500; transition: background .15s, border-color .15s; }
+.draw-btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 10px; border: 1px solid rgba(255,255,255,.14); background: rgba(20,20,22,.78); backdrop-filter: blur(8px); color: #e8e8ea; font-size: 13px; font-weight: 500; transition: background .15s, border-color .15s; }
 .draw-btn:hover { background: rgba(40,40,44,.9); border-color: rgba(255,255,255,.25); }
 .draw-btn .icon { width: 15px; height: 15px; }
 .stage.drawing .draw-btn { display: none; }
@@ -723,7 +723,6 @@ select.chip option { background: #1c1c1e; color: #eee; }
   .stage .draw-btn { font-size: 0; gap: 0; width: 40px; height: 40px; padding: 0; justify-content: center; }
   .stage .draw-btn span { display: none; }
   .stage .draw-btn svg { width: 18px; height: 18px; }
-  .stage .cm-btn { right: 62px; }
   .stage.noting .cm-btn, .stage.drawing #drawbtn { width: auto; font-size: 13px; gap: 6px; padding: 0 12px; }
   .stage.noting .cm-btn span { display: inline; }
 }

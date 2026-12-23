@@ -8,6 +8,7 @@ import { I, openSettings, exportMenu, dropdown } from './ui.js';
 import { finalize, syncCaptions, syncMusic, plan, applyOps } from './ai.js';
 import { ensureTranscripts } from './transcribe.js';
 import { stepLabel } from './progress.js';
+import { tr } from './i18n.js';
 import { FORMATS, exportTimeline, exportMusic, exportProjectFile, renderVideo, pickMime } from './export.js';
 
 const PAGES = [['media', 'Media', I.media], ['edit', 'Edit', I.edit], ['fusion', 'Fusion', I.fusion], ['fairlight', 'Fairlight', I.fairlight], ['deliver', 'Deliver', I.deliver]];
@@ -161,7 +162,7 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
           [c, ...p.clips.filter(x => c.linkId && x.linkId === c.linkId && x !== c)].forEach(x => { x.duration = snapFrame(x.duration * old / v); x.speed = v; });
         } else if (path === 'duration') setClipLength(p, c, v, fps());
         else if (path.startsWith('scene.colors.')) {
-          if (!c.scene.colors) c.scene.colors = [...(STYLES[p.settings.style].palettes[(c.scene.pi || 0) % 4])];
+          if (!c.scene.colors) { const pals = STYLES[p.settings.style].palettes; c.scene.colors = [...pals[(c.scene.pi || 0) % pals.length]]; }
           c.scene.colors[+path.split('.')[2]] = v;
         } else setPath(c, path, v);
         if (final && c.type === 'scene' && /scene\.(headline)/.test(path)) c.name = String(v).replace(/\*/g, '').slice(0, 40);
@@ -210,7 +211,7 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
       ${prop('Duration', 'duration', c.duration, { min: 0.1, max: 30, step: 0.1 })}
       ${field('Enabled', `<input type="checkbox" data-path="disabled" ${c.disabled ? '' : 'checked'} data-invert>`)}`);
     if (c.type === 'scene' && focus !== 'transform') {
-      const cols = c.scene.colors || STYLES[p.settings.style].palettes[(c.scene.pi || 0) % 4];
+      const pals = STYLES[p.settings.style].palettes, cols = c.scene.colors || pals[(c.scene.pi || 0) % pals.length];
       h += sec('Text+ (scene)', `
         ${field('Headline', `<textarea data-path="scene.headline" rows="2">${esc(c.scene.headline)}</textarea>`)}
         ${field('Subtitle', `<input type="text" data-path="scene.sub" value="${esc(c.scene.sub)}">`)}
@@ -341,7 +342,7 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
       if (a.dataset.m === 'append') { appendMedia(poolSel); toast('Appended to Video 1'); }
       if (a.dataset.m === 'delete') {
         const n = p.clips.filter(c => c.mediaId === poolSel).length;
-        if (!confirm(`Remove this media from the project${n ? ` and its ${n} timeline clip(s)` : ''}? This cannot be undone.`)) return;
+        if (!confirm(tr(`Remove this media from the project${n ? ` and its ${n} timeline clip(s)` : ''}? This cannot be undone.`))) return;
         const id = poolSel; poolSel = null;
         commit('Remove media', () => { p.clips = p.clips.filter(c => c.mediaId !== id); p.media = p.media.filter(m => m.id !== id); });
         mediaStore.del(id);
@@ -519,7 +520,7 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
     root.querySelectorAll('.vbar .dur').forEach(x => (x.textContent = tc(d, fps())));
     root.querySelectorAll('[data-t="play"]').forEach(b => (b.innerHTML = engine.playing ? I.pause : I.play));
     root.querySelectorAll('[data-t="loop"]').forEach(b => b.classList.toggle('on', engine.loop));
-    $('#st-title', root).textContent = `${p.name}  ·  ${ASPECTS[p.settings.aspect].label}  ·  ${p.settings.fps}p`;
+    $('#st-title', root).textContent = `${p.name}  ·  ${tr(ASPECTS[p.settings.aspect].label)}  ·  ${p.settings.fps}p`;
   }
   cleanup.push(engine.onTime(updTransport));
   cleanup.push(engine.onState(updTransport));
@@ -656,7 +657,7 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
   }
   aiSend.onclick = aiSubmit;
   aiIn.onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); aiSubmit(); } };
-  aiMsgs.addEventListener('click', e => { const b = e.target.closest('[data-sug]'); if (b) { aiIn.value = b.dataset.sug; aiIn.focus(); } });
+  aiMsgs.addEventListener('click', e => { const b = e.target.closest('[data-sug]'); if (b) { aiIn.value = tr(b.dataset.sug); aiIn.focus(); } });
   cleanup.push(bus.on('select', aiCtx));
   aiRender(); aiCtx();
   setAI(aiOpen);

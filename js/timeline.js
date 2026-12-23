@@ -4,6 +4,7 @@ import { engine } from './engine.js';
 import { clamp, esc, tc, uid, snapFrame, bus } from './util.js';
 import { MOOD_DEF } from './music.js';
 import { openSound } from './sound.js';
+import { tr as word } from './i18n.js';
 
 export const TL = { tool: 'select', snap: true, linked: true };
 
@@ -358,10 +359,10 @@ export function dropItem(p, data, row, t) {
     const tr = row?.kind === 'video' && !row.locked ? row : fx === 'scene' || fx === 'solid' ? vDefault : titles;
     commit('Add ' + fx, () => {
       let c;
-      if (fx === 'title') c = makeClip('title', tr.id, t, 3, { name: 'Text+', text: { content: 'Your title', size: 84, y: 0.2, anim: 'pop', bg: 'none', color: '#ffffff' } });
-      if (fx === 'lower') c = makeClip('title', tr.id, t, 4, { name: 'Lower third', text: { content: 'Name Surname\nTitle', size: 48, y: 0.82, anim: 'slide', bg: 'box', layout: 'lower', color: '#111111', bgColor: '#ffffff' } });
-      if (fx === 'caption') c = makeClip('caption', roleTrack(p, 'captions')?.id || tr.id, t, 1.5, { name: 'Caption', text: { content: 'Caption text here' } });
-      if (fx === 'scene') c = makeClip('scene', tr.id, t, 3.5, { name: 'AI scene', scene: { headline: 'New *scene*', sub: 'Edit me in the Inspector', kicker: '', voiceover: '', emoji: '', pi: Math.floor(Math.random() * 4), layout: 'center', motion: 'push' } });
+      if (fx === 'title') c = makeClip('title', tr.id, t, 3, { name: 'Text+', text: { content: word('Your title'), size: 84, y: 0.2, anim: 'pop', bg: 'none', color: '#ffffff' } });
+      if (fx === 'lower') c = makeClip('title', tr.id, t, 4, { name: 'Lower third', text: { content: word('Name Surname\nTitle').replace(/^(\S+ \S+) /, '$1\n'), size: 48, y: 0.82, anim: 'slide', bg: 'box', layout: 'lower', color: '#111111', bgColor: '#ffffff' } });
+      if (fx === 'caption') c = makeClip('caption', roleTrack(p, 'captions')?.id || tr.id, t, 1.5, { name: 'Caption', text: { content: word('Caption text here') } });
+      if (fx === 'scene') c = makeClip('scene', tr.id, t, 3.5, { name: 'AI scene', scene: { headline: word('New *scene*'), sub: word('Edit me in the Inspector'), kicker: '', voiceover: '', emoji: '', pi: Math.floor(Math.random() * 4), layout: 'center', motion: 'push' } });
       if (fx === 'solid') c = makeClip('solid', tr.id, t, 3, { name: 'Solid Color', solid: { color: '#101018' } });
       carve(p, c.trackId, c.start, end(c)); p.clips.push(c); S.selection.clear(); S.selection.add(c.id);
     });

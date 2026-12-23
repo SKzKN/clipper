@@ -6,6 +6,7 @@ import { designFonts, drawDesignFootage, drawDesignLogo, brandLogo } from './des
 import { kitNow } from './brand.js';
 import { claudeMode } from './ai.js';
 import { designLooks, refineLook } from './look-ai.js';
+import { tr } from './i18n.js';
 import { dropdown, I } from './ui.js';
 
 // ---------------------------------------------------------------- storage
@@ -168,7 +169,7 @@ function person() {
 const WORDS = { kicker: 'New video', hook: 'One idea, *your* way', sub: 'A line that says a little more', caption: 'this is how', list_title: 'Three things to *know*', points: ['Start with one', 'Keep it simple', 'Show the result'], stat: '10', stat_label: 'minutes from start to finish', photo_title: 'See it up *close*', end: 'Make the *next* one yours', button: 'Get in touch' };
 const FRAMES = [['hook', 'Opening'], ['talk', 'Speaking'], ['list', 'List'], ['stat', 'Number'], ['photo', 'Picture'], ['end', 'Ending']];
 function drawFrame(canvas, b, kit, kind) {
-  const ctx = canvas.getContext('2d'), W = canvas.width, H = canvas.height, w = Object.fromEntries(Object.entries(WORDS).map(([k, v]) => [k, typeof b.sample?.[k] === 'string' && b.sample[k].trim() ? b.sample[k] : k === 'points' && b.sample?.points?.length ? b.sample.points.slice(0, 4).map(String) : k === 'stat' && b.sample?.stat ? String(b.sample.stat) : v]));
+  const ctx = canvas.getContext('2d'), W = canvas.width, H = canvas.height, w = Object.fromEntries(Object.entries(WORDS).map(([k, v]) => [k, typeof b.sample?.[k] === 'string' && b.sample[k].trim() ? b.sample[k] : k === 'points' && b.sample?.points?.length ? b.sample.points.slice(0, 4).map(String) : k === 'stat' && b.sample?.stat ? String(b.sample.stat) : Array.isArray(v) ? v.map(tr) : tr(v)]));
   const T = themeFor({ brand: { name: b.name, logo: b.logo }, settings: { mark: b.logo ? {} : null } }, { kit }), face = person(), say = (txt, pos) => drawBlockCaption(ctx, W, H, txt, 9, T, pos);
   ctx.save(); ctx.clearRect(0, 0, W, H);
   const footage = () => drawDesignFootage(ctx, W, H, T, (x, y, fw, fh) => { const k = Math.max(fw / 720, fh / 1280), sw = fw / k, sh = fh / k; ctx.drawImage(face, (720 - sw) / 2, Math.min(1280 - sh, Math.max(0, 1280 * 0.45 - sh / 2)), sw, sh, x, y, fw, fh); }, 3);
@@ -284,7 +285,7 @@ function openBrandForm(b = null) {
       }
       g('br-logo-x').onclick = () => { look.logo = ''; found = []; fill(); };
       g('br-book-x').onclick = () => { pages = []; fill(); };
-      if (g('br-del')) g('br-del').onclick = () => { if (confirm(`Delete the brand look “${b.name}”? Videos already made with it keep their look.`)) { deleteBrand(b.id); close(); toast('Brand look deleted'); } };
+      if (g('br-del')) g('br-del').onclick = () => { if (confirm(tr(`Delete the brand look “${b.name}”? Videos already made with it keep their look.`))) { deleteBrand(b.id); close(); toast('Brand look deleted'); } };
       el.addEventListener('keydown', e => { if (e.key === 'Escape') close(); });
       $('form', el).onsubmit = e => {
         e.preventDefault();

@@ -12,7 +12,7 @@ const len = r => r.end - r.start, sum = rs => rs.reduce((n, r) => n + len(r), 0)
 // ---------------------------------------------------------------- what the user asks for
 // "a 90 second video" → 90. How long the clip itself is ("my 60 minute podcast") doesn't count.
 export function wantedSeconds(text) {
-  const re = /(\d+(?:[.,]\d+)?)[\s-]*(seconds?|secs?|sekundi\w*|s|minutes?|mins?|minuti\w*)(?![\p{L}])/giu;
+  const re = /(\d+(?:[.,]\d+)?)[\s-]*(seconds?|secs?|sekundi(?!ga)\w*|s|minutes?|mins?|minuti(?!ga)\w*)(?![\p{L}])/giu;
   for (const x of String(text).matchAll(re)) {
     const before = text.slice(Math.max(0, x.index - 24), x.index).toLowerCase(), after = text.slice(x.index + x[0].length, x.index + x[0].length + 24).toLowerCase();
     if (/\b(my|this|our|the|from|of|first|last|minu|meie|selle\w*)\s+(\w+\s+)?$/.test(before) || /^[\s-]*(long\s+)?(podcast|interview|talk|recording|clip|footage|webinar|lecture|stream|episode|klip\w*|salvestus\w*)/.test(after)) continue;
@@ -21,20 +21,20 @@ export function wantedSeconds(text) {
   }
   return null;
 }
-export const wantsWhole = text => /\b(full|whole|entire|original|complete)[\s-]+(length|video|clip|thing|recording|talk|podcast|interview|episode|footage)\b|\bfull[\s-]?length\b|\b(don.?t|do not|without) (cut|shorten|trim)|\bkeep (it all|all of it|everything|it long)\b|\b(kogu|terve) (video|klip|pikkus|salvestus)|täispik/i.test(text)
-  && !/\b(from|of|out of|through) (the |my |this )?(full|whole|entire|complete)\b/i.test(text) && (!/\bshorts?\b/i.test(text) || /\b(keep|full[\s-]?length|don.?t|do not)\b/i.test(text));
-export const wantsSearch = text => /\b(find|search|look for|suggest|pick)\b[^.]*\b(short|moment|part|clip|idea|highlight|one)s?\b|\bnew (shorts|moments|ideas)\b/i.test(text);
-export const wantsList = text => wantsSearch(text) || /\b(another|other|more|next|different|second)\s+(\w+\s+)?(shorts?|moments?)\b|\b(show|list)\b[^.]*\b(shorts|moments)\b|\ball (of )?(them|the shorts|five|5)\b/i.test(text);
+export const wantsWhole = text => /\b(full|whole|entire|original|complete)[\s-]+(length|video|clip|thing|recording|talk|podcast|interview|episode|footage)\b|\bfull[\s-]?length\b|\b(don.?t|do not|without) (cut|shorten|trim)|\bkeep (it all|all of it|everything|it long)\b|\b(kogu|terve) (video|klip|pikkus|salvestus)|täispik|(^|\s)ära (lõika|lühenda|kärbi)/i.test(text)
+  && !/\b(from|of|out of|through) (the |my |this )?(full|whole|entire|complete)\b/i.test(text) && (!/\bshorts?\b|lühivideo/i.test(text) || /\b(keep|full[\s-]?length|don.?t|do not|kogu pikkus\w*)\b/i.test(text));
+export const wantsSearch = text => /\b(find|search|look for|suggest|pick)\b[^.]*\b(short|moment|part|clip|idea|highlight|one)s?\b|\bnew (shorts|moments|ideas)\b|(^|\s)(leia|otsi|paku|soovita)\s[^.]*(lühivideo|hetk|hetki|koht|kohti|lõik|klip|mõtte)/i.test(text);
+export const wantsList = text => wantsSearch(text) || /\b(another|other|more|next|different|second)\s+(\w+\s+)?(shorts?|moments?)\b|\b(show|list)\b[^.]*\b(shorts|moments)\b|\ball (of )?(them|the shorts|five|5)\b|(^|\s)(teine|teist|järgmi\w*|muu|muud|veel|näita|kõik)\s+([\p{L}]+\s+)?(lühivideo|hetk|hetki)/iu.test(text);
 
 // Which of the offered shorts a message means. placed: a short is already being edited, so only a plain choice counts
 // ("make short 2"), not a change that happens to hold a number ("scene 2 is too long").
-const ORDER = ['first', 'second', 'third', 'fourth', 'fifth'];
+const ORDER = ['first', 'second', 'third', 'fourth', 'fifth', 'esimene', 'teine', 'kolmas', 'neljas', 'viies'];
 export function pickedShort(text, list, placed) {
   const t = String(text).trim().toLowerCase(), has = n => list.find(s => s.n === n) || null;
-  const plain = t.match(/^(?:please\s+)?(?:make|do|edit|create|try|use|take|go with|now|tee)?\s*(?:me\s+)?(?:the\s+)?(?:(?:short|number|nr\.?|no\.?|#)\s*)?(\d|first|second|third|fourth|fifth)(?:\s+(?:one|short))?(?:\s*(?:please|now))?\s*[.!]?$/);
-  const loose = placed ? null : t.match(/(?:\bshort|\bnumber|\bnr\.?|#)\s*(\d)\b/) || t.match(/\bthe (first|second|third|fourth|fifth)\b/);
+  const plain = t.match(/^(?:please\s+)?(?:make|do|edit|create|try|use|take|go with|now|tee)?\s*(?:me\s+)?(?:the\s+)?(?:(?:short|lühivideo|number|nr\.?|no\.?|#)\s*)?(\d|first|second|third|fourth|fifth|esimene|teine|kolmas|neljas|viies)(?:\s+(?:one|short|lühivideo))?(?:\s*(?:please|now))?\s*[.!]?$/);
+  const loose = placed ? null : t.match(/(?:\bshort|lühivideo|\bnumber|\bnr\.?|#)\s*(\d)\b/) || t.match(/\bthe (first|second|third|fourth|fifth)\b/);
   const hit = (plain || loose)?.[1];
-  if (hit) return has(ORDER.includes(hit) ? ORDER.indexOf(hit) + 1 : +hit);
+  if (hit) return has(ORDER.includes(hit) ? ORDER.indexOf(hit) % 5 + 1 : +hit);
   return list.find(s => s.title.length > 8 && t.includes(s.title.toLowerCase())) || null;
 }
 
@@ -186,7 +186,7 @@ export function wholeMoment(moment, own) {
   });
 }
 // The message asks for a cut of its own ("make short 2, but only 20 seconds", "without the part about the bank").
-export const wantsOwnCut = (text, title = '') => { const t = String(text).replace(title, ' '); return wantedSeconds(t) != null || /\b(only|just|without|except|shorter|shorten|trim|cut|skip|leave out|drop|start (at|with|from)|end (at|with)|ainult|ilma|lühem\w*|välja)\b/i.test(t); };
+export const wantsOwnCut = (text, title = '') => { const t = String(text).replace(title, ' '); return wantedSeconds(t) != null || /\b(only|just|without|except|shorter|shorten|trim|cut|skip|leave out|drop|start (at|with|from)|end (at|with)|ainult|ilma|lühem\w*|välja)\b|(^|\s)(lõika|lühenda|kärbi|jäta välja|alusta|lõpeta)(?=\s|$)/i.test(t); };
 export const phrasesIn = (m, ranges) => spoken(m).filter(s => ranges.some(r => Math.min(s.end, r.end) - Math.max(s.start, r.start) >= Math.min(0.3, (s.end - s.start) / 2)));
 
 // ---------------------------------------------------------------- the search

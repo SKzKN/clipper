@@ -1,0 +1,125 @@
+// The interface in other languages. The code keeps its texts in English; in another language they are swapped on the page,
+// before it is drawn, with the dictionary in js/lang/<code>.js. So a new text needs one new line there and nothing else.
+// What people write or name themselves is never touched (OWN), and projects keep the English of the app's own lines.
+import { bus } from './util.js';
+
+export const LANGS = [['en', 'English'], ['et', 'Eesti']];
+const KEY = 'zhorts.lang', ATTRS = ['title', 'placeholder', 'aria-label', 'alt', 'label'];
+// Texts that belong to the user, and the app's own texts found inside such places.
+const OWN = '[translate="no"], .msg-user, .ai-u, .cm-row .x, .cm-sent, .tx-name, .tx-full p, .attach span, .z-pcard .t, .z-pcard .bd, .z-side-sec .it, .z-folder .n, [data-move], .acct-head, .br-it .n, .br-pill .br-face + .n, .br-card .n, .br-looks .idea, .pool .nm, .cl-name, #st-title, #m-name, .z-import-list li > span, .lp-tiles.made, .mk-txt';
+const APP = '.mk-shot, .attach.tpl small, .markup-chip span, .z-folder[data-folder=""] .n, .z-folder[data-folder$="none"] .n, [data-move=""]';
+const RULES = `${OWN}, ${APP}`;
+
+let now = 'en', words = null, patterns = [], inside = [], memo = new Map(), names = new Set(), legal = null, asks = [], writes = null;
+export const lang = () => now;
+const known = k => LANGS.some(([c]) => c === k);
+const wanted = () => {
+  let saved = null; try { saved = localStorage.getItem(KEY); } catch {}
+  if (known(saved)) return saved;
+  const mine = String((navigator.languages || [])[0] || navigator.language || '').slice(0, 2).toLowerCase(); // a first visit: the language of the browser
+  return known(mine) ? mine : 'en';
+};
+
+// ---------------------------------------------------------------- finding a translation
+const flat = s => String(s).replace(/\s+/g, ' ').trim();
+const hasWords = s => /\p{L}{2}/u.test(s);
+// "{0} of {1} left" → a pattern. {s} is an English plural ending that may be missing.
+function compile(key) {
+  const src = key.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{s\}/g, 's?').replace(/\{\d\}/g, '(.+?)');
+  return { re: new RegExp(`^${src}$`), need: key.split(/\{\w\}/).reduce((a, b) => (b.length > a.length ? b : a), ''), order: [...key.matchAll(/\{(\d)\}/g)].map(m => +m[1]) };
+}
+const HOW = {
+  t: v => find(v) ?? v,                                                    // a word of the app inside the sentence
+  l: v => v.split(', ').map(x => find(x) ?? x).join(', '),                 // a list of them
+  n: (v, one, many) => `${v} ${v === '1' ? one : many}`,                   // 1 klipp, 2 klippi
+  r: v => v.replace(/ to /g, '–'),                                         // 0:01 to 0:04
+  d: v => { const d = new Date(v + 'T12:00:00'); return isNaN(d) ? v : d.toLocaleDateString(now, { day: 'numeric', month: 'long' }); },
+};
+const fill = (out, got) => out.replace(/\{(\d)(?::(\w)(?:\|([^|}]*)\|([^}]*))?)?\}/g, (_, i, how, a, b) => (how ? HOW[how](got[i], a, b) : got[i]));
+function find(s) {
+  if (!words) return null;
+  const key = flat(s); if (Object.hasOwn(words, key)) return words[key];
+  if (memo.has(key)) return memo.get(key);
+  let out = null;
+  if (hasWords(key)) for (const p of patterns) {
+    if (!key.includes(p.need)) continue;
+    const m = p.re.exec(key); if (!m) continue;
+    const got = []; p.order.forEach((n, i) => { got[n] = m[i + 1]; });
+    out = fill(p.out, got); break;
+  }
+  if (memo.size > 3000) memo.clear();
+  memo.set(key, out); return out;
+}
+// For texts that don't go through the page: words drawn into a picture, a question of the browser, the name of something new.
+export const tr = s => (words && find(s)) ?? s;
+// The built-in engine reads English requests only: the common words of a request in English, what stands in quotes as it was.
+const ENGLISH = /(?<!\p{L})(the|an?|make|create|about|for|with|my|of|to|how|add|remove|change|and|is)(?!\p{L})/iu;
+export const isEnglish = text => ENGLISH.test(String(text).replace(/[„“"][^“”"„]*[“”"]/g, ' '));
+export function understand(text) {
+  if (!asks.length || isEnglish(text)) return text;
+  return String(text).replace(/[„“]([^“”"„]*)[“”"]/g, '“$1”').split(/(["“][^"”]*["”])/)
+    .map((part, i) => (i % 2 ? part : asks.reduce((t, [re, en]) => t.replace(re, en), part))).join('');
+}
+export const script = () => writes; // what the built-in engine writes when it makes a new short
+export const legalPages = () => legal; // the privacy policy and the terms are translated whole
+
+// ---------------------------------------------------------------- the page
+const texts = new WeakMap(), attrs = new WeakMap(); // what was there in English, and what was put in its place
+function swap(en, el) {
+  if (!words || !hasWords(en)) return en;
+  const near = el?.closest?.(RULES), key = flat(en);
+  if (near && !near.matches(APP) && !names.has(key)) return en;
+  const out = inside.find(([sel, list]) => Object.hasOwn(list, key) && el?.closest?.(sel))?.[1][key] ?? find(en);
+  return out == null ? en : en.match(/^\s*/)[0] + out + en.match(/\s*$/)[0];
+}
+const english = (was, cur) => (was && was.out === cur ? was.en : cur);
+function text(n) {
+  const el = n.parentElement; if (!el || /^(SCRIPT|STYLE|TEXTAREA)$/.test(el.tagName)) return;
+  const was = texts.get(n), en = english(was, n.data), out = swap(en, el);
+  if (out !== en && el.tagName === 'OPTION' && !el.hasAttribute('value')) el.value = en.trim(); // the choice itself stays what the code expects
+  if (was || out !== en) texts.set(n, { en, out });
+  if (out !== n.data) n.data = out;
+}
+function attr(el, name) {
+  const cur = el.getAttribute(name); if (cur == null) return;
+  const all = attrs.get(el) || {}, en = english(all[name], cur), out = swap(en, el);
+  if (all[name] || out !== en) { all[name] = { en, out }; attrs.set(el, all); }
+  if (out !== cur) el.setAttribute(name, out);
+}
+function walk(root) {
+  if (root.nodeType === 3) return text(root);
+  if (root.nodeType !== 1) return;
+  const w = document.createTreeWalker(root, 5, { acceptNode: n => (n.nodeType === 1 && /^svg$/i.test(n.tagName) ? 2 : 1) });
+  for (let n = root; n; n = w.nextNode()) if (n.nodeType === 3) text(n); else for (const a of ATTRS) if (n.hasAttribute(a)) attr(n, a);
+}
+const watch = new MutationObserver(list => {
+  for (const m of list) {
+    if (m.type === 'childList') m.addedNodes.forEach(n => n.isConnected && walk(n));
+    else if (m.type === 'characterData') text(m.target);
+    else attr(m.target, m.attributeName);
+  }
+});
+
+async function load(code) {
+  const d = code === 'en' ? null : (await import(`./lang/${code}.js`)).default;
+  now = code; words = d?.words || null; inside = d?.inside || []; names = new Set(d?.names || []); legal = d?.legal || null; asks = d?.asks || []; writes = d?.script || null; memo = new Map();
+  patterns = d ? Object.entries(words).filter(([k]) => /\{\d\}/.test(k)).map(([k, out]) => ({ ...compile(k), out })).sort((a, b) => b.need.length - a.need.length) : [];
+  document.documentElement.lang = code;
+  watch.disconnect(); walk(document.documentElement); // back to English this puts the first texts back
+  if (words) watch.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ATTRS });
+  mark();
+}
+
+// ---------------------------------------------------------------- the switcher
+// One click on the other language; it works wherever it stands, on every page.
+export const langHTML = () => `<div class="z-lang" role="group" aria-label="Language">${LANGS.map(([k, n]) => `<button type="button" data-lang="${k}" lang="${k}" title="${n}" aria-label="${n}" aria-pressed="${k === now}">${k.toUpperCase()}</button>`).join('')}</div>`;
+const mark = () => document.querySelectorAll('[data-lang]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.lang === now)));
+export async function setLang(code) {
+  if (!known(code) || code === now) return;
+  try { await load(code); } catch (e) { console.warn('language not loaded', e); return; }
+  try { localStorage.setItem(KEY, code); } catch {}
+  bus.emit('lang', code);
+}
+document.addEventListener('click', e => { const b = e.target.closest?.('[data-lang]'); if (b) setLang(b.dataset.lang); });
+// The first page waits for this, so it never appears in one language and jumps to the other.
+export const langReady = wanted() === 'en' ? Promise.resolve() : load(wanted()).catch(e => console.warn('language not loaded', e));

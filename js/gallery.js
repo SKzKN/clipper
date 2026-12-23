@@ -3,6 +3,7 @@ import { esc, $ } from './util.js';
 import { newProject } from './store.js';
 import { Engine } from './engine.js';
 import { loadFonts } from './graphics.js';
+import { tr } from './i18n.js';
 import { applyOps } from './ai.js';
 import { LIBRARY, NICHES, STYLE_DEMOS } from './style-library.js';
 import { headerHTML, bindHeader, footerHTML, isLoggedIn } from './marketing.js';
@@ -13,7 +14,7 @@ const W = 360, H = 640, STILL = 1.5; // the still is taken this many seconds in,
 const slug = k => k.id.replace(/^lib_/, '');
 
 function demoProject(k) {
-  const [hook, line, sub] = STYLE_DEMOS[slug(k)] || [k.name, 'One *clear* idea per page', ''];
+  const [hook, line, sub] = (STYLE_DEMOS[slug(k)] || [k.name, 'One *clear* idea per page', '']).map(tr);
   const p = newProject(k.name); p.settings.style = k.id; p.settings.aspect = '9:16';
   applyOps(p, [{ op: 'generate', style: k.id, aspect: '9:16', topic: k.name, scenes: [
     { headline: hook, sub: '', kicker: '', voiceover: hook.replace(/\*/g, ''), duration: 2.6, layout: 'big' },
