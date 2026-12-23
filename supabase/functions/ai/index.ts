@@ -7,6 +7,9 @@
 //   DEEPSEEK_MODEL      — default "deepseek-flash"
 //   CREDIT_MARGIN       — default 30
 //   DEEPSEEK_ASR_USD_PER_HOUR — speech-to-text price, default 0.116 (list price)
+//   RUNPOD_API_KEY, RUNPOD_ESTONIAN_ENDPOINT — Estonian speech to text on our own server (server/estonian-speech).
+//                         Without them Estonian is transcribed in the user's browser.
+//   ESTONIAN_ASR_USD_PER_HOUR — what an hour of Estonian speech is billed as, default the same as DeepSeek's
 //   AI_PROVIDER         — "deepseek" (default) or "anthropic"
 //   ANTHROPIC_API_KEY, ANTHROPIC_INPUT_USD_PER_M, ANTHROPIC_OUTPUT_USD_PER_M — only for AI_PROVIDER=anthropic
 //   OPENROUTER_API_KEY  — OpenRouter (optional): lets a request name a model, e.g. a GPT editor or a vision model
@@ -15,6 +18,7 @@
 // used only to hold and settle credits.
 // Deploy with "Verify JWT with legacy secret" OFF: the caller is checked below with auth.getUser.
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import { encodeBase64 } from 'jsr:@std/encoding@1/base64';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -239,7 +243,7 @@ async function anthropic(system: string, messages: Msg[], effort: string): Promi
   return { ...normalize(JSON.parse(res.content.filter(b => b.type === 'text').map(b => b.text).join(''))), usage };
 }
 
-// ---------------------------------------------------------------- speech to text (DeepSeek ASR)
+// ---------------------------------------------------------------- speech to text
 // Body: one 16-bit PCM WAV segment (≤ 8 MiB, ≤ 120 s). Billed per started second of audio.
 const ASR_USD_PER_HOUR = Number(Deno.env.get('DEEPSEEK_ASR_USD_PER_HOUR') || 0.116);
 function wavSeconds(b: Uint8Array) {
@@ -255,14 +259,61 @@ function wavSeconds(b: Uint8Array) {
   }
   return null;
 }
-async function transcribe(admin: ReturnType<typeof createClient>, userId: string, req: Request) {
-  const key = Deno.env.get('DEEPSEEK_API_KEY');
-  if (!key) return json({ error: 'DeepSeek is not set up on the server yet.' }, 503);
+type Heard = { seconds?: number; body: Record<string, unknown> };
+type Engine = { ready: boolean; notReady: string; provider: string; model: string; usdPerHour: number; hear: (audio: Uint8Array) => Promise<Heard> };
+const fail = (message: string, status = 502, code?: string) => Object.assign(new Error(message), { status, code, shown: true });
+
+const DEEPSEEK_ASR: Engine = {
+  ready: !!Deno.env.get('DEEPSEEK_API_KEY'), notReady: 'DeepSeek is not set up on the server yet.',
+  provider: 'deepseek', model: 'deepseek-asr', usdPerHour: ASR_USD_PER_HOUR,
+  async hear(audio) {
+    const form = new FormData();
+    form.append('file', new Blob([audio], { type: 'audio/wav' }), 'speech.wav');
+    const res = await fetch('https://api.deepseek.com/v1/tools/asr', { method: 'POST', headers: { Authorization: `Bearer ${Deno.env.get('DEEPSEEK_API_KEY')}` }, body: form });
+    if (!res.ok) {
+      console.error('deepseek asr error', res.status, (await res.text().catch(() => '')).slice(0, 300));
+      throw res.status === 429 || res.status >= 503 ? fail('DeepSeek is busy right now. Try again in a moment.', res.status === 429 ? 429 : 502) : fail('Transcription failed.');
+    }
+    const data = await res.json();
+    return { seconds: typeof data.duration_ms === 'number' ? data.duration_ms / 1000 : undefined, body: { text: String(data.text || '') } };
+  },
+};
+
+// TalTech's open Estonian model on a RunPod server that sleeps between clips. Waking it can take longer than one
+// request may last: the job is then cancelled (nothing is charged) and the app asks again.
+const RUNPOD = Deno.env.get('RUNPOD_API_KEY'), RUNPOD_ET = Deno.env.get('RUNPOD_ESTONIAN_ENDPOINT');
+const RUNPOD_URL = Deno.env.get('RUNPOD_URL') || 'https://api.runpod.ai/v2';
+const ESTONIAN_ASR: Engine = {
+  ready: !!(RUNPOD && RUNPOD_ET), notReady: 'The Estonian speech server is not set up yet.',
+  provider: 'runpod', model: 'taltech-whisper-et', usdPerHour: Number(Deno.env.get('ESTONIAN_ASR_USD_PER_HOUR') || ASR_USD_PER_HOUR),
+  async hear(audio) {
+    const headers = { Authorization: `Bearer ${RUNPOD}`, 'Content-Type': 'application/json' };
+    const res = await fetch(`${RUNPOD_URL}/${RUNPOD_ET}/runsync?wait=110000`, { method: 'POST', headers, body: JSON.stringify({ input: { audio: encodeBase64(audio) } }), signal: AbortSignal.timeout(125_000) });
+    if (!res.ok) {
+      console.error('runpod error', res.status, (await res.text().catch(() => '')).slice(0, 300));
+      throw fail(res.status === 429 ? 'The Estonian speech server is busy right now. Try again in a moment.' : 'Transcription failed.', res.status === 429 ? 429 : 502);
+    }
+    const job = await res.json();
+    if (job.status === 'IN_QUEUE' || job.status === 'IN_PROGRESS') {
+      await fetch(`${RUNPOD_URL}/${RUNPOD_ET}/cancel/${job.id}`, { method: 'POST', headers }).catch(() => {});
+      throw fail('The Estonian speech server is still starting. Try again in a minute.', 503, 'warming');
+    }
+    if (job.status !== 'COMPLETED' || !Array.isArray(job.output?.words)) {
+      console.error('runpod job failed', job.status, JSON.stringify(job.error || job.output || '').slice(0, 300));
+      throw fail('Transcription failed.');
+    }
+    console.log('estonian speech: waited', job.delayTime, 'ms, worked', job.executionTime, 'ms'); // what the server really costs us
+    return { body: { words: job.output.words } };
+  },
+};
+
+async function transcribe(admin: ReturnType<typeof createClient>, userId: string, req: Request, engine: Engine) {
+  if (!engine.ready) return json({ error: engine.notReady, code: 'not_ready' }, 503);
   const audio = new Uint8Array(await req.arrayBuffer());
   if (audio.length > 8 * 1024 * 1024) return json({ error: 'Audio segment too large.' }, 413);
   const secs = wavSeconds(audio);
   if (!secs || secs > 120) return json({ error: 'Send a 16-bit WAV segment up to 2 minutes long.' }, 400);
-  const costOf = (s: number) => Math.ceil(s) * ASR_USD_PER_HOUR / 3600;
+  const costOf = (s: number) => Math.ceil(s) * engine.usdPerHour / 3600;
   const estimate = toCredits(costOf(secs));
   const { data: hold, error: holdError } = await admin.rpc('hold_credits', { p_user: userId, p_estimate: estimate, p_min: estimate });
   if (holdError) { console.error('hold failed', holdError); return json({ error: 'Billing check failed.' }, 500); }
@@ -270,29 +321,21 @@ async function transcribe(admin: ReturnType<typeof createClient>, userId: string
   const settle = async (s: number | null) => {
     const usd = s ? costOf(s) : 0, credits = s ? toCredits(usd) : 0;
     const { data, error } = await admin.rpc('settle_credits', {
-      p_hold: hold.hold_id, p_credits: credits, p_provider: s ? 'deepseek' : null, p_model: s ? 'deepseek-asr' : null,
+      p_hold: hold.hold_id, p_credits: credits, p_provider: s ? engine.provider : null, p_model: s ? engine.model : null,
       p_input: s ? Math.ceil(s) : null, p_cached: null, p_output: null, p_cost: s ? usd : null, // input = seconds of audio
     });
     if (error) console.error('settle failed', hold.hold_id, error);
     return { charged: credits, balance: data };
   };
   try {
-    const form = new FormData();
-    form.append('file', new Blob([audio], { type: 'audio/wav' }), 'speech.wav');
-    const res = await fetch('https://api.deepseek.com/v1/tools/asr', { method: 'POST', headers: { Authorization: `Bearer ${key}` }, body: form });
-    if (!res.ok) {
-      console.error('deepseek asr error', res.status, (await res.text().catch(() => '')).slice(0, 300));
-      const credits = await settle(null);
-      return json({ error: res.status === 429 || res.status >= 503 ? 'DeepSeek is busy right now. Try again in a moment.' : 'Transcription failed.', credits }, res.status === 429 ? 429 : 502);
-    }
-    const data = await res.json();
-    const billed = typeof data.duration_ms === 'number' ? data.duration_ms / 1000 : secs;
-    const credits = await settle(billed);
-    return json({ text: String(data.text || ''), duration_ms: data.duration_ms ?? Math.round(secs * 1000), credits });
+    const heard = await engine.hear(audio);
+    const credits = await settle(heard.seconds ?? secs);
+    return json({ ...heard.body, duration_ms: Math.round((heard.seconds ?? secs) * 1000), credits });
   } catch (e) {
-    console.error('asr error', e);
+    const err = e as Error & { status?: number; code?: string; shown?: boolean };
+    if (!err.shown) console.error('asr error', e);
     const credits = await settle(null);
-    return json({ error: 'Transcription failed.', credits }, 502);
+    return json({ error: err.shown ? err.message : 'Transcription failed.', ...(err.code ? { code: err.code } : {}), credits }, err.status || 502);
   }
 }
 
@@ -318,7 +361,9 @@ Deno.serve(async req => {
   const key = serviceKey();
   if (!key) { console.error('no service key available'); return json({ error: 'Billing is not set up on the server.' }, 503); }
   const admin = createClient(url, key, { auth: { persistSession: false } });
-  if (req.headers.get('x-zhorts-action') === 'transcribe') return transcribe(admin, user.id, req);
+  const action = req.headers.get('x-zhorts-action');
+  if (action === 'transcribe') return transcribe(admin, user.id, req, DEEPSEEK_ASR);
+  if (action === 'transcribe-et') return transcribe(admin, user.id, req, ESTONIAN_ASR);
 
   // what they sent
   let body: { system?: unknown; messages?: unknown; effort?: unknown; model?: unknown; task?: unknown; think?: unknown };

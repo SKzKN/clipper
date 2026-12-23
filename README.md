@@ -114,7 +114,9 @@ Uploaded video and audio clips are transcribed automatically (`js/transcribe.js`
 
 - The audio is split at pauses into phrase-sized segments (~1–12 s) so every phrase has its own timestamps.
 - **DeepSeek** (`POST /v1/tools/asr`, through the `ai` function with header `x-zhorts-action: transcribe`) when signed in, the language is one DeepSeek supports, and the user has enough credits. Billed per started second at `DEEPSEEK_ASR_USD_PER_HOUR` (default $0.116/h) × `CREDIT_MARGIN`, about 6 credits per minute of speech. Ledger rows have model `deepseek-asr` and `input_tokens` = seconds of audio.
-- **Whisper in the browser** (`js/whisper-worker.js`, transformers.js + `onnx-community/whisper-small`, ~250 MB downloaded once and cached) for everything else, including Estonian, and when signed out or out of credits. Free, nothing leaves the device.
+- **TalTech's Estonian model** on our own speech server (`server/estonian-speech`, through the `ai` function with header `x-zhorts-action: transcribe-et`) when Estonian is chosen, signed in and with enough credits. Until that server is set up, the browser does it.
+- **Whisper in the browser** (`js/whisper-worker.js`, transformers.js + `onnx-community/whisper-small`, ~250 MB downloaded once and cached) for everything else, and when signed out or out of credits. Free, nothing leaves the device.
+- **Auto-detect** sends a few phrases first. If they don't read like one real language (`js/speech-check.js`), it stops and asks for the language, and no paid edit starts until it is chosen.
 - The language picker next to each clip re-transcribes it.
 
 

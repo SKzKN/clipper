@@ -1,9 +1,12 @@
 // Speech to text for uploaded clips.
 // The audio is cut into speech segments (split at pauses), then each segment is transcribed by
-//   • DeepSeek on the Zhorts server (signed in, language supported, enough credits), or
-//   • Whisper running in this browser (free; used for Estonian and other languages DeepSeek doesn't support).
+//   • DeepSeek on the Zhorts server (signed in, language supported, enough credits),
+//   • TalTech's Estonian model on our own speech server (signed in, enough credits; see server/estonian-speech), or
+//   • Whisper running in this browser (free; used for the other languages DeepSeek doesn't support).
+// On "Auto-detect" a few phrases go first: if they don't read like a real language, we stop and ask (speech-check.js).
 // Results live on the media item as m.transcript = { status, lang, engine, segments:[{start,end,text}], text }.
-import { serverAIAvailable, transcribeAudio, creditsNow } from './cloud.js';
+import { serverAIAvailable, transcribeAudio, transcribeEstonian, creditsNow } from './cloud.js';
+import { checkSpeech } from './speech-check.js';
 import { S, mediaStore, mediaOf, commit, saveProject } from './store.js';
 import { bus } from './util.js';
 
@@ -16,22 +19,31 @@ export const SPEECH_LANGS = {
 const DEEPSEEK_LANGS = new Set(['zh', 'yue', 'en', 'ja', 'ko', 'de', 'fr', 'es', 'pt', 'it', 'ru', 'ar', 'hi', 'id', 'vi', 'th', 'tr', 'ms', 'fil', 'pl', 'hu']);
 const WHISPER_MODEL = 'onnx-community/whisper-small';
 export const WHISPER_DOWNLOAD_MB = 250;
-const DEEPSEEK_CREDITS_PER_MIN = 0.116 / 60 * 30 * 100; // list price × 30 margin (CREDIT_MARGIN), in credits
+const CREDITS_PER_MIN = 0.116 / 60 * 30 * 100; // list price × 30 margin (CREDIT_MARGIN), in credits; Estonian is priced the same
 const SR = 16000;
 
 export function engineFor(lang, seconds) {
   if (!serverAIAvailable()) return 'whisper';
-  if (lang !== 'auto' && !DEEPSEEK_LANGS.has(lang)) return 'whisper';
+  if (lang !== 'auto' && lang !== 'et' && !DEEPSEEK_LANGS.has(lang)) return 'whisper';
   const c = creditsNow();
-  if (c && c.total < estimateCredits(seconds)) return 'whisper'; // not enough credits: do it for free in the browser
-  return 'deepseek';
+  if (c && c.total < estimateCredits(seconds) * (lang === 'et' ? 1.2 : 1)) return 'whisper'; // not enough credits: do it for free in the browser
+  return lang === 'et' ? 'taltech' : 'deepseek';
 }
-export const estimateCredits = seconds => Math.ceil(seconds / 60 * DEEPSEEK_CREDITS_PER_MIN * 10) / 10;
+export const estimateCredits = seconds => Math.ceil(seconds / 60 * CREDITS_PER_MIN * 10) / 10;
 
 // ---------------------------------------------------------------- live status (not saved)
 const live = new Map(); // mediaId -> { phase, engine, done, total, loaded, size, promise }
 export const txStatus = id => live.get(id) || null;
 const emit = id => bus.emit('transcript', { id });
+
+// An automatic transcript that reads like nonsense: the user has to say which language it is → { guess } or null
+export function askLanguage(m) {
+  const t = m.transcript; if (!t || t.sure || t.lang !== 'auto' || live.has(m.id)) return null;
+  if (t.status === 'ask') return { guess: t.guess };
+  if (t.status !== 'done' || t.engine !== 'deepseek') return null;
+  const c = checkSpeech(t.segments.map(s => s.raw ?? s.text)); // the polish step smooths nonsense over: judge what was heard
+  return c.ok ? null : { guess: c.guess };
+}
 
 export const needsTranscript = m => (m.type === 'video' || m.type === 'audio') && m.hasAudio !== false && !m.transcript && !live.has(m.id);
 
@@ -51,12 +63,13 @@ function progressText(p, ids) {
     const s = live.get(id); if (!s) continue;
     if (s.phase === 'download') return `Loading the speech model${s.size ? ` (${Math.round(s.loaded / 1e6)} of ${Math.round(s.size / 1e6)} MB)` : ''}`;
     if (s.phase === 'decode') return 'Reading the audio';
+    if (s.phase === 'warm') return 'Starting the Estonian speech server';
     return `Listening to your clip${s.total ? ` (${Math.round((s.done / s.total) * 100)}%)` : ''}`;
   }
   return 'Listening to your clip';
 }
 
-export function transcribeMedia(p, m, lang = p.settings.speechLang || 'auto') {
+export function transcribeMedia(p, m, lang = p.settings.speechLang || 'auto', sure = false) {
   if (live.has(m.id)) return live.get(m.id).promise;
   const st = { phase: 'decode', engine: null, done: 0, total: 0 };
   live.set(m.id, st); emit(m.id);
@@ -72,14 +85,27 @@ export function transcribeMedia(p, m, lang = p.settings.speechLang || 'auto') {
       const out = [];
       if (st.engine === 'deepseek') {
         let charged = 0;
-        await pool(segs, 3, async s => {
+        const hear = async s => {
           const r = await transcribeAudio(wav16(audio.subarray(Math.floor(s.start * SR), Math.ceil(s.end * SR))));
           charged += r.credits?.charged || 0;
           if (r.text?.trim()) out.push({ start: s.start, end: s.end, text: r.text.trim() });
           st.done++; emit(m.id);
-        });
+        };
+        const first = lang === 'auto' && !sure ? probe(segs) : [];
+        if (first.length) {
+          await pool(first, 3, hear);
+          const c = checkSpeech(out.map(s => s.text));
+          if (!c.ok) {
+            const t = { status: 'ask', lang, engine: 'deepseek', guess: c.guess, segments: [], text: '', credits: +charged.toFixed(2), at: Date.now() };
+            apply(p, m.id, t);
+            return t;
+          }
+        }
+        await pool(segs.filter(s => !first.includes(s)), 3, hear);
         st.charged = charged;
-      } else {
+      } else if (st.engine === 'taltech' && await estonian(audio, segs, out, st, m.id)) { /* done */ }
+      else {
+        st.engine = 'whisper'; st.done = 0; emit(m.id);
         for (const s of segs) {
           const r = await whisper(audio.subarray(Math.floor(s.start * SR), Math.ceil(s.end * SR)), lang, st, m.id);
           if (r.chunks?.length) for (const c of r.chunks) out.push({ start: +(s.start + c.start).toFixed(2), end: +(s.start + (c.end ?? (s.end - s.start))).toFixed(2), text: c.text });
@@ -88,7 +114,7 @@ export function transcribeMedia(p, m, lang = p.settings.speechLang || 'auto') {
         }
       }
       out.sort((a, b) => a.start - b.start);
-      const t = { status: 'done', lang, engine: st.engine, segments: out, text: out.map(s => s.text).join(' '), seconds: +segs.reduce((n, s) => n + s.end - s.start, 0).toFixed(1), credits: st.charged ? +st.charged.toFixed(2) : 0, at: Date.now() };
+      const t = { status: 'done', lang, engine: st.engine, segments: out, text: out.map(s => s.text).join(' '), seconds: +segs.reduce((n, s) => n + s.end - s.start, 0).toFixed(1), credits: st.charged ? +st.charged.toFixed(2) : 0, ...(sure ? { sure } : {}), at: Date.now() };
       apply(p, m.id, t);
       return t;
     } catch (e) {
@@ -113,11 +139,74 @@ function apply(p, id, t) {
   });
 }
 
-export function retranscribe(p, id, lang) {
+// sure: the user said "Auto-detect" is right for this clip, so don't ask again
+export function retranscribe(p, id, lang, sure = false) {
   const m = mediaOf(p, id); if (!m || live.has(id)) return;
+  if (sure && m.transcript?.status === 'done') { m.transcript.sure = true; saveProject(p); emit(id); return; } // it's all there already
   p.settings.speechLang = lang;
   delete m.transcript;
-  return transcribeMedia(p, m, lang);
+  return transcribeMedia(p, m, lang, sure);
+}
+
+// A few longer phrases from all over the clip, enough to tell whether the language is one the service knows.
+export function probe(segs, n = 8) {
+  if (segs.length <= n * 2) return []; // a short clip costs little more than the check itself; it is judged when done
+  return Array.from({ length: n }, (_, i) => segs.slice(Math.floor(i * segs.length / n), Math.floor((i + 1) * segs.length / n))
+    .reduce((a, b) => (Math.abs(b.end - b.start - 5) < Math.abs(a.end - a.start - 5) ? b : a)));
+}
+
+// ---------------------------------------------------------------- Estonian
+// This model needs to hear whole sentences, so phrases go out together, long pauses shortened. It listens in
+// windows of 30 s and can skip speech where one ends, so a piece is never longer than one window; it is cut at the
+// longest pause in its second half. The answer is timed words, which are put back on the phrase they were said in.
+export function packSpeech(x, segs, max = 28, gap = 0.6) {
+  const pause = i => Math.min(gap, Math.max(0, segs[i].start - segs[i - 1].end)), packs = [];
+  for (let from = 0; from < segs.length;) {
+    const at = [0]; let len = segs[from].end - segs[from].start, to = from + 1;
+    for (; to < segs.length; to++) {
+      const next = len + pause(to) + segs[to].end - segs[to].start; if (next > max) break;
+      at.push(len + pause(to)); len = next;
+    }
+    if (to < segs.length) {
+      let cut = to, best = segs[to].start - segs[to - 1].end;
+      for (let i = to - 1; i > from && at[i - from] > max / 2; i--) if (segs[i].start - segs[i - 1].end > best) { best = segs[i].start - segs[i - 1].end; cut = i; }
+      to = cut;
+    }
+    const parts = segs.slice(from, to).map((seg, i) => ({ seg, at: at[i] })), last = parts[parts.length - 1];
+    const audio = new Float32Array(Math.ceil((last.at + last.seg.end - last.seg.start) * SR));
+    parts.forEach(({ seg, at }) => { const o = Math.round(at * SR); audio.set(x.subarray(Math.floor(seg.start * SR), Math.floor(seg.start * SR) + Math.min(audio.length - o, Math.ceil((seg.end - seg.start) * SR))), o); });
+    packs.push({ audio, parts }); from = to;
+  }
+  return packs;
+}
+// words: [[start, end, text], …] in seconds of the piece
+export function unpackWords(pack, words) {
+  const said = pack.parts.map(() => []);
+  for (const [a, b, text] of words) {
+    const mid = (a + b) / 2, off = pack.parts.map(({ seg, at }) => Math.max(at - mid, mid - at - (seg.end - seg.start), 0));
+    said[off.indexOf(Math.min(...off))].push(text);
+  }
+  return pack.parts.map(({ seg }, i) => ({ start: seg.start, end: seg.end, text: said[i].join(' ').trim() })).filter(s => s.text);
+}
+// → false when our server isn't set up, so the browser does it instead
+async function estonian(audio, segs, out, st, id) {
+  const packs = packSpeech(audio, segs); let charged = 0;
+  const send = async k => {
+    for (let tries = 0; ; tries++) {
+      try {
+        const r = await transcribeEstonian(wav16(k.audio));
+        charged += r.credits?.charged || 0; st.charged = charged;
+        out.push(...unpackWords(k, r.words || []));
+        st.phase = 'transcribe'; st.done += k.parts.length; emit(id);
+        return;
+      } catch (e) { if (e.code !== 'warming' || tries >= 3) throw e; } // the server sleeps between clips and takes a moment to wake
+    }
+  };
+  if (!packs.length) return true;
+  st.phase = 'warm'; emit(id);
+  try { await send(packs[0]); } catch (e) { if (e.code === 'not_ready') { st.phase = 'transcribe'; return false; } throw e; }
+  await pool(packs.slice(1), 2, send);
+  return true;
 }
 
 async function pool(items, n, fn) {

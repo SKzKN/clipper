@@ -4,7 +4,7 @@ import { S, commit, undo, redo, setClipLength, scenes, end, ASPECTS, STYLES, imp
 import { engine, collectHits } from './engine.js';
 import { plan, applyOps, HELP, HELP_SHORT, SUGGESTIONS, aiSettings, finalize, claudeMode, aiName } from './ai.js';
 import { creditsNow, onCredits, fmtCredits, user } from './cloud.js';
-import { ensureTranscripts, awaitTranscripts, txStatus, retranscribe, SPEECH_LANGS } from './transcribe.js';
+import { ensureTranscripts, awaitTranscripts, txStatus, retranscribe, askLanguage, SPEECH_LANGS } from './transcribe.js';
 import { I, openSettings, exportMenu } from './ui.js';
 import { liveProgress } from './progress.js';
 
@@ -147,7 +147,14 @@ export function mountVibe(root, { home, studio }) {
     const listening = p.media.filter(m => txStatus(m.id)).map(m => m.id);
     if (listening.length) await awaitTranscripts(p, listening, t => live.step('listen', t));
     let res;
-    try { res = await plan(p, text, ctx); } catch (e) { res = { ops: [], reply: 'Something went wrong: ' + e.message }; }
+    // no paid edit on words that make no sense: ask for the language first, and keep the request ready to send again
+    const unclear = claudeMode() === 'server' ? p.media.find(m => askLanguage(m)) : null;
+    if (unclear) {
+      const g = askLanguage(unclear).guess;
+      res = { ops: [], reply: `I couldn’t make out the speech in “${unclear.name}”, so I haven’t started and this edit cost nothing. Which language is it${g ? ` (it might be ${g})` : ''}? Choose it next to the clip, then send your request again: it’s still in the box.` };
+      if (!sent.length) { input.value = typed; autosize(); }
+      pendingAtts.push(...attachments); renderAtts();
+    } else try { res = await plan(p, text, ctx); } catch (e) { res = { ops: [], reply: 'Something went wrong: ' + e.message }; }
     const minWait = res.engine === 'local' ? 650 + Math.random() * 500 : 0;
     await new Promise(r => setTimeout(r, Math.max(0, minWait - (performance.now() - t0))));
     if (res.ops.length) live.step('apply');
@@ -580,25 +587,28 @@ export function mountVibe(root, { home, studio }) {
       const s = txStatus(m.id), t = m.transcript;
       const name = `<span class="tx-name" title="${esc(m.name)}">${esc(m.name)}</span>`;
       if (s) {
-        const how = s.engine === 'deepseek' ? 'DeepSeek' : s.engine === 'whisper' ? 'Whisper, in your browser' : '';
-        const what = s.phase === 'download' ? `Loading the speech model${s.size ? ` · ${Math.round(s.loaded / 1e6)} of ${Math.round(s.size / 1e6)} MB` : ''} (first time only)` : s.phase === 'decode' ? 'Reading the audio…' : `Transcribing${s.total ? ` ${Math.round(s.done / s.total * 100)}%` : '…'}`;
+        const how = s.engine === 'deepseek' ? 'DeepSeek' : s.engine === 'taltech' ? 'Estonian model' : s.engine === 'whisper' ? 'Whisper, in your browser' : '';
+        const what = s.phase === 'download' ? `Loading the speech model${s.size ? ` · ${Math.round(s.loaded / 1e6)} of ${Math.round(s.size / 1e6)} MB` : ''} (first time only)` : s.phase === 'decode' ? 'Reading the audio…' : s.phase === 'warm' ? 'Starting the speech server…' : `Transcribing${s.total ? ` ${Math.round(s.done / s.total * 100)}%` : '…'}`;
         return `<div class="tx-row busy"><span class="tx-ic">${MIC}</span>${name}<span class="tx-what">${what}${how ? ` · ${how}` : ''}</span></div>`;
       }
       if (t.status === 'error') return `<div class="tx-row err"><span class="tx-ic">!</span>${name}<span class="tx-what" title="${esc(t.message || '')}">Couldn’t transcribe${t.code === 'no_credits' ? ' (out of credits)' : ''}</span><button class="tx-btn" data-tx-retry="${m.id}">Retry</button></div>`;
+      const ask = askLanguage(m);
+      if (ask) return `<div class="tx-row err"><span class="tx-ic">?</span>${name}<span class="tx-what" title="The words Auto-detect heard don’t make sense in any one language.">Which language is spoken?${ask.guess ? ` ${ask.guess}?` : ''}</span><select class="tx-lang" data-tx-lang="${m.id}" title="Spoken language"><option value="" selected disabled>Choose…</option>${Object.entries(SPEECH_LANGS).map(([k, v]) => `<option value="${k}">${k === 'auto' ? 'Keep Auto-detect' : v}</option>`).join('')}</select></div>`;
       const langSel = `<select class="tx-lang" data-tx-lang="${m.id}" title="Spoken language: change it to transcribe again">${Object.entries(SPEECH_LANGS).map(([k, v]) => `<option value="${k}" ${k === (t.lang || 'auto') ? 'selected' : ''}>${v}</option>`).join('')}</select>`;
-      return `<div class="tx-row"><span class="tx-ic ok">${I.check}</span>${name}<span class="tx-what">${t.segments.length ? `${mmss(t.seconds || 0)} of speech` : 'No speech found'}${t.engine === 'deepseek' && t.credits ? ` · ${fmtCredits(t.credits)} credits` : ''}</span>${langSel}${t.segments.length ? `<button class="tx-btn" data-tx-view="${m.id}">Text</button>` : ''}</div>`;
+      return `<div class="tx-row"><span class="tx-ic ok">${I.check}</span>${name}<span class="tx-what">${t.segments.length ? `${mmss(t.seconds || 0)} of speech` : 'No speech found'}${t.credits ? ` · ${fmtCredits(t.credits)} credits` : ''}</span>${langSel}${t.segments.length ? `<button class="tx-btn" data-tx-view="${m.id}">Text</button>` : ''}</div>`;
     }).join('');
   }
   $('#tx', root).addEventListener('change', e => {
     const sel = e.target.closest('[data-tx-lang]'); if (!sel) return;
-    retranscribe(p, sel.dataset.txLang, sel.value); renderTx();
+    const m = mediaOf(p, sel.dataset.txLang);
+    retranscribe(p, m.id, sel.value, sel.value === 'auto' && !!askLanguage(m)); renderTx();
   });
   $('#tx', root).addEventListener('click', e => {
     const r = e.target.closest('[data-tx-retry]');
     if (r) { const m = mediaOf(p, r.dataset.txRetry); retranscribe(p, m.id, m.transcript?.lang || p.settings.speechLang || 'auto'); renderTx(); return; }
     const v = e.target.closest('[data-tx-view]'); if (!v) return;
     const m = mediaOf(p, v.dataset.txView);
-    modal(`<h3 style="margin:0 0 4px">${esc(m.name)}</h3><p style="margin:0 0 12px;color:var(--dim);font-size:13px">Transcript · ${SPEECH_LANGS[m.transcript.lang] || 'Auto-detected'} · ${m.transcript.engine === 'deepseek' ? 'DeepSeek' : 'Whisper (in your browser)'}. Ask Zhorts things like “cut it to the best 30 seconds” or “remove the ums”.</p>
+    modal(`<h3 style="margin:0 0 4px">${esc(m.name)}</h3><p style="margin:0 0 12px;color:var(--dim);font-size:13px">Transcript · ${SPEECH_LANGS[m.transcript.lang] || 'Auto-detected'} · ${m.transcript.engine === 'deepseek' ? 'DeepSeek' : m.transcript.engine === 'taltech' ? 'TalTech Estonian model' : 'Whisper (in your browser)'}. Ask Zhorts things like “cut it to the best 30 seconds” or “remove the ums”.</p>
       <div class="tx-full">${m.transcript.segments.map(s => `<p><span>${mmss(s.start)}</span>${esc(s.text)}</p>`).join('')}</div>
       <div style="display:flex;justify-content:flex-end;margin-top:14px"><button class="btn" data-close>Close</button></div>`, { width: 560 });
   });

@@ -352,3 +352,7 @@ async function callAI(options) {
 export const invokeAI = body => callAI({ body });
 // One speech segment (16 kHz mono WAV, ≤ 2 min) → { text, duration_ms, credits }
 export const transcribeAudio = wav => callAI({ body: wav, headers: { 'x-zhorts-action': 'transcribe', 'Content-Type': 'audio/wav' } });
+// Up to 2 min of Estonian speech → { words: [[start, end, text], …], credits }.
+// code 'not_ready': no Estonian server behind the function (a function from before this answers "Bad request"); 'warming': try again.
+export const transcribeEstonian = wav => callAI({ body: wav, headers: { 'x-zhorts-action': 'transcribe-et', 'Content-Type': 'audio/wav' } })
+  .catch(e => { if (e.message === 'Bad request') e.code = 'not_ready'; throw e; });

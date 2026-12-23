@@ -1180,6 +1180,15 @@ function morePictures(items, stage) { // on the stage a list is a small panel un
 // The user's own footage of someone speaking is the video; a script of pages replaces it only when they ask for that.
 const speaks = p => p.media.some(m => m.type === 'video' && m.transcript?.segments?.length);
 const asksForPages = text => /\b(without|leave out|remove|hide) (using )?(the |my |any )?(footage|clips?|video|speaker|person on screen)\b(?! in sight)|\btext[- ]only\b|\b(only|just) (text|slides|graphics|animations?)\b/i.test(text);
+// The user's footage would stay out of the video: nothing of it on the timeline, and this edit adds things to show
+// (captions, graphics, titles…) without placing it. They would land on an empty screen. → the clips left out
+const SHOWS = ['captions', 'graphics', 'add_title', 'headlines', 'frame', 'keywords', 'watermark', 'zoom', 'cutaways', 'look', 'cut_range', 'set_duration', 'fix_caption'];
+export function leftOut(p, ops, text) {
+  if (asksForPages(text) || scenes(p).length || ops.some(o => ['clip_ranges', 'use_media', 'generate', 'add_scene'].includes(o.op)) || !ops.some(o => SHOWS.includes(o.op) && o.on !== false)) return [];
+  return p.media.filter(m => m.type === 'video' && m.duration > 0);
+}
+// the whole of each clip, in order, before everything else (graphics are placed on the cut)
+export const placeWhole = (clips, ops) => [{ op: 'clip_ranges', ranges: clips.map(m => ({ id: m.id, start: 0, end: m.duration })), tighten: false }, ...ops];
 const directionOf = r => { const d = (r?.ops || []).find(o => o.op === 'direction'); return d && Array.isArray(d.beats) && d.beats.length ? d : null; };
 async function directGraphics(p, ops, cfg) {
   const cut = ops.find(o => o.op === 'clip_ranges'), draft = ops.find(o => o.op === 'graphics');
@@ -1531,12 +1540,21 @@ Reply with: "reply" — one or two friendly sentences to the user describing wha
       const again = await routed('edit', { system, messages: [...merged.slice(0, -1), { role: 'user', content: [].concat(merged[merged.length - 1].content).map(b => (typeof b === 'string' ? b : b.text || '')).join('\n') + '\n\nYour first answer used generate, which throws the user\'s own footage away and leaves a slideshow. Edit the footage instead: clip_ranges from the transcript (keep the person on screen), then graphics about what is said, in the chosen look. Only if the request is about a subject that has nothing to do with what is said in the clip may you use generate.' }], effort: cfg.effort || 'medium' }, r2 => `ops: ${(r2.ops || []).map(o => o.op).join(', ') || 'none'}`).catch(e => { console.warn('second edit failed', e.message); return null; });
       if (again?.ops?.length) { extra += again.credits?.charged || 0; ops = inLook(keepBrand(p, again.ops)); reply = again.reply || reply; }
     }
+    let missing = leftOut(p, ops, text), whole = false;
+    if (missing.length) {
+      // captions and graphics, but the clip itself was never placed: once more, and if it is still missing the whole clip goes in
+      const again = await routed('edit', { system, messages: [...merged.slice(0, -1), { role: 'user', content: [].concat(merged[merged.length - 1].content).map(b => (typeof b === 'string' ? b : b.text || '')).join('\n') + '\n\nYour first answer never put the user\'s clip on the timeline, which is empty, so there would be nothing to watch. Answer again and include clip_ranges: the parts that fit the request, or the whole clip (tighten:false) if they only asked for captions, graphics or other additions.' }], effort: cfg.effort || 'medium' }, r2 => `ops: ${(r2.ops || []).map(o => o.op).join(', ') || 'none'}`).catch(e => { console.warn('second edit failed', e.message); return null; });
+      extra += again?.credits?.charged || 0;
+      if (again?.ops?.some(o => o.op === 'clip_ranges' || o.op === 'use_media')) { ops = inLook(keepBrand(p, again.ops)); reply = again.reply || reply; }
+      missing = leftOut(p, ops, text);
+      if (missing.length) { ops = placeWhole(missing, ops); whole = true; stepNote('edit', 'left the clip out; placed whole'); }
+    }
     // a template chosen in AI settings wins over the editor's own style choice (a style picked with a brand look wins over both)
     const tpl = !p.brand?.style && cfg.template && (STYLES[cfg.template] || libraryKit(cfg.template)) ? cfg.template : null;
     if (tpl && ops.some(o => o.op === 'clip_ranges' || o.op === 'generate' || o.op === 'use_style' || o.op === 'design_style' || o.op === 'set_style'))
       ops = [{ op: 'use_style', id: tpl }, ...ops.filter(o => !['use_style', 'design_style', 'set_style'].includes(o.op))];
     // quality control on the cut, before anything is built on it
-    if (qaOn() && ops.some(o => o.op === 'clip_ranges')) { try { ops = await qaCut(p, ops, text); } catch (e) { console.warn('cut QA failed', e.message); } }
+    if (qaOn() && !whole && ops.some(o => o.op === 'clip_ranges')) { try { ops = await qaCut(p, ops, text); } catch (e) { console.warn('cut QA failed', e.message); } }
     // second pass: a director plans the graphics for the cut the editor chose
     // (not for a cutaway style: there the footage does that job)
     const styled = ops.filter(o => o.op === 'use_style' || o.op === 'design_style').pop(), sid = styled && (styled.id || styled.base || styled.kit?.base);
@@ -1567,7 +1585,10 @@ Reply with: "reply" — one or two friendly sentences to the user describing wha
 }
 
 export async function plan(p, text, ctx) {
-  const local = () => (ctx.comments?.length ? commentsPlan(p, ctx.comments, ctx.typed) : localPlan(p, text, ctx));
+  const local = () => {
+    const r = ctx.comments?.length ? commentsPlan(p, ctx.comments, ctx.typed) : localPlan(p, text, ctx), missing = leftOut(p, r.ops, text);
+    return missing.length ? { ...r, ops: placeWhole(missing, r.ops) } : r;
+  };
   if (claudeMode()) {
     RUN = { id: 'run_' + Date.now().toString(36), at: Date.now(), projectId: p.id, project: p.name, request: text, editor: aiName(), steps: [] };
     const done = (r, error) => {
