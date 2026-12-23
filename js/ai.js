@@ -2,8 +2,8 @@
 // Two engines: a built-in offline engine (rule based) and Claude (when an API key is set in Settings).
 import { CAPTION_THEMES } from './captions.js';
 import { serverAIAvailable, invokeAI } from './cloud.js';
-import { ensureSpeech } from './transcribe.js';
-import { SHORT_MAX, isLong, wantedSeconds, wantsWhole, wantsSearch, wantsList, pickedShort, tightened, lasts, capRanges, within, merged as mergeRanges, phrasesIn, findPrompt, findRequest, readShorts } from './shorts.js';
+import { ensureSpeech, SPEECH_LANGS } from './transcribe.js';
+import { SHORT_MAX, isLong, wantedSeconds, wantsWhole, wantsSearch, wantsList, wantsOwnCut, wholeMoment, pickedShort, tightened, lasts, capRanges, within, merged as mergeRanges, phrasesIn, findPrompt, findRequest, readShorts } from './shorts.js';
 import { EDITOR_MODELS, DEFAULT_EDITOR, routeFor } from './config.js';
 import { STYLES, LOOKS, MOODS, TRANSITIONS, CAPTION_STYLES, ASPECTS, makeClip, scenes, mainTrack, roleTrack, reflowMain, setClipLength, splitClip, end, timelineDuration, clipsOn, mediaOf, mediaURL, listKits, kitById, saveKit, registerKit, adoptStyle } from './store.js';
 import { LIBRARY, libraryKit, fromLibrary } from './style-library.js';
@@ -927,6 +927,14 @@ K. Finished videos. When the project already has titles or graphics and a curren
 // What the AI steps get to read of a long clip while one edit runs: { [media id]: [{ start, end }], short: a moment
 // was just chosen }, or null for everything. ROOM: how many characters of transcript fit in one request.
 let FOCUS = null, ROOM = 9000;
+// The language of everything on screen: that of the speech, unless the client asks for another one. For every step that writes such words.
+let WORDS = '';
+function wordsNote(p, text) {
+  const langs = [...new Set(p.media.filter(m => m.transcript?.segments?.length).map(m => m.transcript.lang))];
+  if (!langs.length || (langs.length === 1 && langs[0] === 'en')) return '';
+  const known = langs.length === 1 && langs[0] !== 'auto' && SPEECH_LANGS[langs[0]];
+  return `\n\nLanguage: every word on screen is in ${known || 'the language spoken in the video'}: headlines, lines, the end card, and the small labels in caps too (label, kicker, system, words inside draw). The examples in your instructions are in English only because the instructions are; a label like “02 · THE SHIFT” must be translated. Names of people, brands and products stay as they are, and so do words the client dictates. Only if the client asks for on-screen text in another language, use that one. The client wrote: ${JSON.stringify(String(text).slice(0, 400))}. This is not about "reply", which is in the client's language.`;
+}
 function transcriptOf(m) {
   const t = m.transcript;
   if (!t) return (m.type === 'video' || m.type === 'audio') ? { transcript: 'not transcribed yet' } : {};
@@ -1133,7 +1141,7 @@ Think in this order:
    · weight: "hero" for the single most important beat of the video (exactly one), "support" for the rest.
    · placement: keep the speaker visible beside it ("split"), a card over the lower part ("overlay"), or take the whole frame like b-roll while the voice carries on ("full", 2–5 s, for two or three pictures). Alternate them so the frame keeps changing. Use the on-screen notes: never cover his face, and avoid the area where an object sits.
 4. Rhythm. Nothing in the first 2 seconds: let him land the hook. After a long build, leave a few seconds of clean footage so the next graphic hits. A 60 s video normally has 5–8 beats and something on screen roughly half the time. Cut any beat that only repeats what the captions already show.
-5. Continuity. Use the style as the world the pictures live in: if a template or style is named in the request, it sets the look only, not the content or the number of pages. Give the video one system: a recurring label style or numbering so the graphics read as chapters of one piece ("01 · THE SHIFT", "02 · THE LENS", …), and an ending that pays off the opening and tells the viewer what to do.
+5. Continuity. Use the style as the world the pictures live in: if a template or style is named in the request, it sets the look only, not the content or the number of pages. Give the video one system: a recurring label style or numbering so the graphics read as chapters of one piece ("01 · THE SHIFT", "02 · THE LENS", …; each number once), and an ending that pays off the opening and tells the viewer what to do.
 6. Be brief in writing, exact in content: at most 7 beats; insight at most 20 words, form at most 25 words, note only when needed. The answer must be complete JSON.
 7. Check. Read your beats in order with the sound off. Do they tell the story through pictures, or is it a slideshow of words? Turn word pages into drawings. Is the hero really the strongest moment? Is any fact not in the transcript? Fix before answering.
 
@@ -1213,7 +1221,7 @@ async function directGraphics(p, ops, cfg) {
   // 1. the creative director writes the direction
   let direction_ = null, before0 = spentOn('director');
   try {
-    const dr = await routed('director', { system: DIRECTION + stageNote(p, 'director'), messages: [{ role: 'user', content: `The edit:\n${JSON.stringify(base)}\n\nWrite the direction for the graphics.${need}` }], effort: 'medium', think: true }, null, directionOf);
+    const dr = await routed('director', { system: DIRECTION + stageNote(p, 'director'), messages: [{ role: 'user', content: `The edit:\n${JSON.stringify(base)}\n\nWrite the direction for the graphics.${need}${WORDS}` }], effort: 'medium', think: true }, null, directionOf);
     const d = directionOf(dr);
     if (d) { const { op: _o, ...rest } = d; direction_ = rest; if (RUN) RUN.direction = { ...rest, by: dr.model, note: dr.reply || '' }; }
     if (d && qaOn()) { direction_ = await qaDirection(direction_, base); if (RUN) RUN.direction = { ...RUN.direction, ...direction_ }; }
@@ -1224,7 +1232,7 @@ async function directGraphics(p, ops, cfg) {
   const brief = JSON.stringify({ ...base, ...(direction_ ? { direction: direction_ } : {}), ...(draft && !direction_ ? { cutters_draft_graphics: draft.items } : {}) });
   const usable = r => (r?.ops || []).find(o => o.op === 'graphics' && Array.isArray(o.items) && o.items.length);
   const before = spentOn('graphics');
-  const r = await routed('graphics', { system: DIRECTOR() + stageNote(p, 'designer'), messages: [{ role: 'user', content: `Edit so far:\n${brief}\n\nBuild the graphics.${need}` }], effort: direction_ ? 'medium' : 'high', think: !direction_ }, null, usable);
+  const r = await routed('graphics', { system: DIRECTOR() + stageNote(p, 'designer'), messages: [{ role: 'user', content: `Edit so far:\n${brief}\n\nBuild the graphics.${need}${WORDS}` }], effort: direction_ ? 'medium' : 'high', think: !direction_ }, null, usable);
   const g = usable(r);
   if (g) { g.items = morePictures(g.items, stageOn(p)); if (!g.titles?.length && direction_?.titles?.length) g.titles = direction_.titles; }
   stepNote('graphics', g ? `${g.items.length} graphics: ${g.items.map(i => i.draw?.type || i.kind).join(', ')}` : `no usable graphics op (ops: ${(r.ops || []).map(o => o.op).join(', ') || 'none'})`);
@@ -1309,7 +1317,7 @@ async function qaStage(stage, step, system, brief, rec) {
   Object.assign(rec, { stage, found: rec.found || [], fixed: [], left: [] });
   let d = null;
   try {
-    const r = await routed(step, { system, messages: [{ role: 'user', content: `${JSON.stringify(brief)}\n\nCheck it.` }], effort: 'low' }, null, qaOf);
+    const r = await routed(step, { system, messages: [{ role: 'user', content: `${JSON.stringify(brief)}\n\nCheck it.${stage === 'direction' && WORDS ? WORDS + ' A word or label under on_screen in the wrong language is a fault: translate it.' : ''}` }], effort: 'low' }, null, qaOf);
     d = qaOf(r);
     if (d) { rec.by = r.model; rec.verdict = d.verdict; rec.reviewer = (d.issues || []).map(x => ({ problem: String(x.problem || ''), fixed: !!x.fixed })); }
     else rec.verdict = 'not checked';
@@ -1414,7 +1422,7 @@ async function qualityCheck(p, ops, reply, cfg) {
   let newReply = '', spent = 0;
   {
     try {
-      const r = await routed('qa', { system: QA, messages: [{ role: 'user', content: `The video:\n${JSON.stringify(brief)}\n\nCheck it.` }], effort: 'medium' }, null, qaOf);
+      const r = await routed('qa', { system: QA, messages: [{ role: 'user', content: `The video:\n${JSON.stringify(brief)}\n\nCheck it.${WORDS && WORDS + ' A word or label on screen in the wrong language is a fault: translate it.'}` }], effort: 'medium' }, null, qaOf);
       const d = qaOf(r);
       if (d) {
         rec.by = r.model; rec.verdict = d.verdict; rec.reviewer = (d.issues || []).map(x => ({ problem: String(x.problem || ''), fixed: !!x.fixed }));
@@ -1537,9 +1545,9 @@ function fitCut(p, ops, text, ctx) {
   const of = mediaIn(p), s = ctx.short;
   if (s) {
     ops = ops.filter(o => o.op !== 'generate' && o.op !== 'new_short' && !(o.op === 'use_media' && (o.ids || []).includes(s.media)) && o.op !== 'set_duration');
-    const i = ops.findIndex(o => o.op === 'clip_ranges'), own = i < 0 ? [] : within((ops[i].ranges || []).map(r => ({ ...r, id: r.id ?? s.media, start: +r.start, end: +r.end })).filter(r => r.id === s.media), s.ranges);
+    const i = ops.findIndex(o => o.op === 'clip_ranges'), asked = wantsOwnCut(text, s.title), own = i < 0 ? [] : within((ops[i].ranges || []).map(r => ({ ...r, id: r.id ?? s.media, start: +r.start, end: +r.end })).filter(r => r.id === s.media), s.ranges);
     // a cut that kept next to nothing is no cut
-    const next = lasts(own, of) >= Math.min(10, lasts(s.ranges, of) * 0.4) ? { ...ops[i], topic: s.title, ranges: own } : null;
+    const next = lasts(own, of) >= Math.min(10, lasts(s.ranges, of) * 0.4) ? { ...ops[i], topic: s.title, ranges: asked ? own : wholeMoment(s.ranges, own), tighten: true } : null;
     ops = [...shortOps(p, s).slice(0, next ? -1 : undefined), ...(next ? [next] : []), ...ops.filter(o => o.op !== 'clip_ranges')];
   }
   const max = maxOf(p, text, ctx);
@@ -1549,7 +1557,7 @@ function fitCut(p, ops, text, ctx) {
 }
 // The most seconds a cut may last, or 0 for no limit.
 function maxOf(p, text, ctx) {
-  if (ctx.short) return Math.max(SHORT_MAX, mediaOf(p, ctx.short.media)?.shorts?.max || 0);
+  if (ctx.short) return wantedSeconds(text.replace(ctx.short.title, ' ')) || Math.max(SHORT_MAX, mediaOf(p, ctx.short.media)?.shorts?.max || 0);
   if (ctx.whole || wantsWhole(text)) return 0;
   const talk = p.media.filter(m => m.type === 'video' && m.transcript?.segments?.length), total = talk.reduce((n, m) => n + m.duration, 0);
   if (total <= 75) return 0; // a clip that short is the user's own take
@@ -1558,8 +1566,8 @@ function maxOf(p, text, ctx) {
 const MUSIC_WORDS = /mus[ií]|muz|muus|mús|муз|音|음악|موسيق|संगीत|\b(beat|song|sound ?track|tune|track|melod|jingle|laul|lugu|taust)/i;
 
 export async function claudePlan(p, text, ctx = {}) {
-  FOCUS = focusOf(p, ctx); ROOM = ctx.whole ? 40000 : 9000;
-  try { return await planEdit(p, text, ctx); } finally { FOCUS = null; ROOM = 9000; }
+  FOCUS = focusOf(p, ctx); ROOM = ctx.whole ? 40000 : 9000; WORDS = wordsNote(p, [ctx.short?.request, text].filter(Boolean).join(' / '));
+  try { return await planEdit(p, text, ctx); } finally { FOCUS = null; ROOM = 9000; WORDS = ''; }
 }
 async function planEdit(p, text, ctx) {
   const cfg = aiSettings.get();
@@ -1574,9 +1582,9 @@ async function planEdit(p, text, ctx) {
   while (history.length && history[0].role !== 'user') history.shift();
   const merged = [];
   for (const m of history) { if (merged.length && merged[merged.length - 1].role === m.role) merged[merged.length - 1].content += '\n' + m.content; else merged.push({ ...m }); }
-  const shortNote = ctx.short ? `${ctx.short.request && ctx.short.request !== text ? `\n\nWhat they first asked for with this clip (it still counts for the look, captions and graphics): ${ctx.short.request}` : ''}\n\nThe user chose this moment of a long clip for a new short: “${ctx.short.title}”. Make a complete edit of it: clip_ranges with only parts inside ${JSON.stringify(ctx.short.ranges)}, at most ${maxOf(p, text, ctx)} seconds in total, then captions, a style and graphics.`
+  const shortNote = ctx.short ? `${ctx.short.request && ctx.short.request !== text ? `\n\nWhat they first asked for with this clip (it still counts for the look, captions and graphics): ${ctx.short.request}` : ''}\n\nThe user chose this moment of a long clip for a new short: “${ctx.short.title}”. Make a complete edit of it: clip_ranges with ${wantsOwnCut(text, ctx.short.title) ? 'only parts inside' : 'the whole of'} ${JSON.stringify(ctx.short.ranges)}${wantsOwnCut(text, ctx.short.title) ? '' : ', in this order. It was chosen as one complete thought, so keep its beginning and its end: what comes later leans on them. Leave out only a repeat, a false start or an aside inside it, a few seconds at most (the app removes the pauses itself)'}, at most ${maxOf(p, text, ctx)} seconds in total, then captions, a style and graphics.`
     : ctx.whole ? '\n\nThey want the full length: do not cut the clip down. Use clip_ranges with the whole clip and tighten:false, and add what they asked for.' : '';
-  const userMsg = `Current project:\n${projectSummary(p, ctx)}\n\nRequest: ${text}${shortNote}`;
+  const userMsg = `Current project:\n${projectSummary(p, ctx)}\n\nRequest: ${text}${shortNote}${WORDS}`;
   if (merged.length && merged[merged.length - 1].role === 'user') merged[merged.length - 1].content += '\n\n' + userMsg; else merged.push({ role: 'user', content: userMsg });
   if (ctx.markup?.img) {
     const last = merged[merged.length - 1];
