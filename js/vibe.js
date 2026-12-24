@@ -597,7 +597,7 @@ export function mountVibe(root, { home, studio }) {
     tag.title = c ? `${fmtCredits(c.monthly)} of ${fmtCredits(c.allowance)} monthly credits left${Number(c.extra) ? ` + ${fmtCredits(c.extra)} extra` : ''}. Refills ${c.resets_on}.` : '';
     tag.classList.toggle('low', !!c && Number(c.total) < 5);
   }
-  $('#engine-tag', root).onclick = e => (claudeMode() === 'server' ? modelMenu(e.currentTarget, () => input.focus()) : openSettings());
+  $('#engine-tag', root).onclick = e => (claudeMode() === 'server' ? modelMenu(e.currentTarget, () => input.focus(), !!p.own?.on && !p.own.made) : openSettings());
   const offCredits = onCredits(renderEngineTag), offModel = bus.on('model', () => { renderEngineTag(); renderOwn(); });
 
   // ---------- transcripts of the user's clips ----------

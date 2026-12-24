@@ -104,10 +104,10 @@ export function dropdown(anchor, html, { align = 'right', onMount } = {}) {
   return d;
 }
 
-// Zhorts Lite, Pro or Max, and what a short takes with each
-export function modelMenu(anchor, done) {
+// Zhorts Lite, Pro or Max, and what a short takes with each. drawn: the next video is drawn from scratch, which takes more
+export function modelMenu(anchor, done, drawn = false) {
   const cur = zhortsModel().id, single = EDITOR_MODELS.find(m => !m.pipeline && m.id === aiSettings.get().editor);
-  dropdown(anchor, `<div class="lbl">Model</div>${PIPELINES.map(m => `<div class="it model-it${!single && m.id === cur ? ' on' : ''}" role="button" tabindex="0" data-model="${m.id}"><i aria-hidden="true">${!single && m.id === cur ? I.check : ''}</i><div>${m.name}<small>${m.about}</small><small>About ${m.short} credits for a short</small></div></div>`).join('')}`, {
+  dropdown(anchor, `<div class="lbl">Model</div>${PIPELINES.map(m => `<div class="it model-it${!single && m.id === cur ? ' on' : ''}" role="button" tabindex="0" data-model="${m.id}"><i aria-hidden="true">${!single && m.id === cur ? I.check : ''}</i><div>${m.name}<small>${m.about}</small><small>${drawn ? `Own style: about ${m.per10} credits for every 10 seconds` : `About ${m.short} credits for a short`}</small></div></div>`).join('')}`, {
     align: 'left',
     onMount(d, close) {
       const take = e => { const it = e.target.closest('[data-model]'); if (!it) return; setModel(it.dataset.model); close(); done?.(); };

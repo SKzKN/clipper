@@ -166,7 +166,7 @@ ${signedIn ? '' : '<div class="z-glow" aria-hidden="true"></div>'}
   // a style designed for this one video (ownStyle in js/ai.js) instead of one from the list
   const ownBtn = $('#own', root), styleSel = $('#style', root);
   const modelBtn = $('#model', root), renderModel = () => { if (modelBtn) modelBtn.firstElementChild.textContent = aiName(); ownBtn.title = `Have this video drawn from scratch, from what is said in it. Takes about ${zhortsModel().per10} credits for every 10 seconds.`; };
-  if (modelBtn) modelBtn.onclick = () => modelMenu(modelBtn, () => ta.focus()); renderModel(); const offModel = bus.on('model', renderModel);
+  if (modelBtn) modelBtn.onclick = () => modelMenu(modelBtn, () => ta.focus(), ownBtn.getAttribute('aria-pressed') === 'true'); renderModel(); const offModel = bus.on('model', renderModel);
   const setOwn = on => { ownBtn.classList.toggle('on', on); ownBtn.setAttribute('aria-pressed', on); if (on) { styleSel.value = ''; if (picked) pick(null); } };
   ownBtn.onclick = () => { setOwn(ownBtn.getAttribute('aria-pressed') !== 'true'); ta.focus(); };
   styleSel.addEventListener('change', () => { if (styleSel.value) setOwn(false); });
