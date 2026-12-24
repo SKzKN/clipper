@@ -98,3 +98,5 @@ export function hexToRgb(hex) {
 // The Z mark (assets/zhorts-mark.svg is 356 by 384). `size` is its height in px.
 export const LOGO_SVG = (size = 26) => `<img class="zlogo" src="assets/zhorts-mark.svg" alt="" width="${Math.round(size * 356 / 384)}" height="${size}" style="display:block;flex:none">`;
 export const WORDMARK = `<span class="wordmark">Zhorts</span>`;
+// A phone or tablet: little memory, and players that wait for a tap. (An iPad says it is a Mac.)
+export const PHONE = /iPhone|iPod|Android/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform));

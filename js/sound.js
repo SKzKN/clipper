@@ -25,7 +25,7 @@ export async function openSound(blob, ctx) {
 }
 
 // The boxes an MP4 or MOV is made of
-function boxes(d, a, z) {
+export function boxes(d, a, z) {
   const out = [];
   for (let o = a; o + 8 <= z;) {
     let size = d.getUint32(o), head = 8; if (size === 1 && o + 16 <= z) { size = Number(d.getBigUint64(o + 8)); head = 16; } if (!size) size = z - o;
@@ -35,7 +35,7 @@ function boxes(d, a, z) {
   return out;
 }
 // where the index of the file is → { at, size } or null
-async function findMoov(blob) {
+export async function findMoov(blob) {
   for (let at = 0; at + 8 <= blob.size;) {
     const d = new DataView(await blob.slice(at, at + 16).arrayBuffer()), type = await chars(blob, at + 4, at + 8);
     let size = d.getUint32(0); if (size === 1 && d.byteLength === 16) size = Number(d.getBigUint64(8)); if (!size) size = blob.size - at;

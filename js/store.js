@@ -2,6 +2,7 @@
 import { uid, bus, snapFrame, toast } from './util.js';
 import * as disk from './project-db.js';
 import { overSleep, onWoke, dropJob } from './awake.js';
+import { openPictures } from './pictures.js';
 import { normalizeKit, kitStyle, loadFonts } from './graphics.js';
 import { CAPTION_THEMES } from './captions.js';
 import { LIBRARY } from './style-library.js';
@@ -381,14 +382,15 @@ export async function importFile(p, file) {
   const url = URL.createObjectURL(file);
   mediaURL[id] = url;
   const meta = { id, name: file.name, type, duration: 5, width: 0, height: 0, hasAudio: type !== 'image', thumb: null, size: file.size, addedAt: Date.now() };
+  let el = null;
   await new Promise(res => {
     if (type === 'image') {
       const img = new Image();
       img.onload = () => { meta.width = img.naturalWidth; meta.height = img.naturalHeight; meta.thumb = thumbFrom(img, img.naturalWidth, img.naturalHeight); res(); };
       img.onerror = res; img.src = url;
     } else {
-      const el = document.createElement(type === 'video' ? 'video' : 'audio');
-      el.preload = 'auto'; el.muted = true; el.src = url;
+      el = document.createElement(type === 'video' ? 'video' : 'audio');
+      el.preload = 'auto'; el.muted = el.playsInline = true; el.src = url;
       el.onloadedmetadata = async () => {
         if (!isFinite(el.duration)) {
           // WebM from MediaRecorder has no duration header: seek far to force the browser to compute it
@@ -398,16 +400,22 @@ export async function importFile(p, file) {
         meta.duration = isFinite(el.duration) ? el.duration : 10;
         if (type === 'video') {
           meta.width = el.videoWidth; meta.height = el.videoHeight;
-          el.currentTime = Math.min(0.5, meta.duration / 3);
-          el.onseeked = () => { meta.thumb = thumbFrom(el, el.videoWidth, el.videoHeight); res(); };
-        } else res();
+        }
+        res();
       };
       el.onerror = res;
       setTimeout(res, 6000);
     }
   });
+  if (el) { el.removeAttribute('src'); el.load(); } // a big clip that stays open costs a phone a lot of memory
+  if (type === 'video') meta.thumb = await clipPicture(url, file, meta.duration);
   p.media.push(meta);
   return meta;
+}
+// the still that stands for a clip
+export async function clipPicture(url, file, duration) {
+  const film = openPictures({ url, file });
+  try { const q = await film.at(Math.min(0.5, (duration || 1) / 3)); return q ? thumbFrom(q.src, q.w, q.h) : null; } catch { return null; } finally { film.close(); }
 }
 function thumbFrom(src, w, h) {
   const c = document.createElement('canvas');

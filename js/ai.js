@@ -5,7 +5,8 @@ import { serverAIAvailable, invokeAI, abilities, creditsNow, refreshCredits } fr
 import { ensureSpeech, SPEECH_LANGS } from './transcribe.js';
 import { SHORT_MAX, isLong, wantedSeconds, wantsWhole, wantsSearch, wantsList, wantsOwnCut, wholeMoment, pickedShort, tightened, lasts, capRanges, wordTimes, wholeSentences, wholeTake, within, merged as mergeRanges, phrasesIn, findPrompt, findRequest, readShorts } from './shorts.js';
 import { EDITOR_MODELS, DEFAULT_EDITOR, routeFor, pipelineOf, STRONG, DRAW_MOST, PIPELINES } from './config.js';
-import { canvasSize, STYLES, LOOKS, MOODS, TRANSITIONS, CAPTION_STYLES, ASPECTS, makeClip, scenes, mainTrack, roleTrack, reflowMain, setClipLength, splitClip, end, timelineDuration, clipsOn, mediaOf, mediaURL, listKits, kitById, saveKit, registerKit, adoptStyle } from './store.js';
+import { canvasSize, STYLES, LOOKS, MOODS, TRANSITIONS, CAPTION_STYLES, ASPECTS, makeClip, scenes, mainTrack, roleTrack, reflowMain, setClipLength, splitClip, end, timelineDuration, clipsOn, mediaOf, mediaURL, listKits, kitById, saveKit, registerKit, adoptStyle, mediaStore, clipPicture } from './store.js';
+import { openPictures } from './pictures.js';
 import { LIBRARY, libraryKit, fromLibrary } from './style-library.js';
 import { transformAt } from './engine.js';
 import { clamp, snapFrame, uid, bus, numberFor, chance, seedChance } from './util.js';
@@ -1127,16 +1128,13 @@ async function framesOf(m, count = 6, width = 512, part = null) {
   if (m.type === 'image') {
     const img = new Image(); img.src = url; await img.decode().catch(() => {}); grab(img, img.naturalWidth, img.naturalHeight, 0);
   } else if (m.type === 'video') {
-    const v = document.createElement('video'); v.muted = true; v.preload = 'auto'; v.src = url;
-    await new Promise(r => { v.onloadeddata = r; v.onerror = r; setTimeout(r, 4000); });
-    const n = v.duration > 20 ? count : Math.max(3, Math.ceil(count / 2));
-    for (let i = 0; i < n && v.duration; i++) {
-      let t = v.duration * (i + 0.5) / n;
+    const film = openPictures({ url, file: () => mediaStore.get(m.id) }), n = m.duration > 20 ? count : Math.max(3, Math.ceil(count / 2));
+    for (let i = 0; i < n && m.duration; i++) {
+      let t = m.duration * (i + 0.5) / n;
       if (part) { t = (i + 0.5) / n * part.reduce((a, r) => a + r.end - r.start, 0); for (const r of part) { if (t <= r.end - r.start) { t += r.start; break; } t -= r.end - r.start; } }
-      await new Promise(r => { v.onseeked = r; v.currentTime = t; setTimeout(r, 2500); });
-      if (v.readyState >= 2) grab(v, v.videoWidth, v.videoHeight, +t.toFixed(1));
+      const q = await film.at(t); if (q) grab(q.src, q.w, q.h, +t.toFixed(1)); else if (!out.length && i) break;
     }
-    v.removeAttribute('src'); v.load();
+    film.close();
   }
   return out;
 }
@@ -1391,14 +1389,13 @@ export function heardWords(p) {
 }
 // Pictures of the cut video at given seconds, each w × h → [{ t, canvas }]
 async function shotsOf(p, times, w, h) {
-  const els = {}, out = [];
+  const films = {}, out = [];
   for (const t of times) {
     const c = scenes(p).find(x => t >= x.start && t < end(x)) || scenes(p).pop(), url = c?.mediaId && mediaURL[c.mediaId], cv = document.createElement('canvas'); cv.width = w; cv.height = h; const cx = cv.getContext('2d'); cx.fillStyle = '#26262b'; cx.fillRect(0, 0, w, h); const shot = { t, canvas: cv }; out.push(shot); if (c?.type !== 'video') continue; if (!url) { shot.blank = true; continue; }
-    let v = els[c.mediaId]; if (!v) { v = els[c.mediaId] = document.createElement('video'); v.muted = true; v.preload = 'auto'; v.src = url; await new Promise(r => { v.onloadeddata = r; v.onerror = r; setTimeout(r, 5000); }); }
-    await new Promise(r => { v.onseeked = r; v.currentTime = (c.in || 0) + (t - c.start) * (c.speed || 1); setTimeout(r, 2500); }); if (v.readyState < 2 || !v.videoWidth) { shot.blank = true; continue; }
-    const z = Math.max(w / v.videoWidth, h / v.videoHeight), vw = v.videoWidth * z, vh = v.videoHeight * z; cx.drawImage(v, (w - vw) / 2, (h - vh) * 0.42, vw, vh);
+    const q = await (films[c.mediaId] ||= openPictures({ url, file: () => mediaStore.get(c.mediaId) })).at((c.in || 0) + (t - c.start) * (c.speed || 1)); if (!q) { shot.blank = true; continue; }
+    const z = Math.max(w / q.w, h / q.h), vw = q.w * z, vh = q.h * z; cx.drawImage(q.src, (w - vw) / 2, (h - vh) * 0.42, vw, vh);
   }
-  for (const v of Object.values(els)) { v.removeAttribute('src'); v.load(); }
+  for (const f of Object.values(films)) f.close();
   return out;
 }
 // Pictures side by side on one sheet, each with its label → a data URL. cells: [{ canvas, label }]
@@ -1724,14 +1721,9 @@ async function paletteOf(m) {
   if (m.type === 'image') {
     const img = new Image(); img.src = url; await img.decode().catch(() => {}); if (img.naturalWidth) grab(img);
   } else if (m.type === 'video') {
-    const v = document.createElement('video'); v.muted = true; v.preload = 'auto'; v.src = url;
-    await new Promise(r => { v.onloadeddata = r; v.onerror = r; setTimeout(r, 4000); });
-    for (const f of [0.15, 0.5, 0.85]) {
-      if (!v.duration) break;
-      await new Promise(r => { v.onseeked = r; v.currentTime = v.duration * f; setTimeout(r, 2500); });
-      if (v.readyState >= 2) grab(v);
-    }
-    v.removeAttribute('src'); v.load();
+    const film = openPictures({ url, file: () => mediaStore.get(m.id) });
+    for (const f of [0.15, 0.5, 0.85]) { const q = m.duration ? await film.at(m.duration * f) : null; if (!q) break; grab(q.src); }
+    film.close();
   }
   if (!px.length) return null;
   // bucket into a coarse colour cube and keep the most common distinct colours
@@ -1897,6 +1889,7 @@ export async function claudePlan(p, text, ctx = {}) {
 }
 async function planEdit(p, text, ctx) {
   const cfg = aiSettings.get();
+  for (const m of p.media) if (m.type === 'video' && mediaURL[m.id] && (!m.thumb || m.palette === null)) m.thumb = await clipPicture(mediaURL[m.id], () => mediaStore.get(m.id), m.duration) || m.thumb; // no pictures could be had of it when it came in
   for (const m of p.media) if (!m.palette && (m.type === 'video' || m.type === 'image')) { try { m.palette = await paletteOf(m); } catch {} }
   const mode = claudeMode();
   if (!mode) throw new Error('No API key');
