@@ -1,7 +1,8 @@
 // Landing page: hero prompt box, your projects, community templates
 import { esc, timeAgo, toast, $, bus } from './util.js';
 import { newProject, saveProjectNow, listProjects, importFile, ASPECTS, STYLES, useBrand } from './store.js';
-import { I, openSettings, modelMenu } from './ui.js';
+import { I, openSettings, modelMenu, warnOwn } from './ui.js';
+import { onCredits } from './cloud.js';
 import { LIBRARY, libraryKit } from './style-library.js';
 import { Engine } from './engine.js';
 import { loadFonts } from './graphics.js';
@@ -166,9 +167,9 @@ ${signedIn ? '' : '<div class="z-glow" aria-hidden="true"></div>'}
   // a style designed for this one video (ownStyle in js/ai.js) instead of one from the list
   const ownBtn = $('#own', root), styleSel = $('#style', root);
   const modelBtn = $('#model', root), renderModel = () => { if (modelBtn) modelBtn.firstElementChild.textContent = aiName(); ownBtn.title = `Have this video drawn from scratch, from what is said in it. Takes about ${zhortsModel().per10} credits for every 10 seconds.`; };
-  if (modelBtn) modelBtn.onclick = () => modelMenu(modelBtn, () => ta.focus(), ownBtn.getAttribute('aria-pressed') === 'true'); renderModel(); const offModel = bus.on('model', renderModel);
+  if (modelBtn) modelBtn.onclick = () => modelMenu(modelBtn, () => ta.focus(), ownBtn.getAttribute('aria-pressed') === 'true'); renderModel(); const offs = [bus.on('model', renderModel), onCredits(renderModel)], offModel = () => offs.forEach(f => f());
   const setOwn = on => { ownBtn.classList.toggle('on', on); ownBtn.setAttribute('aria-pressed', on); if (on) { styleSel.value = ''; if (picked) pick(null); } };
-  ownBtn.onclick = () => { setOwn(ownBtn.getAttribute('aria-pressed') !== 'true'); ta.focus(); };
+  ownBtn.onclick = () => { setOwn(ownBtn.getAttribute('aria-pressed') !== 'true'); if (ownBtn.getAttribute('aria-pressed') === 'true') warnOwn(); ta.focus(); };
   styleSel.addEventListener('change', () => { if (styleSel.value) setOwn(false); });
   const pick = t => {
     picked = t || null; if (picked) setOwn(false);

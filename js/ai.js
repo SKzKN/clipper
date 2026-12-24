@@ -4,7 +4,7 @@ import { CAPTION_THEMES } from './captions.js';
 import { serverAIAvailable, invokeAI, abilities, creditsNow, refreshCredits } from './cloud.js';
 import { ensureSpeech, SPEECH_LANGS } from './transcribe.js';
 import { SHORT_MAX, isLong, wantedSeconds, wantsWhole, wantsSearch, wantsList, wantsOwnCut, wholeMoment, pickedShort, tightened, lasts, capRanges, wordTimes, wholeSentences, wholeTake, within, merged as mergeRanges, phrasesIn, findPrompt, findRequest, readShorts } from './shorts.js';
-import { EDITOR_MODELS, DEFAULT_EDITOR, routeFor, pipelineOf, STRONG, DRAW_MOST } from './config.js';
+import { EDITOR_MODELS, DEFAULT_EDITOR, routeFor, pipelineOf, STRONG, DRAW_MOST, PIPELINES } from './config.js';
 import { canvasSize, STYLES, LOOKS, MOODS, TRANSITIONS, CAPTION_STYLES, ASPECTS, makeClip, scenes, mainTrack, roleTrack, reflowMain, setClipLength, splitClip, end, timelineDuration, clipsOn, mediaOf, mediaURL, listKits, kitById, saveKit, registerKit, adoptStyle } from './store.js';
 import { LIBRARY, libraryKit, fromLibrary } from './style-library.js';
 import { transformAt } from './engine.js';
@@ -1088,13 +1088,17 @@ let sdkPromise;
 // Where AI requests go: the Zhorts server when signed in (DeepSeek or Claude, key kept server-side),
 // otherwise straight to Claude from the browser with the key from Settings.
 export const claudeMode = () => serverAIAvailable() ? 'server' : aiSettings.get().key ? 'browser' : null;
-const editorModel = () => EDITOR_MODELS.find(m => m.id === aiSettings.get().editor) || EDITOR_MODELS.find(m => m.id === DEFAULT_EDITOR);
+// Zhorts Max comes with a paid plan. While the plan is not known yet it stays in sight: the server has the last word.
+const mayUse = m => !m?.paid || (creditsNow()?.plan || 'paid') !== 'free';
+export const zhortsModels = () => PIPELINES.filter(mayUse); // the ones this person can choose
+const editorId = () => { const id = aiSettings.get().editor; return mayUse(PIPELINES.find(m => m.id === id)) ? id : DEFAULT_EDITOR; };
+const editorModel = () => EDITOR_MODELS.find(m => m.id === editorId()) || EDITOR_MODELS.find(m => m.id === DEFAULT_EDITOR);
 export const aiName = () => claudeMode() === 'server' ? editorModel().name : 'Claude';
-export const zhortsModel = () => pipelineOf(aiSettings.get().editor); // Zhorts Lite, Pro or Max
+export const zhortsModel = () => pipelineOf(editorId()); // Zhorts Lite, Pro or Max
 export function setModel(id) { aiSettings.set({ ...aiSettings.get(), editor: id }); bus.emit('model', id); }
 let under = null; // why another model did what the chosen one should have done: 'off' (the server doesn't have it), 'credits' or 'failed'
 // the models a step goes to, in order (first choice, then fallbacks); settings may override one step for a comparison
-const route = step => { if (step.startsWith('qa')) return routeFor(aiSettings.get().editor, 'qa'); const s = aiSettings.get(), over = step === 'director' ? s.director : step === 'graphics' ? s.designer : step === 'vision' ? s.visionModel : null; return over && over !== 'off' ? [over === 'server' ? '' : over] : routeFor(s.editor, step); };
+const route = step => { if (step.startsWith('qa')) return routeFor(editorId(), 'qa'); const s = aiSettings.get(), over = step === 'director' ? s.director : step === 'graphics' ? s.designer : step === 'vision' ? s.visionModel : null; return over && over !== 'off' ? [over === 'server' ? '' : over] : routeFor(editorId(), step); };
 
 // House styles already built with a client in earlier work (offered to the AI alongside the saved kits)
 const HOUSE = {
@@ -2031,6 +2035,7 @@ export async function plan(p, text, ctx) {
     return missing.length ? { ...r, ops: placeWhole(missing, r.ops) } : r;
   };
   if (claudeMode()) {
+    if (claudeMode() === 'server' && !creditsNow()) await refreshCredits(); // the plan decides which models there are
     RUN = { id: 'run_' + Date.now().toString(36), at: Date.now(), projectId: p.id, project: p.name, request: text, editor: aiName(), steps: [] };
     const done = (r, error) => {
       const run = RUN; RUN = null; if (!run) return;
