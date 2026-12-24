@@ -213,6 +213,7 @@ export function mountVibe(root, { home, studio }) {
     leave(); busy = true;
     if (log.length) updateThumb();
     saveProjectNow(p).then(() => dropJob(p.id, job.id));
+    if (gone) return; // made while this project is open somewhere else in the app: there is nothing to show here
     renderMsgs(); renderAll(); renderSel();
     busy = false; updSend();
     if (generated) { engine.seek(0); engine.play(); }

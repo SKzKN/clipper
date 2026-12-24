@@ -258,7 +258,7 @@ export function renderVideo(engine, { scale = 1, bitrate = 12e6, onProgress, onA
   let cancel;
   const done = new Promise((resolve, reject) => {
     const p = engine.p, prevScale = engine.scale, fps = p.settings.fps;
-    engine.pause(); engine.resize(scale); engine.ensureAudio(); engine.loop = false;
+    engine.pause(); engine.resize(scale); engine.ensureAudio(); engine.unlock(); engine.loop = false;
     const stream = engine.canvas.captureStream(fps);
     engine.recordDest.stream.getAudioTracks().forEach(t => stream.addTrack(t));
     const mimeType = pickMime();
