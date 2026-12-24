@@ -9,7 +9,7 @@
 import { serverAIAvailable, transcribeAudio, transcribeEstonian, creditsNow } from './cloud.js';
 import { checkSpeech, maybeEstonian, readsEstonian } from './speech-check.js';
 import { openSound, hasSound } from './sound.js';
-import { S, mediaStore, mediaOf, commit, saveProject } from './store.js';
+import { S, mediaStore, mediaOf, commit, saveProject, clipLoad, clipsHere } from './store.js';
 import { bus } from './util.js';
 import { overSleep, online } from './awake.js';
 
@@ -61,6 +61,7 @@ export const unheard = p => p.media.filter(m => m.transcript?.status === 'error'
 // One that was heard on "Auto-detect" and may be Estonian gets the Estonian model, once.
 export function ensureTranscripts(p) {
   for (const m of p.media) {
+    if (['loading', 'failed'].includes(clipLoad(m.id)?.state)) continue; // its turn comes when it is here
     const ask = askLanguage(m);
     if (needsTranscript(m)) transcribeMedia(p, m);
     else if (ask && !m.transcript.tried && serverAIAvailable() && maybeEstonian(ask)) transcribeMedia(p, m, 'auto', false, true);
@@ -92,6 +93,7 @@ export function transcribeMedia(p, m, lang = p.settings.speechLang || 'auto', su
   live.set(m.id, st); emit(m.id);
   st.promise = (async () => {
     try {
+      await clipsHere({ media: [m] });
       const blob = await mediaStore.get(m.id);
       if (!blob) throw Object.assign(new Error('The file isn’t on this device yet.'), { code: 'missing' });
       if (blob.size > 1.5e9) throw new Error('This file is too large to transcribe in the browser (max 1.5 GB).');

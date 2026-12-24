@@ -1,5 +1,5 @@
 // Canvas compositor + playback engine. Draws any frame of the timeline, plays media/music in sync.
-import { STYLES, canvasSize, clipsOn, end, timelineDuration, mediaURL, mediaOf, roleTrack, renewMedia } from './store.js';
+import { STYLES, canvasSize, clipsOn, end, timelineDuration, mediaURL, mediaOf, roleTrack, renewMedia, clipLoad, clipsComing } from './store.js';
 import { clamp, lerp, easeInOut, easeOut, bus, PHONE } from './util.js';
 import { MusicPlayer, musicLevel } from './music.js';
 import { cover, drawGraphic, drawBlockCaption, drawGlowCaption, themeFor, fontsReady, drawProgress, paperGrid, hexOf, contrast } from './graphics.js';
@@ -566,6 +566,7 @@ export class Engine {
   // ---------- transport ----------
   play() {
     if (!this.p || this.playing) return;
+    if (clipsComing(this.p).length) return bus.emit('notyet', {}); // its clip is still on the way
     if (this.t >= this.duration() - 0.01) this.t = 0;
     this.ensureAudio(); this.updateMix();
     this.playing = true; this._last = performance.now();
@@ -787,7 +788,9 @@ export class Engine {
       const stage = STYLES[this.p.settings.style]?.kit?.stage;
       const st = STYLES[this.p.settings.style], T = st?.kit?.design ? themeFor(this.p, st) : null;
       const put = (el, w, h) => B ? drawBoardFootage(lc, W, H, B, B.T, el, tf.scale * B.punch * (m === 'push' ? 1 + 0.06 * prog : 1), c.crop) : T ? drawDesignFootage(lc, W, H, T, (x, y, bw, bh) => cover(lc, el, x, y, bw, bh, 0.42), lt) : stage ? drawStaged(lc, el, w, h, W, H, stage, c.crop, this.layer('S', 54, 96)) : drawCover(lc, el, w, h, W, H);
-      if (!mediaURL[c.mediaId]) drawOffline(lc, W, H, media?.name);
+      const way = clipLoad(c.mediaId)?.state;
+      if (way === 'loading' || way === 'failed') { const im = this.poster(media); if (im?.naturalWidth) put(im, im.naturalWidth, im.naturalHeight); else { lc.fillStyle = '#111'; lc.fillRect(0, 0, W, H); } }
+      else if (!mediaURL[c.mediaId]) drawOffline(lc, W, H, media?.name);
       else if (c.type === 'image') {
         let img = this.imgs[c.mediaId];
         if (!img) { img = this.imgs[c.mediaId] = new Image(); img.onload = () => this.draw(); img.src = mediaURL[c.mediaId]; }

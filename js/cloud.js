@@ -129,7 +129,7 @@ export async function signOut() {
   const safe = uid ? await inAccount(uid) : null; // asked before the session ends: afterwards the account can't be read
   await sb?.auth.signOut();
   session = null;
-  credits = null; emitCredits();
+  credits = null; emitCredits(); begun.clear();
   // Don't leave someone's projects behind on a shared computer: they live in the cloud. But what never reached the
   // cloud (a clip too big to upload, an edit that couldn't be saved there) stays here, so nothing is ever lost.
   // It is still hidden from anyone else who logs in on this computer, and is back when this person logs in again.
@@ -295,11 +295,51 @@ function installHooks() {
       if (error) throw error;
     },
   };
-  cloudHooks.fetchMedia = async (p, m) => {
+  cloudHooks.fetchMedia = async (p, m, onLoaded) => {
     const uid = user()?.id; if (!sb || !uid) return null;
-    const { data, error } = await sb.storage.from('media').download(mediaPath(p.owner || uid, m.id));
-    return error ? null : data;
+    return downloadMedia(mediaPath(p.owner || uid, m.id), uid, onLoaded);
   };
+}
+// A clip out of the account, in parts: it can be said how far it is, and a phone that slept or lost the connection goes on
+// where it was. → Blob, or null when the account does not have it.
+const PART = 8 * 2 ** 20, begun = new Map(); // begun: path → the parts that are here already
+async function downloadMedia(path, uid, onLoaded = () => {}) {
+  const parts = begun.get(path) || []; begun.set(path, parts);
+  const here = () => onLoaded(parts.reduce((n, b) => n + (b?.size || 0), 0));
+  const stop = (message, more) => Object.assign(new Error(message), { stop: true, ...more });
+  let link = null, whole = null, last = false;
+  const sign = async () => {
+    const { data, error } = await sb.storage.from('media').createSignedUrl(path, 3600); if (!error) return data.signedUrl;
+    throw /not.?found/i.test(`${error.message} ${error.error || ''} ${error.code || ''}`) || +error.statusCode === 404 ? stop('not in the account', { missing: true }) : error;
+  };
+  const get = async (i, signal) => {
+    if (user()?.id !== uid) throw stop('logged out');
+    const from = link ||= await sign(), r = await fetch(from, { signal, headers: { Range: `bytes=${i * PART}-${(i + 1) * PART - 1}` } });
+    if (r.status === 416) return null; // it ended with the part before
+    if (!r.ok) { if (link === from) link = null; throw new Error(`the storage answered ${r.status}`); }
+    const b = await r.blob(); if (r.status === 200) whole = b; return b;
+  };
+  const part = async i => {
+    for (let tries = 0; ; tries++) {
+      try { return await overSleep(signal => get(i, signal), 4000); } catch (e) {
+        if (e.stop || tries > 3) throw e;
+        await new Promise(r => setTimeout(r, 1000 * 2 ** tries)); await online();
+      }
+    }
+  };
+  let next = 0;
+  const one = async () => {
+    const i = next++, b = parts[i] || await part(i); if (whole) return;
+    if (b?.size && !parts[i]) { parts[i] = b; here(); }
+    if (!b || b.size < PART) last = true;
+  };
+  const lane = async () => { while (!last && !whole) await one(); };
+  try {
+    here(); await one(); await Promise.all([lane(), lane(), lane()]); // the first one alone: small clips end there
+    if (!whole && Array.from(parts).some((b, i) => i < parts.length - 1 && b?.size !== PART)) { parts.length = 0; throw new Error('a part is not complete'); }
+  } catch (e) { if (e.stop) begun.delete(path); if (e.missing) return null; throw e; }
+  begun.delete(path);
+  return whole || new Blob(parts, { type: parts[0]?.type || '' });
 }
 
 // ---------------------------------------------------------------- hand-off links (supabase/migrations/0003_handoffs.sql)

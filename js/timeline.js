@@ -1,5 +1,5 @@
 // Multi-track NLE timeline (used by Studio: Edit, Cut and Fairlight pages)
-import { S, end, carve, splitClip, makeClip, mediaOf, mediaURL, snapshotOf, pushUndo, timelineDuration, roleTrack, mediaStore, commit } from './store.js';
+import { S, end, carve, splitClip, makeClip, mediaOf, mediaURL, snapshotOf, pushUndo, timelineDuration, roleTrack, mediaStore, commit, clipLoad } from './store.js';
 import { engine } from './engine.js';
 import { clamp, esc, tc, uid, snapFrame, bus } from './util.js';
 import { MOOD_DEF } from './music.js';
@@ -105,7 +105,7 @@ export function createTimeline(host, opts = {}) {
     const th = clipThumb(c, p);
     if (th) body = `<img src="${th}" draggable="false">`;
     const offline = c.mediaId && !mediaURL[c.mediaId];
-    el.innerHTML = `<div class="cl-name">${c.speed && c.speed !== 1 ? `[${c.speed}x] ` : ''}${esc(name)}</div><div class="cl-body">${body}${offline ? '<div class="offline"></div>' : ''}</div><div class="edge l"></div><div class="edge r"></div>${c.transition && c.transition.type !== 'cut' && c.type !== 'audio' ? `<div class="tr-badge" style="width:${c.transition.duration * pps}px" title="${c.transition.type}"></div>` : ''}`;
+    el.innerHTML = `<div class="cl-name">${c.speed && c.speed !== 1 ? `[${c.speed}x] ` : ''}${esc(name)}</div><div class="cl-body">${body}${offline ? `<div class="offline${['loading', 'failed'].includes(clipLoad(c.mediaId)?.state) ? ' coming' : ''}"></div>` : ''}</div><div class="edge l"></div><div class="edge r"></div>${c.transition && c.transition.type !== 'cut' && c.type !== 'audio' ? `<div class="tr-badge" style="width:${c.transition.duration * pps}px" title="${c.transition.type}"></div>` : ''}`;
     if (c.type === 'audio' || c.type === 'music') requestAnimationFrame(() => drawWave(el, c, p));
     return el;
   }

@@ -9,6 +9,7 @@ import { mountLegal } from './legal.js';
 import { mountVibe } from './vibe.js';
 import { mountStudio } from './studio.js';
 import { toast, bus } from './util.js';
+import { notYet } from './ui.js';
 import { initCloud, cloudEnabled, user, onAuthChange, rememberAfterLogin, passwordResetPending } from './cloud.js';
 import { mountLogin } from './login.js';
 import { mountImport, mountClaim } from './handoff.js';
@@ -121,6 +122,7 @@ async function route() {
 }
 
 addEventListener('hashchange', route);
+bus.on('notyet', () => notYet());
 onWoke(() => { if (S.project && engine.p === S.project && !engine.playing) { engine.sync(); engine.draw(); } }); // the picture can be gone after a sleep
 for (const leaving of ['beforeunload', 'pagehide']) addEventListener(leaving, () => saveBeforeLeaving(S.project));
 document.addEventListener('visibilitychange', () => { if (document.hidden) saveBeforeLeaving(S.project); }); // a phone may throw a sleeping page away without another word

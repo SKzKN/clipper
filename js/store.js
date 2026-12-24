@@ -179,7 +179,7 @@ export const cloudHooks = {
   onDelete: null,       // (id, mediaIds, owner) after a local delete
   onMedia: null,        // (project, mediaId, file) after an import
   brandsFile: null,     // { read() -> list file | null, write(file) }: brand looks kept in the account
-  fetchMedia: null,     // (project, media) -> Blob | null, for clips not on this device
+  fetchMedia: null,     // (project, media, loaded => …) -> Blob | null when the account has none, for clips not on this device
 };
 
 const indexEntry = p => ({ id: p.id, name: p.name, updatedAt: p.updatedAt, aspect: p.settings.aspect, thumb: p.thumb || null, owner: p.owner || null, folder: p.folder || null });
@@ -344,25 +344,55 @@ const inMedia = (mode, fn) => overSleep(async () => {
     }
   }
 }, 4000);
+const loose = new Map(); // clips from the account that did not fit on this device: there until the page is closed
 export const mediaStore = {
   put: (id, blob) => inMedia('readwrite', st => st.put(blob, id)),
-  get: id => inMedia('readonly', st => st.get(id)).then(b => b || null, e => { console.warn('clip not read', id, e); return null; }),
-  del: id => inMedia('readwrite', st => st.delete(id)).catch(e => console.warn('clip not deleted', id, e)),
+  get: id => inMedia('readonly', st => st.get(id)).then(b => b || loose.get(id) || null, e => { console.warn('clip not read', id, e); return loose.get(id) || null; }),
+  del: id => (loose.delete(id), inMedia('readwrite', st => st.delete(id))).catch(e => console.warn('clip not deleted', id, e)),
 };
 
 // Runtime media URLs (object URLs), keyed by media id
 export const mediaURL = {};
+// Waits only for what is on this device. The rest comes from the account while the project is open already: a big clip takes its time.
 export async function hydrateMedia(p) {
   await Promise.all(p.media.map(async m => {
     if (mediaURL[m.id]) return;
-    let blob = await mediaStore.get(m.id);
-    if (!blob && cloudHooks.fetchMedia) {
-      blob = await cloudHooks.fetchMedia(p, m).catch(() => null);
-      if (blob) await mediaStore.put(m.id, blob);
-    }
-    if (blob) mediaURL[m.id] = URL.createObjectURL(blob);
+    const blob = await mediaStore.get(m.id);
+    if (blob) mediaURL[m.id] ||= URL.createObjectURL(blob); else bring(p, m);
   }));
 }
+// Clips on their way: id → { state, done, size, promise }. state: 'loading', 'failed' (it can be tried again) or 'missing'
+// (the account does not have it, or not yet). The bus says "media" at every step.
+const coming = new Map();
+export const clipLoad = id => (mediaURL[id] ? null : coming.get(id) || null);
+const late = m => ['loading', 'failed'].includes(clipLoad(m.id)?.state);
+// the clips this video cannot be played or exported without yet
+export const clipsComing = p => p.media.filter(m => late(m) && p.clips.some(c => c.mediaId === m.id));
+function bring(p, m) {
+  const uid = cloudHooks.uid(), was = coming.get(m.id); if (!cloudHooks.fetchMedia || !uid || was?.state === 'loading') return;
+  const c = { state: 'loading', done: was?.done || 0, size: m.size || 0 }, say = () => bus.emit('media', { id: m.id }); coming.set(m.id, c);
+  c.promise = (async () => {
+    try {
+      let blob = await cloudHooks.fetchMedia(p, m, done => { c.done = done; say(); });
+      const left = () => gone.has(p.id) || cloudHooks.uid() !== uid; // deleted or logged out meanwhile: nothing stays behind
+      if (left()) return void coming.delete(m.id);
+      if (!blob) c.state = 'missing';
+      else {
+        // the copy on the disk is the one to use: the one that just came in takes up memory
+        try { await mediaStore.put(m.id, blob); blob = await mediaStore.get(m.id) || blob; } catch (e) { console.warn('clip not kept on this device', e.message); loose.set(m.id, blob); }
+        if (left()) { coming.delete(m.id); return void mediaStore.del(m.id); }
+        mediaURL[m.id] ||= URL.createObjectURL(blob); coming.delete(m.id);
+      }
+    } catch (e) { console.warn('clip not loaded', e.message); c.state = 'failed'; }
+    say();
+  })();
+  say();
+}
+// Tries the clips again that did not come.
+export function bringAgain(p, states = ['failed', 'missing']) { for (const m of p.media) if (states.includes(clipLoad(m.id)?.state)) bring(p, m); }
+// Resolves when no clip of the project is on its way any more → those that could not be loaded.
+export async function clipsHere(p) { await Promise.all(p.media.map(m => coming.get(m.id)?.promise)); return p.media.filter(m => clipLoad(m.id)?.state === 'failed'); }
+for (const on of [onWoke, fn => addEventListener('online', fn)]) on(() => { if (S.project) bringAgain(S.project, ['failed']); });
 
 // A clip that no longer plays (its address can die while a phone sleeps) gets a new address from the stored file, twice at most each time.
 const renewed = {}; onWoke(() => { for (const id in renewed) delete renewed[id]; });
