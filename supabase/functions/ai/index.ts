@@ -9,6 +9,7 @@
 //   CREDIT_MARGIN       — default 30
 //   PRO_MODELS          — comma-separated: the strong models behind Zhorts Pro and Max, which may also draw a video from
 //                         scratch (task "draw"); default below. They are allowed without being in OPENROUTER_MODELS.
+//   PAID_MODELS         — comma-separated: the ones of them that need a paid plan (Zhorts Max), default claude-opus-5.6
 //   PRO_CREDIT_MARGIN   — for everything those models do, default 3
 //   PRO_MAX_OUTPUT      — their longest answer, in tokens, default 10000
 //   DRAW_MAX_OUTPUT     — the longest answer when they draw a video, default 16000 (what they think counts too)
@@ -45,6 +46,7 @@ const MAX_OUTPUT = 6000;
 // The strong models cost 20 to 100 times what the others do, so they have a margin of their own.
 const PRO_MARGIN = Number(Deno.env.get('PRO_CREDIT_MARGIN') || 3);
 const PRO_MODELS = (Deno.env.get('PRO_MODELS') || 'openai/gpt-6.2-sol,anthropic/claude-sonnet-5.6,anthropic/claude-opus-5.6').split(',').map(x => x.trim()).filter(Boolean);
+const PAID_MODELS = (Deno.env.get('PAID_MODELS') ?? 'anthropic/claude-opus-5.6').split(',').map(x => x.trim()).filter(Boolean);
 const PRO_MAX_OUTPUT = Number(Deno.env.get('PRO_MAX_OUTPUT') || 10000);
 const DRAW_MAX_OUTPUT = Number(Deno.env.get('DRAW_MAX_OUTPUT') || 16000);
 const DRAW_USUAL_OUTPUT = 9000, PRO_USUAL_OUTPUT = 2500; // tokens a drawing, and any other answer of a strong model, comes to as a rule
@@ -421,6 +423,13 @@ function serviceKey() {
   return Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
 }
 
+// deno-lint-ignore no-explicit-any
+async function onPaidPlan(admin: any, userId: string): Promise<boolean> {
+  const { data, error } = await admin.from('credit_accounts').select('plan').eq('user_id', userId).maybeSingle(); // none yet: Free
+  if (error) console.error('plan not read', error);
+  return !!data?.plan && data.plan !== 'free';
+}
+
 Deno.serve(async req => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
@@ -442,7 +451,8 @@ Deno.serve(async req => {
   if (action === 'transcribe-et') return transcribe(admin, user.id, req, ESTONIAN_ASR);
   if (action === 'abilities') { // what this server can do, for an app that may be newer or older than it
     const { error } = await admin.from('ai_requests').select('id').limit(1);
-    return json({ abilities: { draw: Deno.env.get('OPENROUTER_API_KEY') ? PRO_MODELS : [], requests: !error } });
+    const draw = Deno.env.get('OPENROUTER_API_KEY') ? PRO_MODELS : [], paid = await onPaidPlan(admin, user.id);
+    return json({ abilities: { draw: paid ? draw : draw.filter(m => !PAID_MODELS.includes(m)), requests: !error } });
   }
 
   // what they sent
@@ -456,6 +466,7 @@ Deno.serve(async req => {
   if (model && !OPENROUTER_MODELS.includes(model)) return json({ error: 'That model is not enabled on the server.' }, 400);
   if (task === 'describe' && !model) return json({ error: 'Bad request' }, 400);
   if (task === 'draw' && !(model && PRO_MODELS.includes(model))) return json({ error: 'That model does not draw.' }, 400);
+  if (model && PAID_MODELS.includes(model) && !(await onPaidPlan(admin, user.id))) return json({ error: 'Zhorts Max is part of the paid plans.', code: 'paid_plan' }, 403);
   if (typeof system !== 'string' || system.length > 30000) return json({ error: 'Bad request' }, 400);
   if (!Array.isArray(messages) || !messages.length || messages.length > 20) return json({ error: 'Bad request' }, 400);
   if (JSON.stringify(messages).length > 4_000_000) return json({ error: 'That request is too large.' }, 413);

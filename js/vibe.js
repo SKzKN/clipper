@@ -5,7 +5,7 @@ import { engine, collectHits } from './engine.js';
 import { plan, applyOps, HELP, HELP_SHORT, aiSettings, finalize, claudeMode, aiName, zhortsModel, goesBack } from './ai.js';
 import { creditsNow, onCredits, fmtCredits, user } from './cloud.js';
 import { ensureTranscripts, awaitTranscripts, txStatus, retranscribe, transcribeMedia, askLanguage, unheard, SPEECH_LANGS } from './transcribe.js';
-import { I, openSettings, exportMenu, modelMenu } from './ui.js';
+import { I, openSettings, exportMenu, modelMenu, warnOwn } from './ui.js';
 import { liveProgress } from './progress.js';
 import { tr } from './i18n.js';
 
@@ -229,7 +229,7 @@ export function mountVibe(root, { home, studio }) {
   };
   ownBtn.onclick = () => {
     p.own = { on: !p.own?.on, ...(p.own?.ways ? { ways: p.own.ways } : {}) }; saveProject(p); renderOwn(); renderSel(); input.focus();
-    if (p.own.on && claudeMode() == null) toast('Log in to have a style designed for this video.');
+    if (p.own.on && claudeMode() == null) toast('Log in to have a style designed for this video.'); else if (p.own.on && !p.own.made) warnOwn();
   };
   renderOwn();
   const comp = $('#composer', root);
@@ -598,7 +598,7 @@ export function mountVibe(root, { home, studio }) {
     tag.classList.toggle('low', !!c && Number(c.total) < 5);
   }
   $('#engine-tag', root).onclick = e => (claudeMode() === 'server' ? modelMenu(e.currentTarget, () => input.focus(), !!p.own?.on && !p.own.made) : openSettings());
-  const offCredits = onCredits(renderEngineTag), offModel = bus.on('model', () => { renderEngineTag(); renderOwn(); });
+  const offCredits = onCredits(() => { renderEngineTag(); renderOwn(); }), offModel = bus.on('model', () => { renderEngineTag(); renderOwn(); });
 
   // ---------- transcripts of the user's clips ----------
   const mmss = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
