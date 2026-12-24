@@ -1,11 +1,11 @@
 // The Lovable-style workspace: chat on the left, live video preview on the right.
 import { LOGO_SVG, esc, fmt, toast, $, bus, clamp, modal } from './util.js';
-import { S, commit, undo, redo, setClipLength, scenes, end, ASPECTS, STYLES, importFile, saveProject, saveState, snapshotOf, restoreSnapshot, mediaOf, canvasSize, saveProjectNow } from './store.js';
+import { S, commit, undo, redo, setClipLength, scenes, end, ASPECTS, STYLES, importFile, saveProject, saveState, snapshotOf, restoreSnapshot, mediaOf, canvasSize, saveProjectNow, mediaURL, clipLoad, clipsHere, bringAgain } from './store.js';
 import { engine, collectHits } from './engine.js';
 import { plan, applyOps, HELP, HELP_SHORT, aiSettings, finalize, claudeMode, aiName, zhortsModel, goesBack } from './ai.js';
 import { creditsNow, refreshCredits, onCredits, fmtCredits, user } from './cloud.js';
 import { ensureTranscripts, awaitTranscripts, txStatus, retranscribe, transcribeMedia, askLanguage, unheard, SPEECH_LANGS } from './transcribe.js';
-import { I, openSettings, exportMenu, modelMenu, warnOwn } from './ui.js';
+import { I, openSettings, exportMenu, modelMenu, warnOwn, clipLoadCard, clipsLoading } from './ui.js';
 import { liveProgress } from './progress.js';
 import { tr } from './i18n.js';
 import { keepAwake, keepJob, jobOf, dropJob, claimJob, freeJob } from './awake.js';
@@ -158,16 +158,26 @@ export function mountVibe(root, { home, studio }) {
     engine.pause();
     const t0 = performance.now();
     const ctx = { job: { id: job.id, had: job.had, back: !!back }, selected: mk ? mk.scene : back ? back.selected : selected, attachments, markup: mk, ...(pick ? { pick } : {}), ...(sent.length ? { typed, comments: sent.map((c, i) => ({ text: c.text, ...at[i], ...(c.point ? { point: c.point, targets: c.targets, img: c.img } : {}) })) } : {}) };
+    // the clips have to be here first
+    let away = [];
+    if (p.media.some(m => clipLoad(m.id))) {
+      const say = () => { const s = clipsLoading(p); live?.step('load', s ? `Loading your clip (${s.percent}%)` : ''); }, offLoad = bus.on('media', say);
+      bringAgain(p); say(); away = await clipsHere(p); offLoad();
+    }
     // let the AI hear the clips: try again where the words are missing, and wait for any transcription still running
-    const deaf = () => claudeMode() === 'server' && !goesBack(text) && unheard(p).length > 0;
+    const deaf = () => !away.length && claudeMode() === 'server' && !goesBack(text) && unheard(p).length > 0;
     if (deaf()) unheard(p).forEach(m => transcribeMedia(p, m, m.transcript.lang));
     ensureTranscripts(p);
     const listening = p.media.filter(m => txStatus(m.id)).map(m => m.id);
     if (listening.length) await awaitTranscripts(p, listening, t => live.step('listen', t));
     let res;
     // no paid edit on words that make no sense: ask for the language first, and keep the request ready to send again
-    const unclear = claudeMode() === 'server' ? p.media.find(m => askLanguage(m)) : null;
-    if (unclear) {
+    const unclear = !away.length && claudeMode() === 'server' ? p.media.find(m => askLanguage(m)) : null;
+    if (away.length) {
+      res = { ops: [], reply: `I couldn’t load “${away[0].name}” from your account, so I haven’t started and this edit cost nothing. Check your internet connection and send your request again: it’s still in the box.` };
+      if (!sent.length) { input.value = typed; autosize(); }
+      pendingAtts.push(...attachments); renderAtts();
+    } else if (unclear) {
       const g = askLanguage(unclear).guess;
       res = { ops: [], reply: `I couldn’t make out the speech in “${unclear.name}”, so I haven’t started and this edit cost nothing. Which language is it${g ? ` (it might be ${g})` : ''}? Choose it next to the clip, then send your request again: it’s still in the box.` };
       if (!sent.length) { input.value = typed; autosize(); }
@@ -382,7 +392,7 @@ export function mountVibe(root, { home, studio }) {
   const onState = pl => { playBtn.innerHTML = pl ? I.pause : I.play; $('#bigplay', root).classList.toggle('paused', !pl); };
   const offT = engine.onTime(onTime), offS = engine.onState(onState);
   playBtn.onclick = () => engine.toggle();
-  stage.onclick = e => { if (drawing || noting || e.target.closest('.gen-overlay, .draw-btn, .draw-bar, .cm-pin, .cm-pop')) return; engine.toggle(); };
+  stage.onclick = e => { if (drawing || noting || e.target.closest('.gen-overlay, .draw-btn, .draw-bar, .cm-pin, .cm-pop, .clip-load .btn')) return; engine.toggle(); };
   $('#loop', root).onclick = e => { engine.loop = !engine.loop; e.currentTarget.classList.toggle('on', engine.loop); e.currentTarget.style.color = engine.loop ? 'var(--text)' : ''; };
   const scrub = $('#scrub', root);
   scrub.onpointerdown = e => {
@@ -639,7 +649,8 @@ export function mountVibe(root, { home, studio }) {
   const mmss = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
   function renderTx() {
     const rows = p.media.filter(m => (m.type === 'video' || m.type === 'audio') && (txStatus(m.id) || (m.transcript && m.transcript.status !== 'none'))).slice(-3);
-    $('#tx', root).innerHTML = rows.map(m => {
+    const lost = p.media.filter(m => clipLoad(m.id)?.state === 'missing').slice(-3).map(m => `<div class="tx-row err"><span class="tx-ic">!</span><span class="tx-name" title="${esc(m.name)}">${esc(m.name)}</span><span class="tx-what" title="Open this project on the phone or computer you added the clip from.">This clip isn’t in your account yet</span><button class="tx-btn" data-bring>Try again</button></div>`).join('');
+    $('#tx', root).innerHTML = lost + rows.map(m => {
       const s = txStatus(m.id), t = m.transcript;
       const name = `<span class="tx-name" title="${esc(m.name)}">${esc(m.name)}</span>`;
       if (s) {
@@ -660,6 +671,7 @@ export function mountVibe(root, { home, studio }) {
     retranscribe(p, m.id, sel.value, sel.value === 'auto' && !!askLanguage(m)); renderTx();
   });
   $('#tx', root).addEventListener('click', e => {
+    if (e.target.closest('[data-bring]')) return bringAgain(p, ['missing']);
     const r = e.target.closest('[data-tx-retry]');
     if (r) { const m = mediaOf(p, r.dataset.txRetry); retranscribe(p, m.id, m.transcript?.lang || p.settings.speechLang || 'auto'); renderTx(); return; }
     const v = e.target.closest('[data-tx-view]'); if (!v) return;
@@ -668,7 +680,13 @@ export function mountVibe(root, { home, studio }) {
       <div class="tx-full">${m.transcript.segments.map(s => `<p><span>${mmss(s.start)}</span>${esc(s.text)}</p>`).join('')}</div>
       <div style="display:flex;justify-content:flex-end;margin-top:14px"><button class="btn" data-close>Close</button></div>`, { width: 560 });
   });
-  const offTx = bus.on('transcript', renderTx);
+  const offTx = bus.on('transcript', renderTx), card = clipLoadCard(p, () => stage);
+  const offMedia = bus.on('media', ({ id }) => {
+    if (!mediaOf(p, id)) return;
+    if (mediaURL[id]) { renderAll(); ensureTranscripts(p); } // it is here
+    else if (clipLoad(id)?.state === 'missing') engine.refresh();
+    if (clipLoad(id)?.state !== 'loading' || !clipLoad(id).done) renderTx();
+  });
   renderTx();
   ensureTranscripts(p);
   const SAVED = { saving: 'Saving…', saved: 'Auto-saved', failed: user() ? 'Not saved on this device' : 'Not saved' };
@@ -703,5 +721,5 @@ export function mountVibe(root, { home, studio }) {
   else if (p.chat.at(-1)?.role === 'user' && jobOf(p.id)) goOn(false);
   else setTimeout(() => input.focus(), 50);
 
-  return () => { gone = true; offT(); offS(); offChange(); offSaved(); offCredits(); offModel(); offTx(); removeEventListener('keydown', onKey); removeEventListener('resize', onResize); engine.pause(); };
+  return () => { gone = true; offT(); offS(); offChange(); offSaved(); offCredits(); offModel(); offTx(); offMedia(); card.stop(); removeEventListener('keydown', onKey); removeEventListener('resize', onResize); engine.pause(); };
 }

@@ -7,7 +7,7 @@ import { LIBRARY } from './style-library.js';
 import { serverAIAvailable, creditsNow, fmtCredits } from './cloud.js';
 import { FORMATS, exportTimeline, exportMusic, exportProjectFile, renderVideo, pickMime } from './export.js';
 import { engine } from './engine.js';
-import { S } from './store.js';
+import { S, clipLoad, clipsComing, bringAgain } from './store.js';
 
 const P = d => `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 export const I = {
@@ -158,8 +158,39 @@ export function exportMenu(anchor, { onStudio } = {}) {
   });
 }
 
+// ---------------------------------------------------------------- clips on their way from the account
+// How far they are → { name, percent, here, all (MB), failed } or null when none is on its way.
+export function clipsLoading(p) {
+  const on = p.media.map(m => ({ m, c: clipLoad(m.id) })).filter(x => ['loading', 'failed'].includes(x.c?.state)); if (!on.length) return null;
+  const sum = k => on.reduce((n, x) => n + x.c[k], 0), done = sum('done'), all = Math.max(done, sum('size')), mb = n => Math.round(n / 1e6);
+  return { name: on[0].m.name, count: on.length, percent: all ? Math.min(99, Math.floor(done / all * 100)) : 0, here: mb(done), all: mb(all), failed: !on.some(x => x.c.state === 'loading') };
+}
+// Over the preview until they are here. host() → the element it stands in, which can change. → { draw, stop }
+export function clipLoadCard(p, host) {
+  const el = document.createElement('div'); el.className = 'clip-load';
+  el.innerHTML = '<b></b><div class="progress"><div></div></div><small></small><button class="btn sm" type="button">Try again</button>';
+  const [title, bar, small, again] = el.children;
+  const draw = () => {
+    const s = clipsLoading(p); if (!s) return el.remove();
+    const at = host(); if (at && el.parentNode !== at) at.append(el);
+    el.classList.toggle('failed', s.failed);
+    title.textContent = s.failed ? 'Your clip hasn’t loaded' : s.count > 1 ? `Loading ${s.count} clips` : 'Loading your clip';
+    small.textContent = s.failed ? 'Check your internet connection.' : `${s.percent}% · ${s.here} of ${s.all} MB`;
+    bar.firstChild.style.width = s.percent + '%';
+  };
+  again.onclick = e => { e.stopPropagation(); bringAgain(p, ['failed']); };
+  const off = bus.on('media', draw); draw();
+  return { draw, stop() { off(); el.remove(); } };
+}
+// Playing and exporting have to wait for them. → true when there is something to wait for
+export function notYet(p = S.project) {
+  if (!p || !clipsComing(p).length) return false;
+  const s = clipsLoading(p); toast(s.failed ? 'Your clip hasn’t loaded. Check your internet connection and press “Try again”.' : `Your clip is still loading (${s.percent}%).`, s.failed ? 'error' : undefined); return true;
+}
+
 export function renderDialog({ scale = 1, bitrate = 12e6, name } = {}) {
   const p = S.project;
+  if (notYet(p)) return;
   if (engine.duration() <= 0) return toast('Nothing to render yet', 'error');
   let job;
   const close = modal(`

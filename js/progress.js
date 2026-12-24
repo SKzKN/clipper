@@ -5,6 +5,7 @@ import { I } from './ui.js';
 
 const STEPS = {
   read: ['Reading your request', 'Read your request'],
+  load: ['Loading your clip', 'Loaded your clip'],
   listen: ['Listening to your clips', 'Listened to your clips'],
   watch: ['Watching your clips', 'Watched your clips'],
   find: ['Looking for the best moments', 'Found the best moments'],

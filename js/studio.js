@@ -1,11 +1,11 @@
 // Zhorts Studio — the advanced, Resolve-style editor (Media · Cut · Edit · Fusion · Color · Fairlight · Deliver)
 import { LOGO_SVG, esc, tc, toast, $, $$, bus, clamp, snapFrame, uid, download, slug } from './util.js';
-import { S, commit, undo, redo, pushUndo, setClipLength, snapshotOf, end, clipsOn, timelineDuration, importFile, saveProject, mediaOf, mediaURL, makeClip, carve, splitClip, roleTrack, canvasSize, STYLES, adoptStyle, LOOKS, MOODS, TRANSITIONS, CAPTION_STYLES, ASPECTS, mediaStore } from './store.js';
+import { S, commit, undo, redo, pushUndo, setClipLength, snapshotOf, end, clipsOn, timelineDuration, importFile, saveProject, mediaOf, mediaURL, makeClip, carve, splitClip, roleTrack, canvasSize, STYLES, adoptStyle, LOOKS, MOODS, TRANSITIONS, CAPTION_STYLES, ASPECTS, mediaStore, clipLoad, clipsHere, bringAgain } from './store.js';
 import { engine, transformAt } from './engine.js';
 import { isDrawn, drawnWords, reword } from './drawn.js';
 import { openCaptionGallery } from './caption-ui.js';
 import { createTimeline, TL, dropItem } from './timeline.js';
-import { I, openSettings, exportMenu, dropdown } from './ui.js';
+import { I, openSettings, exportMenu, dropdown, clipLoadCard, notYet } from './ui.js';
 import { finalize, syncCaptions, syncMusic, plan, applyOps } from './ai.js';
 import { ensureTranscripts } from './transcribe.js';
 import { stepLabel } from './progress.js';
@@ -92,7 +92,7 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
   function poolHTML() {
     if (!p.media.length) return `<div class="drop-hint">Drop video, photos or audio here<br>or <a href="#" data-a="import" style="color:#e8643c">import media</a></div>`;
     return `<div class="pool">${p.media.map(m => `<div class="mi ${poolSel === m.id ? 'sel' : ''}" draggable="true" data-mid="${m.id}" title="${esc(m.name)}">
-      <div class="th" style="${m.thumb ? `background-image:url(${m.thumb})` : ''}">${m.thumb ? '' : m.type === 'audio' ? '♪' : '▶'}<span class="badge">${m.type === 'image' ? 'IMG' : tc(m.duration, fps()).slice(3)}</span>${mediaURL[m.id] ? '' : '<span class="badge" style="left:3px;right:auto;background:#a22">OFFLINE</span>'}</div>
+      <div class="th" style="${m.thumb ? `background-image:url(${m.thumb})` : ''}">${m.thumb ? '' : m.type === 'audio' ? '♪' : '▶'}<span class="badge">${m.type === 'image' ? 'IMG' : tc(m.duration, fps()).slice(3)}</span>${mediaURL[m.id] ? '' : ['loading', 'failed'].includes(clipLoad(m.id)?.state) ? '<span class="badge" style="left:3px;right:auto">LOADING</span>' : '<span class="badge" style="left:3px;right:auto;background:#a22">OFFLINE</span>'}</div>
       <div class="nm">${esc(m.name)}</div></div>`).join('')}</div>`;
   }
   function fxHTML() {
@@ -337,7 +337,7 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
     const show = () => {
       $('#m-pool', el).innerHTML = poolHTML() + (p.media.length ? '<div class="drop-hint">Drop more files here</div>' : '');
       const m = mediaOf(p, poolSel);
-      $('#m-view', el).innerHTML = !m ? '<span style="color:#666">Select a clip to preview</span>' : !mediaURL[m.id] ? '<span style="color:#c55">Media offline</span>' : m.type === 'image' ? `<img src="${mediaURL[m.id]}">` : m.type === 'audio' ? `<audio controls src="${mediaURL[m.id]}"></audio>` : `<video controls src="${mediaURL[m.id]}"></video>`;
+      $('#m-view', el).innerHTML = !m ? '<span style="color:#666">Select a clip to preview</span>' : !mediaURL[m.id] ? (['loading', 'failed'].includes(clipLoad(m.id)?.state) ? '<span style="color:#888">Loading…</span>' : '<span style="color:#c55">Media offline</span>') : m.type === 'image' ? `<img src="${mediaURL[m.id]}">` : m.type === 'audio' ? `<audio controls src="${mediaURL[m.id]}"></audio>` : `<video controls src="${mediaURL[m.id]}"></video>`;
       $('#m-name', el).textContent = m ? ' — ' + m.name : '';
       const used = m ? p.clips.filter(c => c.mediaId === m.id).length : 0;
       $('#m-meta', el).innerHTML = m ? [['File name', m.name], ['Type', m.type], ['Duration', tc(m.duration, fps())], ['Resolution', m.width ? `${m.width} × ${m.height}` : '—'], ['Audio', m.hasAudio ? 'Yes' : 'No'], ['Size', (m.size / 1048576).toFixed(1) + ' MB'], ['Used in timeline', used + ' clip(s)']].map(([a, b]) => `<tr><td>${a}</td><td>${esc(b)}</td></tr>`).join('') : '';
@@ -486,6 +486,7 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
       if (d?.dataset.d === 'add') { const pre = PRESETS.find(x => x[0] === preset); queue.push({ name: $('#d-name', el).value || slug(p.name), scale: +$('#d-res', el).value, bitrate: +$('#d-q', el).value, status: 'Queued', progress: 0, label: `${pre[1]} · ${$('#d-res', el).selectedOptions[0].text} · ${$('#d-q', el).selectedOptions[0].text}` }); drawQueue(); }
       if (d?.dataset.d === 'renderall') {
         const jobs = queue.filter(j => j.status === 'Queued'); if (!jobs.length) return toast('Add a job to the render queue first', 'error');
+        if (notYet(p)) return;
         for (const j of jobs) {
           j.status = 'Rendering';
           const r = renderVideo(engine, { scale: j.scale, bitrate: j.bitrate, onProgress: f => { j.progress = f; drawQueue(); } });
@@ -515,7 +516,7 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
     built[k] ||= BUILDERS[k]();
     root.querySelectorAll('.st-page').forEach(el => el.classList.toggle('on', el.dataset.page === k));
     root.querySelectorAll('[data-pg]').forEach(b => b.classList.toggle('on', b.dataset.pg === k));
-    if (built[k].slot) engine.attach(built[k].slot);
+    if (built[k].slot) { engine.attach(built[k].slot); card.draw(); }
     built[k].refresh();
     updTransport();
     history.replaceState(null, '', `#/studio/${p.id}/${k}`);
@@ -533,6 +534,11 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
   ensureTranscripts(p);
   cleanup.push(bus.on('change', () => { engine.refresh(); for (const k in built) if (k === page) built[k].refresh(); updTransport(); }));
   cleanup.push(bus.on('select', () => built[page]?.select()));
+  const card = clipLoadCard(p, () => engine.canvas.parentNode); cleanup.push(() => card.stop());
+  cleanup.push(bus.on('media', ({ id }) => {
+    if (!mediaOf(p, id) || clipLoad(id)?.state === 'loading') return;
+    engine.refresh(); built[page]?.refresh(); if (mediaURL[id]) ensureTranscripts(p);
+  }));
 
   const editPoints = () => [...new Set(p.clips.flatMap(c => [c.start, end(c)]))].sort((a, b) => a - b);
   function act(a) {
@@ -648,7 +654,12 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
     p.chat.push({ role: 'user', text, time: Date.now() }); aiRender();
     let res;
     const off = bus.on('ai', e => { const t = e.state === 'start' && stepLabel(e.step); if (t && t !== aiLabel) { aiLabel = t; aiRender(); } });
-    try { res = await plan(p, text, { selected: aiCtx() }); } catch (err) { res = { ops: [], reply: 'Something went wrong: ' + err.message }; }
+    try {
+      if (p.media.some(m => clipLoad(m.id))) { aiLabel = stepLabel('load'); aiRender(); bringAgain(p); }
+      const away = await clipsHere(p);
+      if (away.length) { aiIn.value = text; res = { ops: [], reply: `I couldn’t load “${away[0].name}” from your account, so I haven’t started and this edit cost nothing. Check your internet connection and send your request again: it’s still in the box.` }; }
+      else res = await plan(p, text, { selected: aiCtx() });
+    } catch (err) { res = { ops: [], reply: 'Something went wrong: ' + err.message }; }
     off();
     let log = [];
     if (res.ops.length === 1 && res.ops[0].op === 'undo') { const l = undo(); log = l ? [`Reverted: ${l}`] : []; res.reply ||= l ? 'Undone.' : 'Nothing to undo.'; }

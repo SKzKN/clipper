@@ -130,6 +130,15 @@ select.chip option { background: #1c1c1e; color: #eee; }
 .stage .bigplay { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
 .stage .bigplay div { width: 64px; height: 64px; border-radius: 50%; background: rgba(255,255,255,.92); color: #111; display: grid; place-items: center; opacity: 0; transition: opacity .2s; }
 .stage:hover .bigplay.paused div { opacity: 1; }
+/* a clip on its way from the account (clipLoadCard in js/ui.js) */
+.clip-load { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 3; width: min(260px, calc(100% - 32px)); display: grid; gap: 8px; justify-items: center; padding: 14px 16px; border-radius: 14px; background: rgba(18,18,20,.88); border: 1px solid var(--line2); font-size: 13px; text-align: center; pointer-events: none; }
+.clip-load b { font-weight: 600; }
+.clip-load .progress { width: 100%; height: 5px; }
+.clip-load small { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.clip-load .btn, .clip-load.failed .progress { display: none; }
+.clip-load.failed .btn { display: inline-flex; pointer-events: auto; }
+.stage:has(.clip-load) .bigplay { display: none; }
+.viewer .vscreen:has(.clip-load) { position: relative; }
 .stage .gen-overlay { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(10,10,12,.72); backdrop-filter: blur(14px); flex-direction: column; gap: 14px; font-size: 14px; color: #ddd; }
 .stage.generating .gen-overlay { display: flex; }
 .transport { display: flex; align-items: center; gap: 10px; padding: 0 4px; }
@@ -278,6 +287,7 @@ select.chip option { background: #1c1c1e; color: #eee; }
 .clip .edge:hover { background: rgba(255,200,0,.35); }
 .clip .tr-badge { position: absolute; left: 0; top: 0; bottom: 0; background: linear-gradient(to right, rgba(255,255,255,.35), transparent); pointer-events: none; z-index: 1; border-right: 1px dashed rgba(255,255,255,.4); }
 .clip .offline { position: absolute; inset: 0; background: repeating-linear-gradient(45deg, #7a1d1d 0 6px, #5a1212 6px 12px); opacity: .85; }
+.clip .offline.coming { background: repeating-linear-gradient(45deg, #3a3a3f 0 6px, #2b2b2f 6px 12px); opacity: .6; }
 .blade-mode .clip { cursor: crosshair; }
 .tl-playhead { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--s-acc); z-index: 6; pointer-events: none; }
 .tl-playhead::before { content: ""; position: absolute; top: 0; left: -6px; border: 6px solid transparent; border-top: 9px solid var(--s-acc); }
