@@ -1,6 +1,7 @@
 // Project model, persistence (IndexedDB, for projects and media), undo/redo
 import { uid, bus, snapFrame, toast } from './util.js';
 import * as disk from './project-db.js';
+import { overSleep, onWoke, dropJob } from './awake.js';
 import { normalizeKit, kitStyle, loadFonts } from './graphics.js';
 import { CAPTION_THEMES } from './captions.js';
 import { LIBRARY } from './style-library.js';
@@ -305,6 +306,7 @@ export async function deleteProject(id, { local = false, keep = null } = {}) {
   gone.add(id); dropEntry(id);
   const p = await reading;
   unsaved.delete(id); failed.delete(id); localStorage.removeItem(PKEY(id));
+  dropJob(id); p?.media.forEach(m => localStorage.removeItem('zhorts.heard.' + m.id)); // unfinished work (js/awake.js, js/transcribe.js)
   p?.media.forEach(m => { if (!keep?.has(m.id)) mediaStore.del(m.id); });
   if (!local) cloudHooks.onDelete?.(id, p?.media.map(m => m.id) || [], p?.owner || owner);
   try { await disk.remove(id); } catch (e) { console.warn('project not removed', id, e); }
@@ -312,19 +314,39 @@ export async function deleteProject(id, { local = false, keep = null } = {}) {
 }
 
 // ---------- IndexedDB media blobs ----------
-let dbp;
+let dbp = null;
 function db() {
-  return (dbp ||= new Promise((res, rej) => {
+  if (dbp) return dbp;
+  const mine = dbp = new Promise((res, rej) => {
     const r = indexedDB.open('zhorts', 1);
     r.onupgradeneeded = () => r.result.createObjectStore('media');
-    r.onsuccess = () => res(r.result);
+    r.onsuccess = () => { r.result.onclose = () => { if (dbp === mine) dbp = null; }; res(r.result); };
     r.onerror = () => rej(r.error);
-  }));
+  });
+  return mine;
 }
+// A phone drops the connection while the page sleeps, and nothing works on it any more: then it is opened again, once.
+const inMedia = (mode, fn) => overSleep(async () => {
+  for (let again = false; ; again = true) {
+    const mine = db();
+    try {
+      const d = await mine;
+      return await new Promise((res, rej) => {
+        const tx = d.transaction('media', mode), r = fn(tx.objectStore('media'));
+        tx.oncomplete = () => res(r.result);
+        tx.onabort = () => rej(tx.error || new Error('The clip could not be stored on this device.')); // abort, not error: a full disk only aborts
+      });
+    } catch (e) {
+      if (dbp === mine) dbp = null;
+      if (again || e?.name === 'QuotaExceededError') throw e;
+      mine.then(d => d.close(), () => {});
+    }
+  }
+}, 4000);
 export const mediaStore = {
-  async put(id, blob) { const d = await db(); return new Promise((res, rej) => { const tx = d.transaction('media', 'readwrite'); tx.objectStore('media').put(blob, id); tx.oncomplete = res; tx.onabort = () => rej(tx.error || new Error('The clip could not be stored on this device.')); }); }, // abort, not error: a full disk only aborts
-  async get(id) { const d = await db(); return new Promise(res => { const r = d.transaction('media').objectStore('media').get(id); r.onsuccess = () => res(r.result || null); r.onerror = () => res(null); }); },
-  async del(id) { const d = await db(); d.transaction('media', 'readwrite').objectStore('media').delete(id); },
+  put: (id, blob) => inMedia('readwrite', st => st.put(blob, id)),
+  get: id => inMedia('readonly', st => st.get(id)).then(b => b || null, e => { console.warn('clip not read', id, e); return null; }),
+  del: id => inMedia('readwrite', st => st.delete(id)).catch(e => console.warn('clip not deleted', id, e)),
 };
 
 // Runtime media URLs (object URLs), keyed by media id
@@ -339,6 +361,15 @@ export async function hydrateMedia(p) {
     }
     if (blob) mediaURL[m.id] = URL.createObjectURL(blob);
   }));
+}
+
+// A clip that no longer plays (its address can die while a phone sleeps) gets a new address from the stored file, twice at most each time.
+const renewed = {}; onWoke(() => { for (const id in renewed) delete renewed[id]; });
+export async function renewMedia(id) {
+  if ((renewed[id] = (renewed[id] || 0) + 1) > 2) return false;
+  const old = mediaURL[id], blob = await mediaStore.get(id); if (!blob || mediaURL[id] !== old) return false;
+  mediaURL[id] = URL.createObjectURL(blob); if (old) URL.revokeObjectURL(old);
+  return true;
 }
 
 export async function importFile(p, file) {

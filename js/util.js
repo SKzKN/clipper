@@ -1,5 +1,19 @@
 // Small shared helpers
 export const uid = (p = 'id') => p + '_' + Math.random().toString(36).slice(2, 9);
+// A number (UUID) that is always the same for the same text; undefined where the browser cannot make one
+export async function numberFor(text) {
+  if (!globalThis.crypto?.subtle) return undefined;
+  const h = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))].map(x => x.toString(16).padStart(2, '0')).join('');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-5${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+// Chance for what the AI is asked. Started from a seed, it falls the same way again, so work that is taken up later asks the same questions.
+let roll = Math.random;
+export const chance = () => roll();
+export function seedChance(seed) {
+  if (!seed) { roll = Math.random; return; }
+  let a = 2166136261; for (const c of seed) a = Math.imul(a ^ c.charCodeAt(0), 16777619);
+  roll = () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
 export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 export const lerp = (a, b, t) => a + (b - a) * t;
 export const easeInOut = t => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);

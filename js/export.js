@@ -4,6 +4,7 @@ import { drawnReady } from './drawn.js';
 import { canvasSize, clipsOn, end, timelineDuration, mediaOf, roleTrack } from './store.js';
 import { slug, download, tc } from './util.js';
 import { renderMusicWav } from './music.js';
+import { keepAwake, onWoke } from './awake.js';
 
 const x = s => String(s ?? '').replace(/[<>&"']/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[c]));
 const plain = s => String(s || '').replace(/\*/g, '');
@@ -252,7 +253,8 @@ async function appleLabel(blob) {
   for (let i = 0; i + 4 <= n; i++) if (b[i] === 97 && b[i + 1] === 118 && b[i + 2] === 99 && b[i + 3] === 51) { b[i + 3] = 49; hit = true; }
   return hit ? new Blob([b, blob.slice(n)], { type: blob.type }) : blob;
 }
-export function renderVideo(engine, { scale = 1, bitrate = 12e6, onProgress } = {}) {
+// Records the video while it plays, so a phone that sleeps in the middle leaves a hole in it: then it is recorded again from the start (onAgain).
+export function renderVideo(engine, { scale = 1, bitrate = 12e6, onProgress, onAgain } = {}) {
   let cancel;
   const done = new Promise((resolve, reject) => {
     const p = engine.p, prevScale = engine.scale, fps = p.settings.fps;
@@ -260,29 +262,34 @@ export function renderVideo(engine, { scale = 1, bitrate = 12e6, onProgress } = 
     const stream = engine.canvas.captureStream(fps);
     engine.recordDest.stream.getAudioTracks().forEach(t => stream.addTrack(t));
     const mimeType = pickMime();
-    const rec = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: bitrate, audioBitsPerSecond: 192000 });
-    const chunks = []; let cancelled = false;
-    rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+    let rec, chunks, cancelled = false, run = 0; const release = keepAwake();
     const off = engine.onTime(t => onProgress?.(t / Math.max(0.01, engine.duration())));
-    const finish = ok => { off(); engine.onEnded = null; engine.resize(prevScale); engine.draw(); if (!ok) reject(new Error('cancelled')); };
-    rec.onstop = async () => { finish(true); resolve({ blob: await appleLabel(new Blob(chunks, { type: mimeType.split(';')[0] })), ext: mimeType.includes('mp4') ? 'mp4' : 'webm' }); };
-    cancel = () => { cancelled = true; engine.pause(); rec.onstop = null; try { rec.stop(); } catch {} finish(false); };
-    engine.seek(0);
+    const finish = ok => { off(); offWoke(); release(); engine.onEnded = null; engine.resize(prevScale); engine.draw(); if (!ok) reject(new Error('cancelled')); };
+    const stopped = async () => { finish(true); resolve({ blob: await appleLabel(new Blob(chunks, { type: mimeType.split(';')[0] })), ext: mimeType.includes('mp4') ? 'mp4' : 'webm' }); };
+    const drop = () => { engine.onEnded = null; engine.pause(); rec.onstop = rec.ondataavailable = null; try { rec.stop(); } catch {} };
+    cancel = () => { if (cancelled) return; cancelled = true; drop(); finish(false); };
+    const offWoke = onWoke(() => { drop(); onAgain?.(); start(); });
     // start only once the opening shot is decoded and parked on its frame, so the file never opens on black
-    const t0 = performance.now(); let faces = false; themeFonts(p.settings.captions?.style).then(() => { faces = true; }); // and with the subtitle's own fonts
+    let t0 = 0, faces = false; themeFonts(p.settings.captions?.style).then(() => { faces = true; }); // and with the subtitle's own fonts
     const ready = () => faces && drawnReady(engine.p.clips, 0) && engine.p.clips.every(c => {
       if (c.disabled || c.start > 0.01 || (c.type !== 'video' && !(c.type === 'graphic' && c.mediaId))) return true;
       const el = engine.els[c.id]?.el; return !el || el.tagName !== 'VIDEO' || (el.readyState >= 2 && !el.seeking);
     });
-    const begin = () => {
-      if (cancelled) return;
-      if (performance.now() - t0 < 400 || (!ready() && performance.now() - t0 < 6000)) return setTimeout(begin, 50);
+    const begin = me => {
+      if (cancelled || me !== run) return;
+      if (performance.now() - t0 < 400 || (!ready() && performance.now() - t0 < 6000)) return setTimeout(begin, 50, me);
       engine.draw();
       rec.start(250);
       engine.onEnded = () => setTimeout(() => rec.state !== 'inactive' && rec.stop(), 150);
       engine.play();
     };
-    begin();
+    function start() {
+      const parts = chunks = [];
+      rec = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: bitrate, audioBitsPerSecond: 192000 });
+      rec.ondataavailable = e => e.data.size && parts.push(e.data); rec.onstop = stopped;
+      engine.ensureAudio(); engine.seek(0); t0 = performance.now(); begin(++run);
+    }
+    start();
   });
   return { done, cancel: () => cancel?.() };
 }

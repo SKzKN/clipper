@@ -1,5 +1,5 @@
 // Canvas compositor + playback engine. Draws any frame of the timeline, plays media/music in sync.
-import { STYLES, canvasSize, clipsOn, end, timelineDuration, mediaURL, mediaOf, roleTrack } from './store.js';
+import { STYLES, canvasSize, clipsOn, end, timelineDuration, mediaURL, mediaOf, roleTrack, renewMedia } from './store.js';
 import { clamp, lerp, easeInOut, easeOut, bus } from './util.js';
 import { MusicPlayer, musicLevel } from './music.js';
 import { cover, drawGraphic, drawBlockCaption, drawGlowCaption, themeFor, fontsReady, drawProgress, paperGrid, hexOf, contrast } from './graphics.js';
@@ -405,7 +405,7 @@ export class Engine {
 
   // ---------- audio ----------
   ensureAudio() {
-    if (this.ac) { if (this.ac.state === 'suspended') this.ac.resume(); return this.ac; }
+    if (this.ac) { if (!['running', 'closed'].includes(this.ac.state)) this.ac.resume().catch(() => {}); return this.ac; } // an iPhone says “interrupted” after a call or a sleep
     const ac = (this.ac = new (window.AudioContext || window.webkitAudioContext)());
     this.master = ac.createGain();
     this.masterAnalyser = ac.createAnalyser(); this.masterAnalyser.fftSize = 1024;
@@ -448,10 +448,17 @@ export class Engine {
     const el = document.createElement(isAudio ? 'audio' : 'video');
     el.preload = 'auto'; el.playsInline = true; el.src = url;
     if (!isAudio) { el.muted = true; el.addEventListener('seeked', () => !this.playing && this.draw()); el.addEventListener('loadeddata', () => this.draw()); }
+    el.addEventListener('error', () => this.renew(c.mediaId, el));
     const rec = { el };
     if (isAudio && this.ac) this.route(c, rec);
     this.els[c.id] = rec;
     return rec;
+  }
+  // A clip that stopped playing because its address died: the players of it are made again with a new one.
+  async renew(id, el) {
+    if (!Object.values(this.els).some(r => r.el === el) || !await renewMedia(id) || !this.p) return;
+    for (const c of this.p.clips) if (c.mediaId === id && this.els[c.id]) { this.els[c.id].el.pause(); delete this.els[c.id]; }
+    delete this.imgs[id]; this.sync(); this.draw();
   }
   route(c, rec) {
     if (rec.g || !this.ac) return;

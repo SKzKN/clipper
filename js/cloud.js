@@ -3,7 +3,8 @@
 // also pushed to the `projects` table and imported clips to the private `media` bucket.
 import { SUPABASE_URL, SUPABASE_ANON_KEY, BILLING } from './config.js';
 import { S, cloudHooks, allLocalProjects, loadProject, putLocalProject, saveProjectNow, flushProject, saveState, deleteProject, mediaStore } from './store.js';
-import { toast } from './util.js';
+import { toast, numberFor } from './util.js';
+import { overSleep, onWoke, online } from './awake.js';
 import { lang } from './i18n.js';
 
 export const cloudEnabled = !!(SUPABASE_URL && SUPABASE_ANON_KEY);
@@ -64,7 +65,7 @@ export async function initCloud() {
   try {
     const { createClient } = await loadSupabase();
     // PKCE puts the login code in ?code= (not the #hash), so it doesn't clash with the hash router.
-    sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { flowType: 'pkce', detectSessionInUrl: true, persistSession: true, storageKey: 'zhorts.auth' } });
+    sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { flowType: 'pkce', detectSessionInUrl: true, persistSession: true, storageKey: 'zhorts.auth' }, global: { fetch: cutOnWake } });
     const params = new URLSearchParams(location.search);
     const urlError = params.get('error_description') || params.get('error');
     const cameBack = params.has('code');
@@ -218,18 +219,36 @@ function push(p) {
   pending[p.id] = p;
   pushTimers[p.id] = setTimeout(() => upload(p, uid), 1200);
 }
-async function upload(p, uid) {
+async function upload(p, uid, tries = 0) {
   delete pending[p.id];
-  const { error } = await sb.from('projects').upsert({ id: p.id, user_id: uid, name: p.name, data: p, thumb: p.thumb || null, updated_at: new Date(p.updatedAt || Date.now()).toISOString() });
+  const { error, status } = await sb.from('projects').upsert({ id: p.id, user_id: uid, name: p.name, data: p, thumb: p.thumb || null, updated_at: new Date(p.updatedAt || Date.now()).toISOString() });
+  if (error && !status && tries < 3) { // no answer at all: cut off by a sleep or a bad connection
+    await new Promise(r => setTimeout(r, 1500 * 2 ** tries)); await online();
+    if (pending[p.id] || deleted.has(p.id) || user()?.id !== uid) return; // a newer copy is on its way
+    return upload(p, uid, tries + 1);
+  }
   if (error) syncError('save', error, saveState(p) === 'failed' ? 'Your last changes aren’t saved: this browser is out of storage and your account couldn’t be reached. Keep this tab open and export the project file.'
     : 'Couldn’t save to your account just now. Your changes are saved on this device.');
 }
 
 const BRANDS_FILE = 'brands.json';
 const mediaPath = (owner, id) => `${owner}/${id}`;
+// Logging in and saving: a connection that did not survive the sleep of a phone is cut, or everything after it would wait for ever.
+function cutOnWake(url, o = {}) {
+  if (!/\/(auth|rest)\/v1\//.test(String(url?.url || url))) return fetch(url, o);
+  const c = new AbortController(), cut = () => c.abort(); let timer = 0;
+  if (o.signal?.aborted) cut(); else o.signal?.addEventListener('abort', cut);
+  const off = onWoke(() => { timer = setTimeout(cut, 6000); });
+  return fetch(url, { ...o, signal: c.signal }).finally(() => { off(); clearTimeout(timer); });
+}
 async function uploadMedia(p, id, file) {
   const uid = user()?.id; if (!sb || !uid) return;
-  const { error } = await sb.storage.from('media').upload(mediaPath(uid, id), file, { upsert: true, contentType: file.type || 'application/octet-stream' });
+  let error;
+  for (let tries = 0; tries < 4; tries++) { // a phone that sleeps cuts the upload off
+    if (tries) { await new Promise(r => setTimeout(r, 2000 * tries)); await online(); }
+    ({ error } = await sb.storage.from('media').upload(mediaPath(uid, id), file, { upsert: true, contentType: file.type || 'application/octet-stream' }));
+    if (!error || error.status || error.statusCode) break;
+  }
   if (error) {
     const big = /size|large|exceed/i.test(error.message || '');
     toast(big ? `“${file.name}” is too big for cloud storage, so it's kept on this device only.` : `Couldn't upload “${file.name}”; it's kept on this device.`, 'error', 5000);
@@ -359,16 +378,36 @@ export function abilities() {
   if (!serverAIAvailable()) return Promise.resolve({});
   return able ||= sb.functions.invoke('ai', { body: {}, headers: { 'x-zhorts-action': 'abilities' } }).then(({ data, error }) => { if (error && !error.context?.status) able = null; return data?.abilities || {}; }, () => { able = null; return {}; });
 }
-// Every request has a number of its own. When the connection is lost on the way, the same request is sent once more: a server
-// that knows the number gives back the answer it has already made, and charges for it once.
-export async function invokeAI(body) {
-  const options = { body: { ...body, wait: true, request: crypto.randomUUID?.() } };
-  try { return await callAI(options); }
-  catch (e) { if (!e.lost || !options.body.request || !(await abilities()).requests) throw e; await new Promise(r => setTimeout(r, 1500)); return callAI(options); }
+// Every request has a number of its own. When the connection is lost on the way, or the phone slept, the same request is sent
+// again: a server that knows the number gives back the answer it has already made, and charges for it once.
+export async function invokeAI(body, number = crypto.randomUUID?.()) {
+  let request = number, anew = false; keeps();
+  for (let lost = 0, hidden = 0; ;) {
+    const ask = signal => callAI({ body: { ...body, wait: true, request }, signal });
+    try { return await (request && kept !== false ? overSleep(ask) : ask()); }
+    catch (e) {
+      if (e.lost && request && lost < 8 && hidden < 40) {
+        await online();
+        if (await keeps()) { if (document.hidden) hidden++; else lost++; await new Promise(r => setTimeout(r, 1000 * Math.min(1 + lost, 5))); continue; }
+      } else if (!anew && request && e.message === GONE) { anew = true; request = await numberFor(request + ' again'); continue; }
+      if (e.lost && kept !== false) e.gaveUp = true; // no use in asking another model
+      throw e;
+    }
+  }
+}
+const GONE = 'The connection was lost. Try again.'; // the server's word for: whoever worked on this request is gone
+// Does the server keep its answers? null until it has said so.
+let kept = null;
+async function keeps() {
+  for (let tries = 0; kept === null && tries < 6; tries++) {
+    if (tries) { await new Promise(r => setTimeout(r, 1500)); await online(); }
+    const a = await abilities(); if (able) kept = !!a.requests;
+  }
+  return kept;
 }
 // One speech segment (16 kHz mono WAV, ≤ 2 min) → { text, duration_ms, credits }
-export const transcribeAudio = wav => callAI({ body: wav, headers: { 'x-zhorts-action': 'transcribe', 'Content-Type': 'audio/wav' } });
+export const transcribeAudio = (wav, signal) => callAI({ signal, body: wav, headers: { 'x-zhorts-action': 'transcribe', 'Content-Type': 'audio/wav' } });
 // Up to 2 min of Estonian speech → { words: [[start, end, text], …], credits }.
 // code 'not_ready': no Estonian server behind the function (a function from before this answers "Bad request"); 'warming': try again.
-export const transcribeEstonian = wav => callAI({ body: wav, headers: { 'x-zhorts-action': 'transcribe-et', 'Content-Type': 'audio/wav' } })
+export const transcribeEstonian = (wav, signal) => callAI({ signal, body: wav, headers: { 'x-zhorts-action': 'transcribe-et', 'Content-Type': 'audio/wav' } })
   .catch(e => { if (e.message === 'Bad request') e.code = 'not_ready'; throw e; });

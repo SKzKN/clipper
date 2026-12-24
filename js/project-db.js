@@ -24,6 +24,10 @@ export function open() {
 // Runs fn(index, data) in one transaction; resolves with fn's result once it is really on disk.
 // While the database is open the transaction starts at once, so calls take effect in the order they are made.
 async function run(mode, fn) {
+  try { return await once(mode, fn); }
+  catch (e) { if (!['UnknownError', 'InvalidStateError'].includes(e?.name)) throw e; db = null; return once(mode, fn); } // lost while the phone slept
+}
+async function once(mode, fn) {
   let t;
   try { t = (db || await open()).transaction(['index', 'data'], mode); }
   catch (e) {
