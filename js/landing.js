@@ -1,12 +1,12 @@
 // Landing page: hero prompt box, your projects, community templates
-import { esc, timeAgo, toast, $ } from './util.js';
+import { esc, timeAgo, toast, $, bus } from './util.js';
 import { newProject, saveProjectNow, listProjects, importFile, ASPECTS, STYLES, useBrand } from './store.js';
-import { I, openSettings } from './ui.js';
+import { I, openSettings, modelMenu } from './ui.js';
 import { LIBRARY, libraryKit } from './style-library.js';
 import { Engine } from './engine.js';
 import { loadFonts } from './graphics.js';
 import { tr, lang } from './i18n.js';
-import { localPlan, applyOps } from './ai.js';
+import { localPlan, applyOps, claudeMode, aiName, zhortsModel } from './ai.js';
 import { headerHTML, bindHeader, footerHTML, bindAspect, isLoggedIn, IMPORT_IC, ytBoxHTML, bindYtBox, youtubeId, YT_LINK, faqHTML } from './marketing.js';
 import { brandPillHTML, bindBrandPill, pickedBrand } from './brand-ui.js';
 import { PICK_STYLE } from './gallery.js';
@@ -112,8 +112,9 @@ ${signedIn ? '' : '<div class="z-glow" aria-hidden="true"></div>'}
           <div class="z-box-actions">
             <button class="zround" type="button" title="Attach clips, photos or audio" aria-label="Attach clips, photos or audio" data-attach>${I.plus}</button>
             <label class="zsel"><i class="ar" aria-hidden="true"></i><select id="aspect" aria-label="Aspect ratio">${Object.entries(ASPECTS).map(([k, a]) => `<option value="${k}">${k} ${a.label.split(' ')[0]}</option>`).join('')}</select></label>
-            <label class="zsel"><select id="style" aria-label="Style"><option value="">Auto style</option>${Object.entries(STYLES).some(([, s]) => s.kit && !s.kit.library && !s.kit.brand) ? `<optgroup label="Client styles">${Object.entries(STYLES).filter(([, s]) => s.kit && !s.kit.library && !s.kit.brand).map(([k, s]) => `<option value="${k}">${s.name}</option>`).join('')}</optgroup>` : ''}<optgroup label="Style library">${LIBRARY.map(k => `<option value="${k.id}">${k.name}</option>`).join('')}</optgroup></select></label>
-            <button class="zsel own-btn" type="button" id="own" aria-pressed="false" title="Design a new style just for this video, from what is said in it. This uses some extra credits.">${I.sparkle}<span>Own style</span></button>
+            <label class="zsel"><select id="style" aria-label="Style"><option value="">Auto style</option>${Object.entries(STYLES).some(([, s]) => s.kit && !s.kit.library && !s.kit.brand && s.kit.way !== 'drawn') ? `<optgroup label="Client styles">${Object.entries(STYLES).filter(([, s]) => s.kit && !s.kit.library && !s.kit.brand && s.kit.way !== 'drawn').map(([k, s]) => `<option value="${k}">${s.name}</option>`).join('')}</optgroup>` : ''}<optgroup label="Style library">${LIBRARY.map(k => `<option value="${k.id}">${k.name}</option>`).join('')}</optgroup></select></label>
+            <button class="zsel own-btn" type="button" id="own" aria-pressed="false">${I.sparkle}<span>Own style</span></button>
+            ${signedIn && claudeMode() === 'server' ? `<button class="zsel model-btn" type="button" id="model" aria-label="Model"><span></span>${I.chev}</button>` : ''}
             ${brandPillHTML()}
             <button class="zsend" type="button" id="go" disabled title="Create" aria-label="Create">${I.up}</button>
           </div>
@@ -164,6 +165,8 @@ ${signedIn ? '' : '<div class="z-glow" aria-hidden="true"></div>'}
   $('#file', root).onchange = e => { addFiles(e.target.files); e.target.value = ''; };
   // a style designed for this one video (ownStyle in js/ai.js) instead of one from the list
   const ownBtn = $('#own', root), styleSel = $('#style', root);
+  const modelBtn = $('#model', root), renderModel = () => { if (modelBtn) modelBtn.firstElementChild.textContent = aiName(); ownBtn.title = `Have this video drawn from scratch, from what is said in it. Takes about ${zhortsModel().per10} credits for every 10 seconds.`; };
+  if (modelBtn) modelBtn.onclick = () => modelMenu(modelBtn, () => ta.focus(), ownBtn.getAttribute('aria-pressed') === 'true'); renderModel(); const offModel = bus.on('model', renderModel);
   const setOwn = on => { ownBtn.classList.toggle('on', on); ownBtn.setAttribute('aria-pressed', on); if (on) { styleSel.value = ''; if (picked) pick(null); } };
   ownBtn.onclick = () => { setOwn(ownBtn.getAttribute('aria-pressed') !== 'true'); ta.focus(); };
   styleSel.addEventListener('change', () => { if (styleSel.value) setOwn(false); });
@@ -210,7 +213,7 @@ ${signedIn ? '' : '<div class="z-glow" aria-hidden="true"></div>'}
   const look = libraryKit(sessionStorage.getItem(PICK_STYLE)); sessionStorage.removeItem(PICK_STYLE);
   if (look) { $('#style', root).value = look.id; ta.placeholder = `What should your ${look.name} video be about? Or attach your clips with +`; }
   const offBrand = bindBrandPill(root);
-  if (!signedIn) { const offDemo = bindBeforeAfter(root); return () => { offBrand?.(); offDemo(); }; }
+  if (!signedIn) { const offDemo = bindBeforeAfter(root); return () => { offBrand?.(); offModel(); offDemo(); }; }
 
   // projects: a slim strip when there are none, cards like the templates otherwise
   const mine = $('#projects', root);

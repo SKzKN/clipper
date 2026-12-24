@@ -5,7 +5,7 @@ import { CONTACT_EMAIL, BILLING } from './config.js';
 import { headerHTML, footerHTML, bindHeader } from './marketing.js';
 import { legalPages, lang } from './i18n.js';
 
-const UPDATED = '22 December 2026';
+const UPDATED = '23 December 2026';
 // In another language the whole page comes from its dictionary (js/lang/et.js): change it there too.
 const translated = page => {
   const L = legalPages(); if (!L) return null;
@@ -25,7 +25,7 @@ const PRIVACY = () => `
     <li><b>Your account.</b> Your email address and a password. The password is stored only as a hash by our login provider; we never see it.</li>
     <li><b>Your projects.</b> Project names, scripts, captions, edit history and settings, so you can open them on any device.</li>
     <li><b>Your media.</b> Video, photo and audio files you add to a project are uploaded to private storage that only your account can read. Files over 1 GB stay on your device only.</li>
-    <li><b>AI usage.</b> For each AI request we record when it happened, which model handled it, how many tokens or seconds it used, what it cost and how many credits it took. We use this to bill credits and to spot problems.</li>
+    <li><b>AI usage.</b> For each AI request we record when it happened, which model handled it, how many tokens or seconds it used, what it cost and how many credits it took. We use this to bill credits and to spot problems. The answer itself is kept for about a day, so that a lost connection doesn't cost you twice.</li>
     <li><b>In your browser.</b> Projects and media are also kept in your browser's local storage and IndexedDB so the editor is fast and works offline. If you add your own Claude API key, it is stored only in your browser.</li>
   </ul>
   <p>We don't use advertising or analytics trackers, and we don't sell your data.</p>
@@ -35,8 +35,8 @@ const PRIVACY = () => `
     <li><b>Supabase</b> hosts accounts, the project database, media storage and the server that runs AI requests.</li>
     <li><b>DeepSeek</b> receives the text of an AI edit (your prompt, scripts, captions and project details) and, for transcription, short audio segments from your clips.</li>
     <li><b>RunPod</b> runs our Estonian speech server. It receives the speech from your clips when you choose Estonian as the spoken language.</li>
-    <li><b>OpenRouter</b> passes some AI steps to other model providers (such as OpenAI, Alibaba Qwen, Google and Meta), depending on the model chosen. For the step that looks at your footage, a few still frames from your clips are sent.</li>
-    <li><b>Anthropic</b> receives your project details only if you add your own Claude API key, and then directly from your browser.</li>
+    <li><b>OpenRouter</b> passes some AI steps to other model providers (such as OpenAI, Anthropic, Alibaba Qwen, Google and Meta), depending on the model chosen. For the steps that look at your footage, a few still frames from your clips are sent.</li>
+    <li><b>Anthropic</b> also receives your project details directly from your browser if you add your own Claude API key.</li>
     ${BILLING ? `<li><b>Stripe</b> and its company <b>Link</b> sell our paid plans and process the payments. They receive your email address and the payment and billing details you enter at checkout. We see your plan and payment status, never your card number.</li>
     ` : ''}<li><b>Google Fonts</b> serves the site's fonts, and <b>YouTube</b> provides a video's title and thumbnail when you paste a YouTube link. Both see your IP address when your browser loads them.</li>
   </ul>

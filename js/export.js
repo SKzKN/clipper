@@ -1,5 +1,6 @@
 // Timeline interchange (DaVinci Resolve FCPXML, Premiere Pro XML, CMX3600 EDL, OpenTimelineIO) + video render
 import { themeFonts } from './captions.js';
+import { drawnReady } from './drawn.js';
 import { canvasSize, clipsOn, end, timelineDuration, mediaOf, roleTrack } from './store.js';
 import { slug, download, tc } from './util.js';
 import { renderMusicWav } from './music.js';
@@ -269,7 +270,7 @@ export function renderVideo(engine, { scale = 1, bitrate = 12e6, onProgress } = 
     engine.seek(0);
     // start only once the opening shot is decoded and parked on its frame, so the file never opens on black
     const t0 = performance.now(); let faces = false; themeFonts(p.settings.captions?.style).then(() => { faces = true; }); // and with the subtitle's own fonts
-    const ready = () => faces && engine.p.clips.every(c => {
+    const ready = () => faces && drawnReady(engine.p.clips, 0) && engine.p.clips.every(c => {
       if (c.disabled || c.start > 0.01 || (c.type !== 'video' && !(c.type === 'graphic' && c.mediaId))) return true;
       const el = engine.els[c.id]?.el; return !el || el.tagName !== 'VIDEO' || (el.readyState >= 2 && !el.seeking);
     });

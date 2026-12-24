@@ -345,12 +345,27 @@ async function callAI(options) {
     try { j = await error.context?.json?.(); if (j?.error) msg = j.error; } catch {}
     if (j?.credits?.balance) setBalance(j.credits.balance);
     else if (j?.code === 'no_credits') refreshCredits();
-    throw Object.assign(new Error(msg), { code: j?.code });
+    throw Object.assign(new Error(msg), { code: j?.code, credits: j?.credits, lost: !error.context?.status });
   }
+  // a long answer is sent as it is made, so the server says only at the end that something went wrong
+  if (data?.error) { if (data.credits?.balance) setBalance(data.credits.balance); else if (data.code === 'no_credits') refreshCredits(); throw Object.assign(new Error(data.error), { code: data.code, credits: data.credits }); }
   setBalance(data?.credits?.balance);
   return data;
 }
-export const invokeAI = body => callAI({ body });
+// What the server behind the app can do → { draw: [models that may draw], requests: true }. One from before this question
+// answers "Bad request" (nothing is charged) and can do none of it.
+let able = null;
+export function abilities() {
+  if (!serverAIAvailable()) return Promise.resolve({});
+  return able ||= sb.functions.invoke('ai', { body: {}, headers: { 'x-zhorts-action': 'abilities' } }).then(({ data, error }) => { if (error && !error.context?.status) able = null; return data?.abilities || {}; }, () => { able = null; return {}; });
+}
+// Every request has a number of its own. When the connection is lost on the way, the same request is sent once more: a server
+// that knows the number gives back the answer it has already made, and charges for it once.
+export async function invokeAI(body) {
+  const options = { body: { ...body, wait: true, request: crypto.randomUUID?.() } };
+  try { return await callAI(options); }
+  catch (e) { if (!e.lost || !options.body.request || !(await abilities()).requests) throw e; await new Promise(r => setTimeout(r, 1500)); return callAI(options); }
+}
 // One speech segment (16 kHz mono WAV, ≤ 2 min) → { text, duration_ms, credits }
 export const transcribeAudio = wav => callAI({ body: wav, headers: { 'x-zhorts-action': 'transcribe', 'Content-Type': 'audio/wav' } });
 // Up to 2 min of Estonian speech → { words: [[start, end, text], …], credits }.
