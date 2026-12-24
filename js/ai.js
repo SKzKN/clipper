@@ -8,7 +8,7 @@ import { EDITOR_MODELS, DEFAULT_EDITOR, routeFor, pipelineOf, STRONG, DRAW_MOST,
 import { canvasSize, STYLES, LOOKS, MOODS, TRANSITIONS, CAPTION_STYLES, ASPECTS, makeClip, scenes, mainTrack, roleTrack, reflowMain, setClipLength, splitClip, end, timelineDuration, clipsOn, mediaOf, mediaURL, listKits, kitById, saveKit, registerKit, adoptStyle } from './store.js';
 import { LIBRARY, libraryKit, fromLibrary } from './style-library.js';
 import { transformAt } from './engine.js';
-import { clamp, snapFrame, uid, bus } from './util.js';
+import { clamp, snapFrame, uid, bus, numberFor, chance, seedChance } from './util.js';
 import { brandKit, brandForAI, keepBrand } from './brand.js';
 import { normalizeDraw, pictureOf, ICON_NAMES } from './infographic.js';
 import { GRAPHIC_KINDS, FONTS, normalizeKit, markWords, GLOW, drawGraphic, kitTheme, loadFonts } from './graphics.js';
@@ -927,7 +927,7 @@ export function applyOps(p, ops, ctx = {}) {
             const { card, paper, ...rest } = v; void card; void paper; // the layout of a look is not up for a tweak
             next[part] = { ...cur[part], ...rest };
           }
-          const k = normalizeKit({ ...next, id: 'kit_' + Math.random().toString(36).slice(2, 10) });
+          const k = normalizeKit({ ...next, id: 'kit_' + chance().toString(36).slice(2, 10) });
           const said = [];
           for (const part of STYLE_PARTS) for (const key of Object.keys(k[part] || {}))
             if (!(part === 'stage' && key === 'tint') && JSON.stringify(k[part][key]) !== JSON.stringify(cur[part]?.[key])) said.push(`${PART_WORDS[part + '.' + key] || part + ' ' + key} → ${k[part][key]}`);
@@ -1159,14 +1159,23 @@ export const listRuns = () => { try { return JSON.parse(localStorage.getItem(RUN
 function saveRun(run) {
   try { const all = listRuns().filter(r => r.id !== run.id); all.unshift(run); localStorage.setItem(RUNS_KEY, JSON.stringify(all.slice(0, 150))); } catch (e) { console.warn('run log not saved', e.message); }
 }
+// The same question in the same piece of work has the same number (pictures don't count: they never come out quite the same).
+// So when the work is taken up again later, the server hands over the answers it has already made, and nothing is paid twice.
+async function requestNumber(body) {
+  if (!RUN?.job) return undefined;
+  const key = JSON.stringify(body, (k, v) => (typeof v === 'string' && v.length > 2000 && !/\s/.test(v) ? '' : v)), n = RUN.asked.get(key) || 0; RUN.asked.set(key, n + 1);
+  return numberFor(`${RUN.job} ${n} ${key}`);
+}
 async function aiStep(step, body, note) {
   const t0 = performance.now(), rec = { step, asked: body.model || 'server default' };
+  if (RUN?.gone) throw RUN.gone;
   try {
-    const r = await invokeAI(body);
+    const r = await invokeAI(body, await requestNumber(body));
     Object.assign(rec, { ok: true, model: r.model, provider: r.provider, secs: +((performance.now() - t0) / 1000).toFixed(1), credits: r.credits?.charged || 0, out: note ? note(r) : undefined });
     RUN?.steps.push(rec); return r;
   } catch (e) {
     Object.assign(rec, { ok: false, secs: +((performance.now() - t0) / 1000).toFixed(1), credits: e.credits?.charged || 0, error: e.message });
+    if (RUN?.job && e.gaveUp) RUN.gone = e; // no connection: the steps that can be done without must not be left out for that
     RUN?.steps.push(rec); throw e;
   }
 }
@@ -1184,7 +1193,7 @@ async function viaRoute(step, body, note, good, models = route(step)) {
     try { last = await aiStep(step, b, note); last.asked = models[i]; if (err && STRONG.includes(models[0])) under ||= 'failed'; err = null; if (!good || good(last)) return last; stepNote(step, 'nothing usable' + (i < models.length - 1 ? ', trying the next model' : '')); }
     catch (e) {
       err = e; const cheaper = e.code === 'no_credits' && STRONG.includes(models[i]) ? models.findIndex((m, k) => k > i && !STRONG.includes(m)) : -1;
-      if (cheaper > 0) { under = 'credits'; i = cheaper - 1; } else if (/credit|sign in|limit/i.test(e.message)) throw e;
+      if (cheaper > 0) { under = 'credits'; i = cheaper - 1; } else if (e.gaveUp || /credit|sign in|limit/i.test(e.message)) throw e;
     }
   }
   if (!last && err) throw err;
@@ -1409,7 +1418,7 @@ const spokenLang = p => { const langs = [...new Set(p.media.filter(m => m.transc
 // when that cannot be done now: an older server, not enough credits (ctx.own.poor says so), a long video. keep: draw a video
 // that was drawn before once more, for another cut, in the same look.
 const DREW = 'zhorts.drew'; // in this browser: what was drawn lately, so the next video looks like nothing before
-const drewLately = () => { try { return JSON.parse(localStorage.getItem(DREW)) || {}; } catch { return {}; } };
+const drewLately = () => { try { const d = JSON.parse(localStorage.getItem(DREW)) || {}; return d.job && d.job === RUN?.job ? { had: d.before } : d; } catch { return {}; } }; // not what this same work drew before it was cut off
 const drawSpent = () => spentOn('draw') + spentOn('draw_look');
 const askToDraw = async (system, content, good, step, models) => {
   const r = await routed(step, { system, messages: [{ role: 'user', content }], effort: 'medium', task: 'draw' }, x => (x.ops || []).map(o => o.op).join(', ') || 'nothing', good, models);
@@ -1421,11 +1430,13 @@ async function whoDraws() {
   const can = (await abilities()).draw || [], m = zhortsModel(); if (can.length && !can.includes(m.draws[0].id)) under ||= 'failed';
   return { designers: m.draws.filter(d => can.includes(d.id)).map(d => ({ ...d, looks: m.looks })), needs: (parts, once) => Math.ceil((parts * (once ? m.per10 / (1 + m.looks) : m.per10) * 1.25 + 10) / 5) * 5 };
 }
+// The credits there are. Work that is taken up again has already paid for a part, so what there was when it began counts.
+const purse = async () => { const now = (creditsNow() || await refreshCredits())?.total; return now == null ? now : Math.max(now, RUN?.had || 0); };
 async function drawStory(p, ops, text, ctx, keep = null) {
   if (claudeMode() !== 'server' || aiSettings.get().draw === false) return null;
   const { designers, needs } = await whoDraws(); if (!designers.length) return null;
   const q = cutCopy(p, ops), words = heardWords(q), secs = mainEnd(q); if (words.length < 6 || secs < 6 || secs > DRAW_MOST) return null;
-  const D = await import('./designer.js'), need = needs(D.partsOf(words, secs).length), have = (creditsNow() || await refreshCredits())?.total;
+  const D = await import('./designer.js'), need = needs(D.partsOf(words, secs).length), have = await purse();
   if (have != null && have < need) { if (ctx.own) ctx.own.poor = { need, have: Math.floor(have) }; return null; }
   const { brandText } = (await import('./look-ai.js')).PROMPTS, before = p.clips.filter(isDrawn).sort((a, b) => a.start - b.start)[0]?.graphic.draw, lately = drewLately(), size = canvasSize(q);
   const r = await D.drawVideo({
@@ -1434,7 +1445,7 @@ async function drawStory(p, ops, text, ctx, keep = null) {
     had: keep ? [] : lately.had || [], keep: keep && before ? { name: kitOf(p)?.name || '', code: before.code } : null, ask: askToDraw, shotsOf: (times, w, h) => shotsOf(q, times, w, h), sheetOf, note: stepNote,
   });
   if (p.brand && !keep) r.kit.brand = p.brand.id;
-  if (!keep) try { localStorage.setItem(DREW, JSON.stringify({ had: [`${r.plan.name}: ${r.plan.about}`.slice(0, 160), ...(lately.had || [])].slice(0, 5) })); } catch {}
+  if (!keep) try { localStorage.setItem(DREW, JSON.stringify({ had: [`${r.plan.name}: ${r.plan.about}`.slice(0, 160), ...(lately.had || [])].slice(0, 5), ...(RUN?.job ? { job: RUN.job, before: lately.had || [] } : {}) })); } catch {}
   if (RUN) RUN.direction = { idea: r.plan.about, way: 'drawn', beats: (r.plan.parts || []).map(x => ({ insight: x?.picture })), by: [...new Set(r.items.map(x => designers.find(d => d.id === x.draw.by)?.name))].join(', ') };
   if (r.items.some(x => x.draw.by !== designers[0].id)) under ||= 'failed';
   return { op: { op: 'graphics', story: true, drawn: r.plan.name || 'Drawn from scratch', items: r.items, face: r.face }, kit: r.kit, say: r.say, missing: r.missing };
@@ -1443,7 +1454,7 @@ async function drawStory(p, ops, text, ctx, keep = null) {
 async function redraw(p, ops, text) {
   const asked = ops.filter(o => o.op === 'redraw'), rest = ops.filter(o => o.op !== 'redraw'), all = p.clips.filter(isDrawn).sort((a, b) => a.start - b.start); if (!asked.length || !all.length) return { ops: rest };
   const wishes = new Map(); for (const o of asked) { const a = +o.from, b = +o.to, near = o.from != null && isFinite(a) ? all.filter(c => c.start < (o.to != null && b > a ? b : a + 0.1) && end(c) > a) : all; for (const c of near) wishes.set(c, [...(wishes.get(c) || []), String(o.ask || text).slice(0, 600) + (near.length < all.length && o.from != null ? ` (at ${Math.max(0, a - c.start).toFixed(1)}${o.to != null && b > a ? ` to ${Math.max(0, b - c.start).toFixed(1)}` : ''} s of this part)` : '')]); }
-  const { designers, needs } = await whoDraws(), able = designers.map(d => d.id), need = needs(wishes.size, true), have = (creditsNow() || await refreshCredits())?.total;
+  const { designers, needs } = await whoDraws(), able = designers.map(d => d.id), need = needs(wishes.size, true), have = await purse();
   if (!able.length || !wishes.size) return { ops: rest, failed: true }; if (have != null && have < need) return { ops: rest, failed: true, poor: { need, have: Math.floor(have) } };
   const D = await import('./designer.js'), before = drawSpent(), theme = kitTheme(kitOf(p) || normalizeKit(BARE)), done = await Promise.all([...wishes].map(([c, w]) => D.changeDrawing([c], [...new Set([...w, `In the client's own words: ${text}`])].join('\n'), { ask: askToDraw, theme, language: spokenLang(p), shotsOf: (times, a, b) => shotsOf(p, times, a, b), sheetOf, models: able }).catch(e => { console.warn('changing a drawing failed', e.message); return { changed: [], say: '' }; })));
   const items = done.flatMap(d => d.changed).map(([id, draw]) => ({ id, draw }));
@@ -1457,7 +1468,7 @@ export async function tellStory(p, ops, text, ctx, keep = null) {
   const story = await S.findIdea({ words, secs, sheet: sheetOf(shots.map(s => ({ canvas: s.canvas, label: `${s.t.toFixed(1)} s` })), fw, Math.ceil(n / (ar.w > ar.h ? 3 : 2))), request: [ctx.short?.request, ctx.short ? `a short called “${ctx.short.title}”` : text].filter(Boolean).join(' / '), language,
     seen: p.media.map(m => m.vision?.text).filter(Boolean).join(' ').slice(0, 600), palette: [...new Set(p.media.flatMap(m => m.palette || []))].slice(0, 6), brand: p.brand || null, brandText: p.brand ? brandText(p.brand) : '', shape: ar.w / ar.h, used: usedWays(p), had: keep ? [] : [kitOf(p), ...listKits()].filter(k => k?.way).slice(0, 5).map(k => `${k.name} (ground ${k.colors.bg}, accent ${k.colors.accent})`), keep });
   const { faceBox } = await import('./face.js'); story.face = faceBox(shots.map(s => s.canvas), story.face); // measured, not guessed
-  story.flip = Math.random() < 0.5; if (p.brand && !keep) story.kit.brand = p.brand.id; stepNote('story', `${S.WAYS[story.way].name}: ${story.moments.length} moments. ${story.about}`.slice(0, 200));
+  story.flip = chance() < 0.5; if (p.brand && !keep) story.kit.brand = p.brand.id; stepNote('story', `${S.WAYS[story.way].name}: ${story.moments.length} moments. ${story.about}`.slice(0, 200));
   const ms = S.timeMoments(story, words, secs); if (!ms.length) throw new Error('No moment could be placed.');
   // while the scenes are being written: pictures of each moment, to find the face in it and to see the scene on
   const W = 540, H = Math.round(W * ar.h / ar.w), looks = ms.map(m => { const len = m.end - m.t; return [0.1, Math.min(len, 60) * 0.5, len * 0.75, len - 0.45].map(t => m.t + Math.max(0, t)); });
@@ -1858,7 +1869,7 @@ async function ownStyle(p, text, ctx) {
       seen: p.media.map(m => m.vision?.text).filter(Boolean).join(' ').slice(0, 600), palette: [...new Set(p.media.flatMap(m => m.palette || []))].slice(0, 6),
       had: [kitOf(p), ...listKits()].filter(k => k?.design).slice(0, 6).map(k => `${k.name}${k.mood ? ` (${k.mood})` : ''}`),
     });
-    d.kit.id = 'own_' + Math.random().toString(36).slice(2, 9); if (p.brand) d.kit.brand = p.brand.id;
+    d.kit.id = 'own_' + chance().toString(36).slice(2, 9); if (p.brand) d.kit.brand = p.brand.id;
     registerKit(d.kit);
     return { ...d, charged: RUN ? spentOn('looks') - before : d.charged };
   } catch (e) { console.warn('designing a style failed', e.message); return { failed: e.message, code: e.code, kept: !!p.own.made, charged: RUN ? spentOn('looks') - before : 0 }; }
@@ -2036,9 +2047,9 @@ export async function plan(p, text, ctx) {
   };
   if (claudeMode()) {
     if (claudeMode() === 'server' && !creditsNow()) await refreshCredits(); // the plan decides which models there are
-    RUN = { id: 'run_' + Date.now().toString(36), at: Date.now(), projectId: p.id, project: p.name, request: text, editor: aiName(), steps: [] };
+    RUN = { id: 'run_' + Date.now().toString(36), at: Date.now(), projectId: p.id, project: p.name, request: text, editor: aiName(), steps: [], ...(ctx.job ? { job: ctx.job.id, had: ctx.job.back ? ctx.job.had : 0, asked: new Map() } : {}) }; seedChance(ctx.job?.id);
     const done = (r, error) => {
-      const run = RUN; RUN = null; if (!run) return;
+      const run = RUN; RUN = null; seedChance(); if (!run) return; delete run.asked; delete run.had; delete run.gone;
       const cut = r?.ops?.find(o => o.op === 'clip_ranges'), gfx = r?.ops?.find(o => o.op === 'graphics'), style = r?.ops?.find(o => o.op === 'design_style' || o.op === 'use_style');
       Object.assign(run, {
         secs: +run.steps.reduce((n, s) => n + (s.secs || 0), 0).toFixed(1), credits: +run.steps.reduce((n, s) => n + (s.credits || 0), 0).toFixed(4),
@@ -2054,7 +2065,7 @@ export async function plan(p, text, ctx) {
     try {
       const offer = await chooseShort(p, text, ctx); if (!offer) own = wantsOwnStyle(p, text) && tells(p, text) && claudeMode() === 'server' ? { story: true, kit: normalizeKit(BARE), charged: 0 } : await ownStyle(p, text, ctx);
       if (own?.story) registerKit(own.kit);
-      const r = offer || wear(await claudePlan(own?.kit ? dressed(p, own.kit) : p, text, own?.kit ? { ...ctx, own } : ctx), own); r.engine = 'claude'; r.engineName = aiName();
+      const r = offer || wear(await claudePlan(own?.kit ? dressed(p, own.kit) : p, text, own?.kit ? { ...ctx, own } : ctx), own); if (RUN?.gone) throw RUN.gone; r.engine = 'claude'; r.engineName = aiName();
       if (under) { // it is said when another model than the chosen one did the design
         const lite = pipelineOf().name; if (under === 'off') r.engineName = lite;
         r.warning = [r.warning, under === 'off' ? `${aiName()} isn’t available right now, so ${lite} made this.` : under === 'failed' ? `${aiName()} had trouble this time, so another model did part of the design.` : `There weren’t enough credits for ${aiName()}, so ${lite} did part of the design.`].filter(Boolean).join('\n');
@@ -2063,6 +2074,7 @@ export async function plan(p, text, ctx) {
     catch (e) {
       done(null, e.message);
       console.warn(e);
+      if (e.gaveUp && ctx.job) throw e; // no connection: it is taken up again later, not made by something else
       const r = local(); r.ops = keepBrand(p, r.ops); r.engine = 'local';
       if (own?.kit && !own.story) wear(r, own);
       r.warning = e.code === 'no_credits' ? `${e.message} Used the built-in engine instead.` : `${aiName()} request failed (${e.message}) — used the built-in engine instead.`;

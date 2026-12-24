@@ -14,6 +14,7 @@ import { mountLogin } from './login.js';
 import { mountImport, mountClaim } from './handoff.js';
 import { mountDashboard } from './dashboard.js';
 import { langReady } from './i18n.js';
+import { onWoke } from './awake.js';
 
 const app = document.getElementById('app');
 let dispose = null, current = 0, shown = null;
@@ -120,7 +121,9 @@ async function route() {
 }
 
 addEventListener('hashchange', route);
+onWoke(() => { if (S.project && engine.p === S.project && !engine.playing) { engine.sync(); engine.draw(); } }); // the picture can be gone after a sleep
 for (const leaving of ['beforeunload', 'pagehide']) addEventListener(leaving, () => saveBeforeLeaving(S.project));
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveBeforeLeaving(S.project); }); // a phone may throw a sleeping page away without another word
 // Signing in or out changes the header, the project list and who may open an editor.
 onAuthChange(u => {
   const h = location.hash.replace(/^#/, '') || '/';

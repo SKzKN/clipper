@@ -11,6 +11,7 @@ import { checkSpeech, maybeEstonian, readsEstonian } from './speech-check.js';
 import { openSound, hasSound } from './sound.js';
 import { S, mediaStore, mediaOf, commit, saveProject } from './store.js';
 import { bus } from './util.js';
+import { overSleep, online } from './awake.js';
 
 export const SPEECH_LANGS = {
   auto: 'Auto-detect', en: 'English', et: 'Estonian', fi: 'Finnish', ru: 'Russian', lv: 'Latvian', lt: 'Lithuanian',
@@ -94,9 +95,9 @@ export function transcribeMedia(p, m, lang = p.settings.speechLang || 'auto', su
       const blob = await mediaStore.get(m.id);
       if (!blob) throw Object.assign(new Error('The file isn’t on this device yet.'), { code: 'missing' });
       if (blob.size > 1.5e9) throw new Error('This file is too large to transcribe in the browser (max 1.5 GB).');
-      const audio = await decode16k(blob);
+      const audio = await overSleep(() => decode16k(blob), 45000);
       m.speech ||= voicedRuns(audio); // the cut needs it later: reading a long clip twice takes time and memory
-      const segs = speechSegments(audio), seconds = segs.reduce((n, s) => n + s.end - s.start, 0);
+      const heard = heardBefore(m.id, lang), segs = speechSegments(audio), seconds = segs.reduce((n, s) => n + s.end - s.start, 0);
       st.engine = engineFor(lang, seconds);
       st.phase = 'transcribe'; st.total = segs.length; emit(m.id);
       let out = [], tried = false;
@@ -106,7 +107,7 @@ export function transcribeMedia(p, m, lang = p.settings.speechLang || 'auto', su
         const before = { engine: st.engine, charged: st.charged || 0 }, et = [];
         Object.assign(st, { engine: 'taltech', charged: 0, done: 0 });
         const good = texts => { if (readsEstonian(texts)) lang = 'et'; else tried = true; return lang === 'et'; };
-        const ok = await estonian(audio, segs, et, st, m.id, good).catch(e => { if (lang === 'et') throw e; console.warn('could not try Estonian', e.message); return false; });
+        const ok = await estonian(audio, segs, et, st, m.id, heardBefore(m.id, 'et'), good).catch(e => { if (lang === 'et') throw e; console.warn('could not try Estonian', e.message); return false; });
         st.charged += before.charged;
         if (ok) out = et; else { st.engine = before.engine; st.full = false; }
         return ok;
@@ -116,8 +117,8 @@ export function transcribeMedia(p, m, lang = p.settings.speechLang || 'auto', su
       } else if (st.engine === 'deepseek') {
         let charged = 0;
         const hear = async s => {
-          const r = await patient(() => transcribeAudio(wav16(audio.subarray(Math.floor(s.start * SR), Math.ceil(s.end * SR)))));
-          charged += r.credits?.charged || 0;
+          const was = heard.get(s.start, s.end), r = was != null ? { text: was } : await patient(signal => transcribeAudio(wav16(audio.subarray(Math.floor(s.start * SR), Math.ceil(s.end * SR))), signal));
+          charged += r.credits?.charged || 0; heard.set(s.start, s.end, r.text || '');
           if (r.text?.trim()) out.push({ start: s.start, end: s.end, text: r.text.trim() });
           st.done++; st.charged = charged; emit(m.id);
         };
@@ -132,7 +133,7 @@ export function transcribeMedia(p, m, lang = p.settings.speechLang || 'auto', su
           apply(p, m.id, t);
           return t;
         }
-      } else if (st.engine === 'taltech' && await estonian(audio, segs, out, st, m.id)) { /* done */ }
+      } else if (st.engine === 'taltech' && await estonian(audio, segs, out, st, m.id, heardBefore(m.id, 'et'))) { /* done */ }
       else {
         const full = st.engine === 'taltech' && st.full; // no free machine for the Estonian model
         st.engine = 'whisper'; st.phase = 'transcribe'; st.done = 0; emit(m.id);
@@ -160,7 +161,15 @@ export function transcribeMedia(p, m, lang = p.settings.speechLang || 'auto', su
   })();
   return st.promise;
 }
+// What was already heard of a clip, kept until all of it is: a page thrown away halfway does not pay for it twice.
+const HEARD = id => 'zhorts.heard.' + id;
+function heardBefore(id, lang) {
+  let all = {}; try { all = JSON.parse(localStorage.getItem(HEARD(id))) || {}; } catch { /* nothing yet */ }
+  const mine = (all[lang] ||= {}), key = (a, b) => `${a.toFixed(2)}-${b.toFixed(2)}`;
+  return { get: (a, b) => mine[key(a, b)], set(a, b, v) { mine[key(a, b)] = v; try { localStorage.setItem(HEARD(id), JSON.stringify(all)); } catch { /* full: it is heard again */ } } };
+}
 function apply(p, id, t) {
+  if (t.status !== 'error') localStorage.removeItem(HEARD(id));
   const m = mediaOf(p, id); if (!m) return;
   m.transcript = t;
   // captions are rebuilt from the transcript (silent: not an undo step of its own)
@@ -223,13 +232,13 @@ export function unpackWords(pack, words) {
 // → false when our server isn't set up or has no free machine, so the browser does it instead. The browser's small
 // model is slow and weak in Estonian: a clip with a lot of speech gets a clear "try again" rather than an hour of that.
 const BROWSER_MAX = 600;
-async function estonian(audio, segs, out, st, id, good) {
+async function estonian(audio, segs, out, st, id, heard, good) {
   const packs = packSpeech(audio, segs); let charged = 0;
   const send = async k => {
     for (let tries = 0; ; tries++) {
       try {
-        const r = await patient(() => transcribeEstonian(wav16(k.audio)));
-        charged += r.credits?.charged || 0; st.charged = charged;
+        const a = k.parts[0].seg.start, b = k.parts[k.parts.length - 1].seg.end, was = heard.get(a, b), r = was ? { words: was } : await patient(signal => transcribeEstonian(wav16(k.audio), signal));
+        charged += r.credits?.charged || 0; st.charged = charged; heard.set(a, b, r.words || []);
         out.push(...unpackWords(k, r.words || []));
         st.phase = 'transcribe'; st.done += k.parts.length; emit(id);
         return;
@@ -252,8 +261,8 @@ async function estonian(audio, segs, out, st, id, good) {
 // A long clip is hundreds of requests: one that fails must not throw away all the others.
 async function patient(call) {
   for (let tries = 0; ; tries++) {
-    try { return await call(); }
-    catch (e) { if (tries >= 3 || ['no_credits', 'not_ready', 'warming'].includes(e.code) || /log in/i.test(e.message)) throw e; await new Promise(r => setTimeout(r, 1500 * 2 ** tries)); }
+    try { return await overSleep(call, 8000); }
+    catch (e) { if (e.lost) await online(); if (tries >= 3 || ['no_credits', 'not_ready', 'warming'].includes(e.code) || /log in/i.test(e.message)) throw e; await new Promise(r => setTimeout(r, 1500 * 2 ** tries)); }
   }
 }
 async function pool(items, n, fn) {

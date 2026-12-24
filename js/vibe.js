@@ -1,13 +1,14 @@
 // The Lovable-style workspace: chat on the left, live video preview on the right.
 import { LOGO_SVG, esc, fmt, toast, $, bus, clamp, modal } from './util.js';
-import { S, commit, undo, redo, setClipLength, scenes, end, ASPECTS, STYLES, importFile, saveProject, saveState, snapshotOf, restoreSnapshot, mediaOf, canvasSize } from './store.js';
+import { S, commit, undo, redo, setClipLength, scenes, end, ASPECTS, STYLES, importFile, saveProject, saveState, snapshotOf, restoreSnapshot, mediaOf, canvasSize, saveProjectNow } from './store.js';
 import { engine, collectHits } from './engine.js';
 import { plan, applyOps, HELP, HELP_SHORT, aiSettings, finalize, claudeMode, aiName, zhortsModel, goesBack } from './ai.js';
-import { creditsNow, onCredits, fmtCredits, user } from './cloud.js';
+import { creditsNow, refreshCredits, onCredits, fmtCredits, user } from './cloud.js';
 import { ensureTranscripts, awaitTranscripts, txStatus, retranscribe, transcribeMedia, askLanguage, unheard, SPEECH_LANGS } from './transcribe.js';
 import { I, openSettings, exportMenu, modelMenu, warnOwn } from './ui.js';
 import { liveProgress } from './progress.js';
 import { tr } from './i18n.js';
+import { keepAwake, keepJob, jobOf, dropJob, claimJob, freeJob } from './awake.js';
 
 const SVG = d => `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const PEN = SVG('<path d="M4 20l4.5-1L19 8.5 15.5 5 5 15.5z"/><path d="M13.5 7l3.5 3.5"/>');
@@ -17,6 +18,9 @@ const NOTE = SVG('<path d="M5 5h14a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5
 const INK = ['#ff3b6b', '#ffd60a', '#22d3ee', '#ffffff'];
 const KIND_LABEL = { headline: 'headline', sub: 'subtitle', kicker: 'label', emoji: 'emoji', caption: 'caption', title: 'title overlay', media: 'clip', background: 'background' };
 
+// What is being made in this tab, by request: a workspace opened again waits for the same work instead of starting it once more.
+const planning = new Map(), working = new Map();
+const OLD = 12 * 3600e3; // a request from longer ago goes on only when asked to
 const NO_CHANGE = 'That didn’t change anything in this video, so I left it as it is. Try saying exactly what to change, like “make it 15 seconds” or “scene 2 headline "…"”.';
 const INTROS = ['Done! Here’s what I changed:', 'Here you go — I updated your video:', 'All set. Changes:', 'Nice idea. I made these edits:'];
 const GEN_INTROS = ['Your first cut is ready. Hit play and tell me what to tweak.', 'Here’s a first version — press play, then ask for changes like “faster” or “cinematic”.'];
@@ -24,7 +28,7 @@ const GEN_INTROS = ['Your first cut is ready. Hit play and tell me what to tweak
 const MIC = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
 export function mountVibe(root, { home, studio }) {
   const p = S.project;
-  let view = 'preview', selected = null, busy = false, live = null; // live: what the AI is doing right now
+  let view = 'preview', selected = null, busy = false, live = null, gone = false; // live: what the AI is doing right now
   const pendingAtts = []; // media ids
   let markup = null;       // pending drawing on the preview: { img, t, scene, targets, region }
 
@@ -123,28 +127,37 @@ export function mountVibe(root, { home, studio }) {
       </div>`;
     }).join('');
     if (live) msgs.append(live.el);
+    else if (!busy && p.chat.at(-1).role === 'user') msgs.insertAdjacentHTML('beforeend', `<div class="msg-ai"><div class="who">${LOGO_SVG(20)} Zhorts</div><p>${jobOf(p.id) ? 'This was cut off before it was finished. Your clips and your request are safe.' : 'This request has no answer yet. If it isn’t being made on another device right now, I can go on with it here.'}</p><button class="btn sm" data-goon>Carry on</button></div>`);
     msgs.scrollTop = msgs.scrollHeight;
   }
   const short = s => (s.length > 38 ? s.slice(0, 38) + '…' : s);
   const lastVersionIdx = () => { for (let i = p.chat.length - 1; i >= 0; i--) if (p.chat[i].version) return i; return -1; };
 
   // notes: the pinned comments go along (only from the composer; suggestion chips send just themselves)
-  async function doSend(text, attachments = [...pendingAtts], notes = false, pick = null) {
+  // back: a request that was cut off (js/awake.js), taken up again; its message is in the chat already
+  async function doSend(text, attachments = [...pendingAtts], notes = false, pick = null, back = null) {
     text = text.trim();
-    const sent = notes ? comments() : [], at = sent.map(moment), typed = text;
+    const sent = back?.sent || (notes ? comments() : []), at = back?.when || sent.map(moment), typed = back ? back.typed : text;
     if ((!text && !attachments.length && !sent.length) || busy) return;
-    if (sent.length) text = `${text ? text + '\n\n' : ''}${tr('My comments on the video:')}\n${sent.map((c, i) => `${i + 1}. [${when(at[i])}] ${c.text}`).join('\n')}`;
+    if (back) { /* its words are complete */ } else if (sent.length) text = `${text ? text + '\n\n' : ''}${tr('My comments on the video:')}\n${sent.map((c, i) => `${i + 1}. [${when(at[i])}] ${c.text}`).join('\n')}`;
     else if (!text) text = tr('Make a short from my clips');
     busy = true; send.disabled = true;
-    if (sent.length) { p.comments = []; closeNote(); setNoting(false); renderNotes(); }
-    const mk = markup; markup = null;
-    pendingAtts.length = 0; renderAtts();
-    input.value = ''; autosize();
-    p.chat.push({ role: 'user', text, atts: attachments, ...(sent.length ? { typed, comments: sent.map((c, i) => ({ text: c.text, when: when(at[i]) })) } : {}), ...(mk ? { markup: { img: mk.img, scene: mk.scene, targets: mk.targets } } : {}), time: Date.now() });
+    if (sent.length && !back) { p.comments = []; closeNote(); setNoting(false); renderNotes(); }
+    const mk = back ? back.markup : markup, time = back?.time || Date.now(); if (!back) markup = null;
+    if (!back) { pendingAtts.length = 0; renderAtts(); input.value = ''; autosize(); }
+    if (!back) p.chat.push({ role: 'user', text, atts: attachments, ...(sent.length ? { typed, comments: sent.map((c, i) => ({ text: c.text, when: when(at[i]) })) } : {}), ...(mk ? { markup: { img: mk.img, scene: mk.scene, targets: mk.targets } } : {}), time });
+    const release = keepAwake(), me = {}; working.set(p.id, me);
+    const job = keepJob(p.id, { ...(back || { id: 'job_' + time.toString(36) + Math.random().toString(36).slice(2, 10), had: creditsNow()?.total, text, typed, attachments, selected, markup: mk, pick, sent, when: at, time }), tries: (back?.tries || 0) + (planning.has(back?.id) ? 0 : 1) });
+    if (!back) claimJob(p.id);
+    const offStep = bus.on('ai', e => { if (e.state === 'done' && S.project === p) saveProject(p); }); // what a step found out about the clips is kept
+    saveProjectNow(p);
+    // the work stops here, and stays to be taken up again
+    const current = () => working.get(p.id) === me;
+    const leave = () => { offStep(); release(); if (live) live.stop(); live = null; busy = false; if (current()) { working.delete(p.id); freeJob(p.id); } };
     renderMsgs(); live = liveProgress(p, { msgs, stage });
     engine.pause();
     const t0 = performance.now();
-    const ctx = { selected: mk ? mk.scene : selected, attachments, markup: mk, ...(pick ? { pick } : {}), ...(sent.length ? { typed, comments: sent.map((c, i) => ({ text: c.text, ...at[i], ...(c.point ? { point: c.point, targets: c.targets, img: c.img } : {}) })) } : {}) };
+    const ctx = { job: { id: job.id, had: job.had, back: !!back }, selected: mk ? mk.scene : back ? back.selected : selected, attachments, markup: mk, ...(pick ? { pick } : {}), ...(sent.length ? { typed, comments: sent.map((c, i) => ({ text: c.text, ...at[i], ...(c.point ? { point: c.point, targets: c.targets, img: c.img } : {}) })) } : {}) };
     // let the AI hear the clips: try again where the words are missing, and wait for any transcription still running
     const deaf = () => claudeMode() === 'server' && !goesBack(text) && unheard(p).length > 0;
     if (deaf()) unheard(p).forEach(m => transcribeMedia(p, m, m.transcript.lang));
@@ -165,11 +178,19 @@ export function mountVibe(root, { home, studio }) {
       res = { ops: [], deaf: true, reply: `I listened again but couldn’t get the words from “${m.name}”, so I haven’t started and this edit cost nothing. ${t.code === 'sound' ? 'This browser couldn’t open its sound. Reload the page and send it again, or open this project in Chrome on a computer.' : t.message} Your request is still in the box.` };
       if (!sent.length) { input.value = typed; autosize(); }
       pendingAtts.push(...attachments); renderAtts();
-    } else try { res = await plan(p, text, ctx); } catch (e) { res = { ops: [], reply: 'Something went wrong: ' + e.message }; }
+    } else try {
+      if (!planning.has(job.id)) planning.set(job.id, plan(p, text, ctx).finally(() => planning.delete(job.id)));
+      res = await planning.get(job.id);
+      if (back) await refreshCredits(); // answers from before carry the balance of before
+    } catch (e) {
+      if (e.gaveUp) { const here = current() && !gone; leave(); if (here) { renderMsgs(); updSend(); toast('The connection was lost. Press “Carry on” when you are online again.', 'error', 6000); } return; }
+      res = { ops: [], reply: 'Something went wrong: ' + e.message };
+    }
     const minWait = res.engine === 'local' ? 650 + Math.random() * 500 : 0;
     await new Promise(r => setTimeout(r, Math.max(0, minWait - (performance.now() - t0))));
     if (res.ops.length) live.step('apply');
     await new Promise(r => setTimeout(r, res.engine === 'local' ? 450 : 100));
+    if (!current() || S.project !== p) return leave(); // opened again meanwhile, or another project is open: it is finished there, or when this one is opened
     let log = [];
     // the first change to a video that was already there keeps that video as "Original", so there is always a way back
     const before = p.clips.length && !p.chat.some(m => m.version) ? snapshotOf(p) : null;
@@ -187,14 +208,26 @@ export function mountVibe(root, { home, studio }) {
     const generated = res.ops.some(o => o.op === 'generate' || o.op === 'use_media');
     const helpedBefore = p.chat.some(m => m.role === 'assistant' && m.text === HELP);
     const reply = res.reply || (!log.length ? (helpedBefore ? HELP_SHORT : HELP) : generated ? GEN_INTROS[Math.floor(Math.random() * GEN_INTROS.length)] : INTROS[Math.floor(Math.random() * INTROS.length)]);
-    p.chat.push({ role: 'assistant', text: reply, edits: log, thought: Math.max(1, +thought), engine: res.engine, engineName: res.engineName, cost: res.charged, warning: res.warning, version: log.length ? snapshotOf(p) : null, ...(res.shorts ? { shorts: res.shorts } : {}), ...(res.deaf ? { deaf: true } : {}), vlabel: short(sent.length ? (sent.length > 1 ? `${sent.length} comments` : sent[0].text) : text), time: Date.now() });
-    live.stop(); live = null;
+    const now = creditsNow()?.total, spent = back && res.charged != null && job.had != null && now != null ? Math.max(res.charged, job.had - now) : res.charged; // with what was paid before it was cut off
+    p.chat.push({ role: 'assistant', text: reply, edits: log, thought: Math.max(1, +thought), engine: res.engine, engineName: res.engineName, cost: spent, warning: res.warning, version: log.length ? snapshotOf(p) : null, ...(res.shorts ? { shorts: res.shorts } : {}), ...(res.deaf ? { deaf: true } : {}), vlabel: short(sent.length ? (sent.length > 1 ? `${sent.length} comments` : sent[0].text) : text), time: Date.now() });
+    leave(); busy = true;
     if (log.length) updateThumb();
-    saveProject(p);
+    saveProjectNow(p).then(() => dropJob(p.id, job.id));
     renderMsgs(); renderAll(); renderSel();
     busy = false; updSend();
     if (generated) { engine.seek(0); engine.play(); }
     else if (log.length && selected != null) { const c = scenes(p)[selected]; if (c) engine.seek(c.start + Math.min(0.8, c.duration / 2)); }
+  }
+  // Takes up a request that was cut off: by itself when the project is opened again, or when asked to.
+  async function goOn(asked) {
+    const last = p.chat.at(-1), kept = jobOf(p.id), job = kept?.time === last?.time ? kept : null;
+    if (busy || last?.role !== 'user') return;
+    if (!asked && (!job || (!planning.has(job.id) && (job.tries > 2 || Date.now() - job.time > OLD)))) return; // it may be what made the page fall over
+    if (!await claimJob(p.id)) { if (asked) toast('This is being made in another tab.'); return; }
+    if (busy || gone) return;
+    if (job && !planning.has(job.id)) toast('Carrying on where it was cut off.');
+    const mk = last.markup;
+    doSend(last.text, last.atts || [], false, job?.pick || null, job || { id: 'job_' + last.time.toString(36) + 'again', text: last.text, typed: last.typed ?? last.text, attachments: last.atts || [], selected: null, markup: mk || null, sent: [], when: [], time: last.time });
   }
   function updateThumb() {
     const t = Math.min(1.5, (scenes(p)[0]?.duration || 2) * 0.7), take = () => { try { p.thumb = engine.still(t, 260).toDataURL('image/jpeg', 0.75); } catch {} };
@@ -249,6 +282,7 @@ export function mountVibe(root, { home, studio }) {
       if (!mediaOf(p, from.media)?.shorts?.list.some(x => x.n === n && x.title === s.title)) return toast('That list is out of date. Ask for the shorts again.', 'error');
       return doSend(tr(`Make short ${n}: “${s.title}”`), [], false, { media: from.media, n });
     }
+    if (e.target.closest('[data-goon]')) return goOn(true);
     if (e.target.closest('[data-nowords]')) {
       if (busy) return;
       unheard(p).forEach(m => { m.transcript.skip = true; });
@@ -665,7 +699,8 @@ export function mountVibe(root, { home, studio }) {
   // a prompt handed over from the landing page
   const pend = localStorage.getItem('zhorts.pending.' + p.id);
   if (pend) { localStorage.removeItem('zhorts.pending.' + p.id); const { text, attachments } = JSON.parse(pend); setTimeout(() => doSend(text, attachments || []), 250); }
+  else if (p.chat.at(-1)?.role === 'user' && jobOf(p.id)) goOn(false);
   else setTimeout(() => input.focus(), 50);
 
-  return () => { offT(); offS(); offChange(); offSaved(); offCredits(); offModel(); offTx(); removeEventListener('keydown', onKey); removeEventListener('resize', onResize); engine.pause(); };
+  return () => { gone = true; offT(); offS(); offChange(); offSaved(); offCredits(); offModel(); offTx(); removeEventListener('keydown', onKey); removeEventListener('resize', onResize); engine.pause(); };
 }

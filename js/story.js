@@ -7,6 +7,7 @@ import { askDesigner } from './ai.js';
 import { FONTS, contrast, readable, mix, hexOf } from './graphics.js';
 import { CANVAS, normalizeScene, MARKS, boxOf, restOf, groupOf } from './scene.js';
 import { PROPS, PROP_LIST } from './props.js';
+import { chance } from './util.js';
 
 // places: where its scenes may be · most: how much of the video the speaker may be small or away · each: seconds per scene
 export const WAYS = {
@@ -28,7 +29,7 @@ export const WAYS = {
     how: 'SEE HOW MUCH. The figures are the story. Each becomes something whose size you can see: coins that pile up, a jar that fills, bars, a ring, a scale that tips. One figure at a time, large, exactly as it is said, with its unit.' },
 };
 // The ways offered this time: none of those used lately, only what suits the talk, three at most and in no fixed order.
-export function waysFor({ figures = 0, used = [], count = 3, random = Math.random }) {
+export function waysFor({ figures = 0, used = [], count = 3, random = chance }) {
   const fit = Object.keys(WAYS).filter(k => !WAYS[k].needs || WAYS[k].needs({ figures })), recent = used.filter((k, i) => used.indexOf(k) === i).slice(0, Math.max(0, fit.length - count));
   const left = fit.filter(k => !recent.includes(k)), out = []; while (left.length && out.length < count) out.push(left.splice(Math.floor(random() * left.length), 1)[0]);
   return out;
