@@ -390,7 +390,7 @@ html[data-in=app], html[data-in=chat] { color-scheme: dark; } /* scroll bars and
 .zs-view { flex: 1; min-width: 0; display: flex; flex-direction: column; background: #111113; }
 .zs-view .zs-stage { flex: 1; min-height: 0; display: grid; place-items: center; padding: 10px; }
 .zs-view .zs-stage canvas { width: auto; height: calc(clamp(320px, 35cqw, 470px) - 60px); aspect-ratio: 9/16; }
-.zs-view .tc { display: flex; align-items: center; justify-content: space-between; height: 40px; padding: 0 12px; background: #262629; color: #8b8b94; }
+.zs-view .tc { display: flex; align-items: center; justify-content: space-between; height: 40px; padding: 0 12px; background: #262629; color: #9a9aa3; }
 .zs-view .tc :is(b, svg) { color: #fff; font-weight: 500; }
 .zs-insp { width: 21%; gap: 15px; border-left: 1px solid #0d0d0f; }
 .zs-insp div { display: flex; align-items: center; gap: 10px; }

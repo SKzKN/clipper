@@ -1,5 +1,5 @@
 // Footer pages: #/youtube (YouTube creators), #/editors (video editors), #/pricing. Also the shared header/footer.
-import { esc, toast, $, bus } from './util.js';
+import { esc, toast, $, $$, bus } from './util.js';
 import { IC, zMark, span, vidHTML, closingHTML, fitHeadlines, menuOver } from './site.js';
 import { Live, DONE, LOUD, THREE, calm, takeVideo } from './take.js';
 import { newProject, saveProjectNow, importFile, ASPECTS, STYLES, useBrand } from './store.js';
@@ -103,12 +103,12 @@ export function footerHTML() {
 }
 // A list of the system behind a quiet label that shows only what is chosen. short: what to show for a choice, when its name in the list is longer.
 export const pickHTML = (id, label, options, lead = '') => `<label class="zsel">${lead}<b></b><select id="${id}" aria-label="${label}">${options}</select></label>`;
+const picked = sel => { const o = sel.selectedOptions[0], b = sel.parentElement.querySelector('b'); if (b && o) b.textContent = o.dataset.short || o.textContent; sel.parentElement.classList.toggle('set', !!sel.value); };
 export function bindPicks(root) {
-  const upd = sel => { const o = sel.selectedOptions[0], b = sel.parentElement.querySelector('b'); if (b && o) b.textContent = o.dataset.short || o.textContent; sel.parentElement.classList.toggle('set', !!sel.value); };
-  const all = [...root.querySelectorAll('.zsel > select')]; all.forEach(sel => { sel.addEventListener('change', () => upd(sel)); upd(sel); });
-  Promise.resolve().then(() => all.forEach(upd)); // once more when the list is in the visitor's language
-  const off = bus.on('lang', () => (all.some(s => s.isConnected) ? all.forEach(upd) : off()));
+  const all = $$('.zsel > select', root); all.forEach(sel => { sel.addEventListener('change', () => picked(sel)); picked(sel); });
+  Promise.resolve().then(() => all.forEach(picked)); // once more when the list is in the visitor's language
 }
+bus.on('lang', () => $$('.zsel > select').forEach(picked));
 // The aspect-ratio list shows a small outlined rectangle in the chosen proportions.
 const AR_BOX = { '9:16': [10, 17], '16:9': [17, 10], '1:1': [13, 13], '4:5': [12, 15] };
 export const aspectHTML = keys => pickHTML('aspect', 'Aspect ratio', keys.map(k => `<option value="${k}" data-short="${k}">${k} ${ASPECTS[k].label.split(' ')[0]}</option>`).join(''), '<i class="ar" aria-hidden="true"></i>');
@@ -170,6 +170,7 @@ export const ytBoxHTML = () => `<div class="z-ytbox" id="ytbox">
           <input type="file" id="ytfile" accept="video/*" hidden>
         </div>`;
 export const YT_LINK = 'zhorts.yt'; // a link (and what was asked) typed into the home prompt, carried over to the box
+// → { input, off() }
 export function bindYtBox(root) {
   const input = $('#yt', root), go = $('#yt-go', root), prev = $('#ytprev', root), step = $('#ytstep', root), fileIn = $('#ytfile', root), box = $('#ytbox', root);
   let vid = null, info = null, len = 30, style = '', infoReq = 0, ask = '';
@@ -223,8 +224,7 @@ export function bindYtBox(root) {
   $('#upl', root).onclick = () => { vid = null; fileIn.click(); };
   const came = sessionStorage.getItem(YT_LINK);
   if (came) { sessionStorage.removeItem(YT_LINK); try { const c = JSON.parse(came); ask = c.ask || ''; input.value = c.url; onLink(); go.click(); } catch {} }
-  bindBrandPill(root);
-  return input;
+  return { input, off: bindBrandPill(root) };
 }
 
 // Three moments of a long video, and the Shorts made of them: x and w in % of its length.
@@ -285,7 +285,7 @@ export function mountCreators(root) {
     ${footerHTML()}
   </div>`;
 
-  const page = root.firstElementChild, input = bindYtBox(root);
+  const page = root.firstElementChild, { input, off } = bindYtBox(root);
   const toTop = () => { page.scrollTo({ top: 0, behavior: calm.matches ? 'auto' : 'smooth' }); input.focus({ preventScroll: true }); };
   bindHeader(root, { onStart: toTop });
   // the box at the end of the page hands its link to the one at the top, where the rest of the steps are
@@ -300,7 +300,7 @@ export function mountCreators(root) {
   [0, 1, 2].forEach(i => takeVideo($('#trio' + i, root), { on: DONE, fps: 24, from: 2 }));
   takeVideo($('#endvid', root), { on: DONE });
   const undo = askDemo(root);
-  return () => { sized.disconnect(); undo(); Live.clear(root); };
+  return () => { off(); sized.disconnect(); undo(); Live.clear(root); };
 }
 
 // A sample Short that really changes when you ask: the button, what it says for you, what is done, and what Zhorts answers.

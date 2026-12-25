@@ -129,7 +129,7 @@ async function route() {
 }
 
 addEventListener('hashchange', route);
-addEventListener('popstate', () => setTimeout(() => { if (routed !== null && location.hash !== routed) route(); }, 50)); // Studio writes its open page into the address, and after that Chrome doesn't report a hashchange for Back
+addEventListener('popstate', () => { const turn = current; setTimeout(() => { if (turn === current && routed !== null && location.hash !== routed) route(); }, 50); }); // Studio writes its open page into the address, and after that Chrome doesn't report a hashchange for Back; when it does, the page is on its way already
 bus.on('notyet', () => notYet());
 onWoke(() => { if (S.project && engine.p === S.project && !engine.playing) { engine.sync(); engine.draw(); } }); // the picture can be gone after a sleep
 for (const leaving of ['beforeunload', 'pagehide']) addEventListener(leaving, () => saveBeforeLeaving(S.project));

@@ -38,8 +38,8 @@ function fit(root) {
 export function fitHeadlines(root) {
   const page = root.firstElementChild, again = () => { if (page.isConnected) fit(page); };
   Promise.resolve().then(again); letters().then(again); // the texts of another language are in place by then, and so are the letters
-  const off = bus.on('lang', () => (page.isConnected ? again() : off()));
 }
+bus.on('lang', () => { const page = $('#app')?.firstElementChild; if (page) fit(page); }); // one for whichever page is on screen: a listener for every page would keep the ones that were left in memory
 // The menu lies over the first section: black while that one is black, and with the page's own ground once the page has moved.
 export function menuOver(root) {
   const page = root.firstElementChild, bar = $('.z-nav', page); if (!bar) return;

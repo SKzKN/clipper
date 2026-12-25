@@ -253,9 +253,9 @@ export function mountYouTube(root) {
     </main>
   </div>`;
   bindHeader(root); fillSide(root); sideCredits(root); sideJumps(root.firstElementChild);
-  const input = bindYtBox(root);
+  const { input, off } = bindYtBox(root);
   setTimeout(() => input.focus({ preventScroll: true }), 60);
-  return () => {};
+  return off;
 }
 
 // #/templates — every template; choosing one goes to the home prompt with it attached.
