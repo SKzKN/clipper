@@ -67,7 +67,7 @@ export function bindHeader(root, { onStart } = {}) {
   const acct = $('[data-account]', root);
   if (acct) acct.onclick = () => {
     const u = user();
-    dropdown(acct, `<div class="acct-head">${avatarInner(u)}<div><b>${esc(u.user_metadata?.full_name || u.email.split('@')[0])}</b><small>${esc(u.email)}</small></div></div>
+    dropdown(acct, `<div class="acct-head"><span class="avatar">${avatarInner(u)}</span><div><b>${esc(u.user_metadata?.full_name || u.email.split('@')[0])}</b><small>${esc(u.email)}</small></div></div>
       <div class="acct-credits" id="acct-credits">${creditsHTML(creditsNow())}</div>
       <div class="sep"></div>
       <div class="it" data-go="projects">Your projects</div>

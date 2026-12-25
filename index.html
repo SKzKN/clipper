@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Zhorts — Vibe edit your next video</title>
   <script>/* the right ground from the first moment: white for visitors, black in the app (js/main.js keeps it right after that) */
-    try { document.documentElement.dataset.in = /^#\/(p|studio|projects|templates|import|claim)\b/.test(location.hash) || (!/^#\/(login|editors|pricing|privacy|terms)\b/.test(location.hash) && 'zhorts.auth' in localStorage) ? 'app' : 'public'; } catch { /* storage is blocked */ }
+    try { document.documentElement.dataset.in = /^#\/studio\//.test(location.hash) ? 'studio' : /^#\/(p|projects|templates|import|claim)\b/.test(location.hash) || (!/^#\/(login|editors|pricing|privacy|terms)\b/.test(location.hash) && 'zhorts.auth' in localStorage) ? 'app' : 'public'; } catch { /* storage is blocked */ }
   </script>
   <link rel="icon" type="image/svg+xml" href="assets/zhorts-icon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
