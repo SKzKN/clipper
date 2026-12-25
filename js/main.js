@@ -18,7 +18,7 @@ import { langReady } from './i18n.js';
 import { onWoke } from './awake.js';
 
 const app = document.getElementById('app');
-let dispose = null, current = 0, shown = null;
+let dispose = null, current = 0, shown = null, routed = null;
 
 // Puts a page on screen. Going from one page to another cross-fades (css/site.css, "between pages"); the bar and the side rail stay put.
 const still = matchMedia('(prefers-reduced-motion: reduce)');
@@ -55,7 +55,7 @@ const nav = {
 
 async function route() {
   const h = location.hash.replace(/^#/, '') || '/';
-  const turn = ++current;
+  const turn = ++current; routed = location.hash;
   dispose?.(); dispose = null;
   document.querySelectorAll('.dropdown').forEach(d => d.remove());
   let m;
@@ -124,6 +124,7 @@ async function route() {
 }
 
 addEventListener('hashchange', route);
+addEventListener('popstate', () => setTimeout(() => { if (routed !== null && location.hash !== routed) route(); }, 50)); // Studio writes its open page into the address, and after that Chrome doesn't report a hashchange for Back
 bus.on('notyet', () => notYet());
 onWoke(() => { if (S.project && engine.p === S.project && !engine.playing) { engine.sync(); engine.draw(); } }); // the picture can be gone after a sleep
 for (const leaving of ['beforeunload', 'pagehide']) addEventListener(leaving, () => saveBeforeLeaving(S.project));

@@ -72,7 +72,8 @@ const drawTplThumbs = root => tplFonts().then(() => document.fonts?.ready).then(
 const playTpls = root => playCards([...root.querySelectorAll('[data-tpl]')], card => {
   const t = TEMPLATES[+card.dataset.tpl], pic = card.querySelector('.z-thumb'); if (!pic.firstChild) return null;
   const [aw, ah] = t.aspect.split(':').map(Number), h = Math.round(Math.min(640, 640 * ah / aw)), w = Math.round(h * aw / ah), c = Object.assign(document.createElement('canvas'), { width: w, height: h });
-  pic.append(c); return { ...templateVideo(t), ctx: c.getContext('2d'), w, h, end: () => c.remove() };
+  const it = templateVideo(t), next = it.p.clips.map(x => x.start).filter(s => s > 1).sort((a, b) => a - b)[0] || 0;
+  pic.append(c); return { ...it, ctx: c.getContext('2d'), w, h, from: Math.max(0, next - 0.4), end: () => c.remove() }; // most opening scenes stand still, so it starts just before the second one
 }).stop;
 
 // ---------------------------------------------------------------- the prompt box

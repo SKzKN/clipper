@@ -7,7 +7,7 @@ import { brandPillHTML, bindBrandPill, pickedBrand } from './brand-ui.js';
 import { I, dropdown } from './ui.js';
 import { cloudEnabled, user, signOut, creditsNow, refreshCredits, fmtCredits, billingEnabled, billing } from './cloud.js';
 import { PIPELINES } from './config.js';
-import { tr, lang, langHTML } from './i18n.js';
+import { tr, lang, langHTML, dayOf } from './i18n.js';
 
 // ------------------------------------------------------------------ shared chrome
 export const IMPORT_IC = `<svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>`;
@@ -39,7 +39,7 @@ function creditsHTML(c) {
   const pct = Math.max(0, Math.min(100, (Number(c.monthly) / Number(c.allowance || 1)) * 100));
   return `<div class="row"><span>AI credits · ${esc(c.plan_name || 'Free')}</span><b>${fmtCredits(c.total)}</b></div>
     <div class="bar"><i style="width:${pct}%"></i></div>
-    <small>${fmtCredits(c.monthly)} of ${fmtCredits(c.allowance)} monthly left${Number(c.extra) ? ` · ${fmtCredits(c.extra)} extra` : ''} · refills ${esc(c.resets_on)}</small>`;
+    <small>${fmtCredits(c.monthly)} of ${fmtCredits(c.allowance)} monthly left${Number(c.extra) ? ` · ${fmtCredits(c.extra)} extra` : ''} · refills ${esc(dayOf(c.resets_on))}</small>`;
 }
 export function avatarInner(u) {
   const pic = u.user_metadata?.avatar_url;
@@ -96,7 +96,7 @@ export function bindHeader(root, { onStart } = {}) {
 export function footerHTML() {
   return `<footer class="z-foot"><div class="z-wrap">
     <div class="z-foot-a"><a class="z-brand" href="#/" aria-label="Zhorts home">${zMark(34)}<span>Zhorts</span></a><p>Vibe editing for short-form video.<br>Chat in, Shorts out.</p></div>
-    <div><h3>Product</h3><a href="#/youtube">For YouTubers</a><a href="#/editors">For video editors</a><a href="#/styles">Styles</a><a href="#/pricing">Pricing</a><a href="#/" data-scroll="projects">Your projects</a></div>
+    <div><h3>Product</h3><a href="#/youtube">For YouTubers</a><a href="#/editors">For video editors</a><a href="#/styles">Styles</a><a href="#/pricing">Pricing</a><a href="#/projects">Your projects</a></div>
     <div><h3>Exports</h3><a href="#/editors">DaVinci Resolve (.fcpxml)</a><a href="#/editors">Premiere Pro (.xml)</a><a href="#/editors">EDL and OpenTimelineIO</a><a href="#/youtube">MP4 for Shorts, TikTok, Reels</a></div>
     <p class="z-foot-z"><span>© 2026 Zhorts</span><a href="#/privacy">Privacy</a><a href="#/terms">Terms</a></p>
   </div></footer>`;
@@ -491,11 +491,11 @@ export function mountPricing(root) {
   };
   const note = p => {
     const c = user() && creditsNow();
-    if (c?.subscription?.next === p.key) return `<span class="renews">Starts ${esc(c.resets_on)}</span>`;
+    if (c?.subscription?.next === p.key) return `<span class="renews">Starts ${esc(dayOf(c.resets_on))}</span>`;
     if (!c?.subscription || c.plan !== p.key) return '';
     if (c.subscription.status === 'past_due') return '<span class="renews warn">Your last payment didn’t go through. Update your card under Manage billing.</span>';
     const next = PLANS.find(x => x.key === c.subscription.next);
-    return `<span class="renews">Your plan · ${next ? `switches to ${next.name} on` : c.subscription.ends ? 'ends' : 'renews'} ${esc(c.resets_on)}</span>`;
+    return `<span class="renews">Your plan · ${next ? `switches to ${next.name} on` : c.subscription.ends ? 'ends' : 'renews'} ${esc(dayOf(c.resets_on))}</span>`;
   };
   const render = () => {
     if (gone) return;

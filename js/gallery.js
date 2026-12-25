@@ -25,7 +25,7 @@ function demoProject(k) {
 }
 
 // Cards that play their own little video while the pointer or the keyboard is on them, and show their still otherwise.
-// of(card) → { ctx, p, dur } or nothing when it isn't there yet. → stop()
+// of(card) → { ctx, p, dur, from } or nothing when it isn't there yet; from: the second it starts at. → stop()
 export function playCards(cards, of) {
   let raf = 0, playing = null, t0 = 0, eng = null;
   const draw = (it, t) => { eng ||= new Engine(); eng.p = it.p; eng.renderFrame(it.ctx, it.w || W, it.h || H, t); };
@@ -33,7 +33,7 @@ export function playCards(cards, of) {
   const play = el => {
     const it = calm.matches ? null : of(el); if (!it || it === playing) return;
     stop(); playing = it; t0 = performance.now();
-    const tick = now => { if (playing !== it) return; draw(it, ((now - t0) / 1000) % it.dur); raf = requestAnimationFrame(tick); };
+    const tick = now => { if (playing !== it) return; draw(it, ((now - t0) / 1000 + (it.from || 0)) % it.dur); raf = requestAnimationFrame(tick); };
     raf = requestAnimationFrame(tick);
   };
   cards.forEach(c => { c.onpointerenter = e => { if (e.pointerType === 'mouse') play(c); }; c.onpointerleave = stop; c.onfocus = () => { if (c.matches(':focus-visible')) play(c); }; c.onblur = stop; });

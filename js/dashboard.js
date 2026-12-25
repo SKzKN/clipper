@@ -5,7 +5,7 @@ import { I, dropdown } from './ui.js';
 import { cloudEnabled, user, creditsNow, refreshCredits, fmtCredits } from './cloud.js';
 import { bindHeader, avatarInner, pickHTML, bindPicks } from './marketing.js';
 import { IC, zMark } from './site.js';
-import { tr } from './i18n.js';
+import { tr, dayOf } from './i18n.js';
 
 const DOTS = `<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>`;
 
@@ -28,7 +28,7 @@ export const projectCard = (x, { folder = true, more = true } = {}) => `
       <article class="z-pcard${/^(16:9|2\d:9)$/.test(x.aspect) ? ' wide' : ''}" data-open="${x.id}" tabindex="0" role="link" aria-label="Open ${esc(x.name)}" style="--ar:${/^\d+:\d+$/.test(x.aspect) ? x.aspect.replace(':', '/') : '9/16'}">
         <div class="th">${x.thumb ? `<img src="${x.thumb}" alt="">` : I.film}</div>
         <div class="t">${esc(x.name)}</div>
-        <div class="m">${x.secs ? `<span class="z-num">${fmt(x.secs)}</span>` : ''}<span>Edited ${timeAgo(x.updatedAt)}</span></div>
+        <div class="m">${x.secs ? `<span class="z-num">${fmt(x.secs)}</span>` : ''}<span title="Edited ${timeAgo(x.updatedAt)}">${timeAgo(x.updatedAt)}</span></div>
         ${x.folder && folder ? `<div class="bd">${esc(x.folder)}</div>` : ''}
         ${more ? `<button class="more" type="button" data-more="${x.id}" aria-label="More for ${esc(x.name)}" aria-haspopup="menu">${DOTS}</button>` : ''}
       </article>`;
@@ -62,7 +62,7 @@ export function sideCredits(root) {
   const show = c => {
     const el = $('#side-credits', root); if (!c || !el) return;
     const pct = Math.max(0, Math.min(100, (Number(c.monthly) / Number(c.allowance || 1)) * 100));
-    el.innerHTML = `<p><b class="z-num">${fmtCredits(c.total)}</b> <span>AI credits left</span></p><i class="bar"><b style="width:${pct}%"></b></i><small><span>${esc(c.plan_name || 'Free')} plan</span><span>Refills ${esc(c.resets_on)}</span></small><a href="#/pricing">Get more</a>`;
+    el.innerHTML = `<p><b class="z-num">${fmtCredits(c.total)}</b> <span>AI credits left</span></p><i class="bar"><b style="width:${pct}%"></b></i><small><span>${esc(c.plan_name || 'Free')} plan</span><span>Refills ${esc(dayOf(c.resets_on))}</span></small><a href="#/pricing">Get more</a>`;
   };
   show(creditsNow()); refreshCredits().then(show).catch(() => {});
 }
@@ -189,9 +189,10 @@ export function mountDashboard(root, { open }) {
   });
   page.addEventListener('keydown', e => {
     if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('.z-pcard')) { e.preventDefault(); open(e.target.dataset.open); }
-    if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) { e.preventDefault(); q.focus(); }
   });
+  const slash = e => { if (e.key === '/' && !e.metaKey && !e.ctrlKey && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '') && !document.querySelector('.modal, .dropdown')) { e.preventDefault(); q.focus(); } };
+  addEventListener('keydown', slash);
   q.oninput = () => { view.q = q.value; render(); };
   $('#sort', root).onchange = e => { view.sort = e.target.value; localStorage.setItem('zhorts.dash.sort', view.sort); render(); };
-  return () => {};
+  return () => removeEventListener('keydown', slash);
 }

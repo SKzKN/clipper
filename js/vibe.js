@@ -9,7 +9,7 @@ import { I, openSettings, exportMenu, modelMenu, warnOwn, dropdown, clipLoadCard
 import { IC, zMark } from './site.js';
 import { aspectHTML, bindPicks, bindAspect } from './marketing.js';
 import { liveProgress } from './progress.js';
-import { tr } from './i18n.js';
+import { tr, dayOf } from './i18n.js';
 import { keepAwake, keepJob, jobOf, dropJob, claimJob, freeJob } from './awake.js';
 
 const SVG = d => `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
@@ -85,7 +85,7 @@ export function mountVibe(root, { home, studio }) {
     <footer class="cp-film">
       <button type="button" class="zround" id="play" aria-label="Play">${I.play}</button>
       <div class="cp-time"><span class="tc" id="tc">0:00 / 0:00</span><button type="button" id="loop" title="Loop" aria-label="Loop" aria-pressed="false">${IC.loop}</button></div>
-      <div class="cp-reel" id="scrub"><div id="strip"></div><div class="cm-marks" id="cmmarks"></div><span class="ph" id="knob" role="slider" tabindex="0" aria-label="Place in the video" aria-valuemin="0"></span></div>
+      <div class="cp-reel" id="scrub"><div id="strip"></div><div class="cm-marks" id="cmmarks"></div><button type="button" class="tag here" id="here" hidden></button><span class="ph" id="knob" role="slider" tabindex="0" aria-label="Place in the video" aria-valuemin="0"></span></div>
       <button type="button" class="zround" data-addscene title="Add a scene" aria-label="Add a scene">${IC.plus}</button>
     </footer>
   </div>`;
@@ -122,7 +122,7 @@ export function mountVibe(root, { home, studio }) {
         ${m.shorts ? m.shorts.list.map(s => `<div class="version found"><span class="vbadge">${s.n}</span><div><b>${esc(s.title)}</b><p>${esc(s.why)}</p><small>${s.secs} s · from ${fmt(s.at)}</small></div><button type="button" class="btn sm primary" data-short="${i}:${s.n}">Make</button></div>`).join('') : ''}
         ${m.deaf && i === p.chat.length - 1 ? '<button type="button" class="btn sm" data-nowords>Edit without the words</button>' : ''}
         ${m.edits?.length ? `<details class="edits" ${i === p.chat.length - 1 ? 'open' : ''}><summary>${m.edits.length} edit${m.edits.length > 1 ? 's' : ''} ${IC.chev}</summary><ul>${m.edits.map((e, k) => `<li style="animation-delay:${k * 70}ms"><span class="ck">${I.check}</span>${esc(e)}</li>`).join('')}</ul></details>` : ''}
-        ${m.version ? `<div class="version"><span class="vbadge">v${v}</span><b>${esc(m.vlabel || 'Edit')}</b>${i === lastVersionIdx() ? '<small>Current</small>' : `<button type="button" class="btn sm" data-restore="${i}">Restore</button>`}</div>` : ''}`);
+        ${m.version ? `<div class="version"><span class="vbadge">v${v}</span><b${/^(\d+ comments|Restore: )/.test(m.vlabel) ? '' : ' translate="no"'}>${esc(m.vlabel || 'Edit')}</b>${i === lastVersionIdx() ? '<small>Current</small>' : `<button type="button" class="btn sm" data-restore="${i}">Restore</button>`}</div>` : ''}`);
     }).join('');
     if (live) msgs.append(live.el);
     else if (!busy && p.chat.at(-1).role === 'user') msgs.insertAdjacentHTML('beforeend', says(`<p>${jobOf(p.id) ? 'This was cut off before it was finished. Your clips and your request are safe.' : 'This request has no answer yet. If it isn’t being made on another device right now, I can go on with it here.'}</p><button type="button" class="btn sm" data-goon>Carry on</button>`));
@@ -316,35 +316,41 @@ export function mountVibe(root, { home, studio }) {
 
   // ---------- preview, film, storyboard ----------
   // The film: every scene is as long as its time in the video, with its pictures side by side. Press or drag anywhere to move
-  // through the video; the number of a scene is a button, for asking for a change to that scene alone.
-  const scrub = $('#scrub', root), strip = $('#strip', root), knob = $('#knob', root), board = $('#board', root), boardBtn = $('#boardbtn', root);
+  // through the video, also from a number; pressing the number of a scene asks for a change to that scene alone. A scene too short
+  // for its number shows it at the marker, when the marker stands there.
+  const scrub = $('#scrub', root), strip = $('#strip', root), here = $('#here', root), knob = $('#knob', root), board = $('#board', root), boardBtn = $('#boardbtn', root);
   engine.posters().then(() => renderStrip()); // the small pictures are drawn once, so draw them again when there is a still to show
   const stillAt = c => c.start + Math.min(1.2, c.duration * 0.6);
-  let filming = 0, filmed = '';
+  let filming = 0, filmed = '', perSec = 0;
   function renderStrip(again = true) {
     const list = scenes(p), total = engine.duration(), { w, h } = canvasSize(p), W = scrub.clientWidth, H = scrub.clientHeight, run = ++filming; filmed = W && H ? `${W} ${H}` : ''; if (!filmed) return;
+    perSec = W / total; strip.style.setProperty('--gap', (W / list.length > 24 ? 1.5 : W / list.length > 8 ? 1 : 0.5) + 'px');
     const d = Math.min(2, devicePixelRatio || 1), one = H * w / h, old = $$('canvas', strip), todo = [];
     strip.innerHTML = list.map((c, i) => `<div class="scene-card" data-i="${i}" style="left:${c.start / total * 100}%;width:${c.duration / total * 100}%"><canvas></canvas>${c.scene?.headline ? `<span class="nm" translate="no">${esc(c.scene.headline.replace(/\*/g, ''))}</span>` : ''}<button type="button" class="tag" title="Ask for a change to scene ${i + 1}" aria-label="Ask for a change to scene ${i + 1}">${i + 1}</button></div>`).join('');
     list.forEach((c, i) => {
       const cv = strip.children[i].firstChild, x = cv.getContext('2d'), wide = c.duration / total * W, n = Math.max(1, Math.ceil(wide / one - 0.05)), from = stillAt(c), to = Math.max(from, end(c) - 0.2);
       cv.width = Math.max(1, Math.round(wide * d)); cv.height = Math.round(H * d); if (old[i]?.width) x.drawImage(old[i], 0, 0, cv.width, cv.height); // what was there stays until the new one is drawn
-      for (let k = 0; k < n; k++) todo.push({ x, k, t: from + (n > 1 ? k / (n - 1) : 0) * (to - from) });
+      for (let k = 0; k < n; k++) todo.push({ x, k, left: n > 1 ? k * one : Math.min(0, (wide - one) / 2), t: from + (n > 1 ? k / (n - 1) : 0) * (to - from) }); // a short scene shows the middle of its picture
     });
     if (again) engine.drawings(todo.map(q => q.t))?.then(() => { if (root.isConnected && engine.p === p) renderStrip(false); });
     todo.sort((a, b) => a.k - b.k); // one picture of every scene first; a few at a time, so nothing else has to wait
     (function some() {
       const t0 = performance.now(); if (run !== filming || !root.isConnected || engine.p !== p) return;
-      while (todo.length && performance.now() - t0 < 12) { const { x, k, t } = todo.shift(); x.drawImage(engine.still(t, Math.max(2, Math.round(one * d))), Math.round(k * one * d), 0); }
+      while (todo.length && performance.now() - t0 < 12) { const { x, left, t } = todo.shift(); x.drawImage(engine.still(t, Math.max(2, Math.round(one * d))), Math.round(left * d), 0); }
       if (todo.length) setTimeout(some);
     })();
-    markStrip(); highlightPlaying();
+    markStrip();
   }
-  const markStrip = () => { for (const el of strip.children) { const on = +el.dataset.i === selected; el.classList.toggle('sel', on); $('.tag', el).setAttribute('aria-pressed', on); } };
-  strip.onclick = e => { const i = +e.target.closest('.tag')?.parentNode.dataset.i; if (Number.isNaN(i)) return; choose(i === selected ? null : i); input.focus(); };
+  const markStrip = () => { for (const el of strip.children) { const on = +el.dataset.i === selected; el.classList.toggle('sel', on); $('.tag', el).setAttribute('aria-pressed', on); } highlightPlaying(); };
+  let slid = false; // the press began beside a number, or pulled it along (a phone gives a tap beside a button to the button); the keyboard has no detail
+  strip.onclick = here.onclick = e => { const n = e.target.closest('.tag'); if (!n || (slid && e.detail)) return; const i = n.textContent - 1; choose(i === selected ? null : i); input.focus(); };
   $('[data-addscene]', root).onclick = () => { if (!busy) doSend(tr('add a scene "Your next idea"')); };
   function highlightPlaying() {
-    const list = scenes(p), t = engine.t;
-    for (const el of strip.children) { const c = list[+el.dataset.i]; el.classList.toggle('playing', !!c && t >= c.start && t < end(c)); }
+    const list = scenes(p), t = engine.t, at = list.findIndex(c => t >= c.start && t < end(c)), n = at + 1;
+    for (const el of strip.children) el.classList.toggle('playing', +el.dataset.i === at);
+    here.hidden = !n || list[at].duration * perSec > 29; if (here.hidden) return;
+    here.style.left = `clamp(14px, ${t * perSec}px, calc(100% - 14px))`; here.setAttribute('aria-pressed', at === selected);
+    if (here.textContent !== String(n)) { here.textContent = n; here.title = `Ask for a change to scene ${n}`; here.setAttribute('aria-label', here.title); }
   }
   let room = 0; const sized = new ResizeObserver(() => { onResize(); clearTimeout(room); room = setTimeout(() => { if (root.isConnected && filmed !== `${scrub.clientWidth} ${scrub.clientHeight}`) renderStrip(false); }, filmed ? 120 : 0); }); // another width asks for another number of pictures
   let typing = false; // a field of the storyboard was just changed: its fields stay as they are, or the next one would lose the cursor
@@ -413,12 +419,15 @@ export function mountVibe(root, { home, studio }) {
     if (to != null) { e.preventDefault(); engine.seek(clamp(to, 0, d)); }
   };
   scrub.onpointerdown = e => {
-    if (e.button || e.target.closest('.tag')) return;
+    if (e.button) return;
     const dot = e.target.closest('[data-cm]');
     if (dot && !noting) return showNote(dot.dataset.cm);
-    scrub.setPointerCapture(e.pointerId);
+    slid = !e.target.closest('.tag'); if (slid) scrub.setPointerCapture(e.pointerId);
     const tAt = ev => { const r = scrub.getBoundingClientRect(); return clamp((ev.clientX - r.left) / r.width, 0, 1) * engine.duration(); };
-    const from = tAt(e), go = ev => { const t = tAt(ev); engine.seek(t); if (noting) { closeNote(); range = [Math.min(from, t), Math.max(from, t)]; renderMarks(); } };
+    const from = tAt(e), go = ev => {
+      if (!slid) { if (Math.abs(ev.clientX - e.clientX) < 5) return; slid = true; scrub.setPointerCapture(e.pointerId); }
+      const t = tAt(ev); engine.seek(t); if (noting) { closeNote(); range = [Math.min(from, t), Math.max(from, t)]; renderMarks(); }
+    };
     go(e); scrub.onpointermove = go;
     scrub.onpointerup = scrub.onpointercancel = () => {
       scrub.onpointermove = scrub.onpointerup = scrub.onpointercancel = null;
@@ -663,7 +672,7 @@ export function mountVibe(root, { home, studio }) {
     const c = claudeMode() === 'server' ? creditsNow() : null;
     const tag = $('#engine-tag', root);
     tag.innerHTML = `<b>${claudeMode() ? aiName().replace(/^Zhorts /, '<i>$&</i>') : 'Built-in AI'}</b>${c ? `<span class="long">${fmtCredits(c.total)} credits</span><span class="short">${fmtCredits(c.total)}</span>` : ''}${I.chev}`;
-    tag.title = c ? `${fmtCredits(c.monthly)} of ${fmtCredits(c.allowance)} monthly credits left${Number(c.extra) ? ` + ${fmtCredits(c.extra)} extra` : ''}. Refills ${c.resets_on}.` : '';
+    tag.title = c ? `${fmtCredits(c.monthly)} of ${fmtCredits(c.allowance)} monthly credits left${Number(c.extra) ? ` + ${fmtCredits(c.extra)} extra` : ''}. Refills ${dayOf(c.resets_on)}.` : '';
     tag.classList.toggle('low', !!c && Number(c.total) < 5);
   }
   $('#engine-tag', root).onclick = e => (claudeMode() === 'server' ? modelMenu(e.currentTarget, () => input.focus(), !!p.own?.on && !p.own.made) : openSettings());
