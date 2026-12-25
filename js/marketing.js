@@ -135,6 +135,8 @@ async function startProject({ name, prompt, files = [], aspect = '9:16', style =
   location.hash = '#/p/' + p.id;
 }
 
+export const notStarted = e => { console.warn('not started', e); toast('This browser couldn’t start a new project (its storage may be full). Delete an old project and try again.', 'error', 8000); };
+
 // ------------------------------------------------------------------ YouTube link helpers
 export function youtubeId(url) {
   const m = String(url).trim().match(/(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|embed\/|live\/|v\/)|youtu\.be\/)([\w-]{11})/i);
@@ -212,7 +214,7 @@ export function bindYtBox(root) {
   async function fromFile(f) {
     if (!f) return;
     if (!f.type.startsWith('video/')) return toast('That isn\'t a video file', 'error');
-    await startProject({ name: info?.title || f.name.replace(/\.\w+$/, ''), prompt: tr(`Make a ${len} second short from my clips${vid ? ` about "${title()}"` : ''}`) + (ask ? `. ${ask}` : ''), files: [f], style, source: vid ? source() : null });
+    await startProject({ name: info?.title || f.name.replace(/\.\w+$/, ''), prompt: tr(`Make a ${len} second short from my clips${vid ? ` about "${title()}"` : ''}`) + (ask ? `. ${ask}` : ''), files: [f], style, source: vid ? source() : null }).catch(notStarted);
   }
   $('#ytpick', root).onclick = () => fileIn.click();
   fileIn.onchange = e => fromFile(e.target.files[0]);
@@ -261,7 +263,7 @@ export function mountCreators(root) {
       <article><div class="z-fig z-trio" aria-hidden="true">${['Shorts', 'TikTok', 'Reels'].map((n, i) => `<span><canvas id="trio${i}"></canvas><small>${n}</small></span>`).join('')}</div><h3>Post everywhere</h3><p>Download a vertical MP4 ready for YouTube Shorts, TikTok and Instagram Reels.</p></article>
     </div></section>
 
-    <section class="z-wrap z-sec-b"><div class="z-asker z-night"><div><h2>Edit by asking. Like texting an editor.</h2><p>No timeline to learn. Press a request and watch the Short change.</p>
+    <section class="z-wrap z-sec-b"><div class="z-asker z-night"><div><h2>Edit by asking.<br>Like texting an editor.</h2><p>No timeline to learn. Press a request and watch the Short change.</p>
       <div class="z-thread" aria-live="polite"><div class="z-turns"></div></div><div class="z-quick"></div></div>${vidHTML('askvid', 'A sample Short that changes when you ask')}</div></section>
 
     <section class="z-wrap z-sec"><h2>Everything a Short needs, done for you</h2>
@@ -414,7 +416,7 @@ export function mountEditors(root) {
     if (!ta.value.trim() && !files.length) { pb.classList.add('touched'); return ta.focus(); }
     go.disabled = true;
     const text = ta.value.trim() || tr('Make a short from my clips');
-    startProject({ name: tr('Untitled edit'), prompt: text, files, aspect: $('#aspect', root).value });
+    startProject({ name: tr('Untitled edit'), prompt: text, files, aspect: $('#aspect', root).value }).catch(e => { go.disabled = false; notStarted(e); });
   }
   go.onclick = create;
   bindAspect(root); bindPicks(root); upd();
@@ -455,7 +457,7 @@ export function mountPricing(root) {
   root.innerHTML = `<div class="landing z z-pricing">
     ${headerHTML('pricing')}
     <section class="z-prc"><div class="z-wrap">
-      <div class="z-finder"><h1 class="z-big">How many Shorts a month?</h1><output id="much" for="howmany"></output>
+      <div class="z-finder"><h1 class="z-big">How many Shorts a&nbsp;month?</h1><output id="much" for="howmany"></output>
         <input type="range" id="howmany" min="1" max="120" value="12" aria-label="Shorts a month">
         <div class="z-fit"><div class="z-seg" role="group" aria-label="AI model">${PIPELINES.map((m, i) => `<button type="button" data-model="${i}" aria-pressed="${!i}">${m.name}</button>`).join('')}</div><p aria-live="polite"><span></span> <b></b></p></div></div>
       <div class="z-plans" id="plans"></div>

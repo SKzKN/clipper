@@ -9,7 +9,7 @@ import { Engine } from './engine.js';
 import { loadFonts } from './graphics.js';
 import { tr, lang } from './i18n.js';
 import { localPlan, applyOps, claudeMode, aiName, zhortsModel } from './ai.js';
-import { headerHTML, bindHeader, footerHTML, pickHTML, aspectHTML, bindPicks, bindAspect, isLoggedIn, IMPORT_IC, ytBoxHTML, bindYtBox, youtubeId, YT_LINK } from './marketing.js';
+import { headerHTML, bindHeader, footerHTML, pickHTML, aspectHTML, bindPicks, bindAspect, isLoggedIn, IMPORT_IC, ytBoxHTML, bindYtBox, youtubeId, YT_LINK, notStarted } from './marketing.js';
 import { publicHomeHTML, bindPublicHome } from './home.js';
 import { IC, zArt } from './site.js';
 import { Live, calm } from './take.js';
@@ -135,7 +135,8 @@ function bindBox(root, { open }) {
   pb.addEventListener('dragleave', e => { if (!pb.contains(e.relatedTarget)) pb.classList.remove('dragging'); });
   pb.addEventListener('drop', e => { e.preventDefault(); pb.classList.remove('dragging'); addFiles(e.dataTransfer.files); });
 
-  async function create() {
+  const create = () => make().catch(e => { go.disabled = false; notStarted(e); });
+  async function make() {
     if (empty()) { pb.classList.add('touched'); return ta.focus(); } // nothing to make yet: show where to write
     const text = ta.value.trim();
     // a YouTube link can't be downloaded, so it goes to the page that asks for the creator's own copy

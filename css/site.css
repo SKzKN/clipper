@@ -943,7 +943,6 @@ html[data-in=app], html[data-in=chat] { color-scheme: dark; } /* scroll bars and
   .cp-top { gap: 8px; padding: 0 12px; }
   .cp-film { gap: 10px; padding: 12px 12px 10px; }
   .cp-film > #play { width: 48px; height: 48px; }
-  .cp-film > [data-addscene] { display: none; }
   .cp-time { font-size: 15px; line-height: 1.2; }
   .cp-reel { height: var(--reel); }
   .cp-reel .cm-marks .span::after { height: var(--reel); }
@@ -954,6 +953,7 @@ html[data-in=app], html[data-in=chat] { color-scheme: dark; } /* scroll bars and
   .cp-ask { padding-top: 13px; }
   .cp-ask textarea { min-height: 26px; }
 }
+@media (max-width: 559px) { .cp-film > [data-addscene] { display: none; } }
 @media (max-width: 559px), (max-width: 760px) and (min-height: 501px) {
   .cp { --reel: 66px; grid-template: auto minmax(130px, 42%) auto minmax(0, 1fr) / minmax(0, 1fr); }
   .cp-top { height: 60px; }

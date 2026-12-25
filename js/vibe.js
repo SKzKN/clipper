@@ -91,7 +91,7 @@ export function mountVibe(root, { home, studio }) {
   </div>`;
 
   const cp = root.firstElementChild, msgs = $('#msgs', root), input = $('#input', root), send = $('#send', root), stage = $('#stage', root);
-  engine.attach($('#frame', root));
+  engine.attach($('#frame', cp));
   engine.loop = false;
 
   // ---------- chat ----------
@@ -171,6 +171,7 @@ export function mountVibe(root, { home, studio }) {
     let res;
     // no paid edit on words that make no sense: ask for the language first, and keep the request ready to send again
     const unclear = !away.length && claudeMode() === 'server' ? p.media.find(m => askLanguage(m)) : null;
+    if (gone && (away.length || unclear || deaf())) return leave(); // nobody is here to read why it can’t start: it is taken up again when the project is opened
     if (away.length) {
       res = { ops: [], reply: `I couldn’t load “${away[0].name}” from your account, so I haven’t started and this edit cost nothing. Check your internet connection and send your request again: it’s still in the box.` };
       if (!sent.length) { input.value = typed; autosize(); }
@@ -247,14 +248,14 @@ export function mountVibe(root, { home, studio }) {
   const autosize = () => { input.style.height = 'auto'; input.style.height = Math.min(200, input.scrollHeight) + 'px'; };
   const updSend = () => {
     send.disabled = busy || (!input.value.trim() && !pendingAtts.length && !comments().length);
-    cmBtn.disabled = busy || drawing || !scenes(p).length; drawBtn.disabled = $('[data-addscene]', root).disabled = busy || !scenes(p).length; // there has to be a video to point at
+    cmBtn.disabled = !noting && (busy || drawing || !scenes(p).length); drawBtn.disabled = $('[data-addscene]', cp).disabled = busy || !scenes(p).length; // there has to be a video to point at
   };
   input.addEventListener('input', () => { autosize(); updSend(); });
   input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); doSend(input.value, undefined, true); } });
   send.onclick = () => doSend(input.value, undefined, true);
   const finished = () => p.clips.some(c => c.type === 'video') && p.clips.some(c => c.type === 'title' || c.type === 'graphic'); // footage with titles or graphics on it
   function renderAtts() {
-    $('#atts', root).innerHTML = (markup ? `<div class="attach markup-chip"><img src="${markup.img}"><span>${PEN} Scene ${markup.scene + 1}${markup.targets[0] ? ' · ' + KIND_LABEL[markup.targets[0].kind] : ''}</span><button data-rmmark title="Remove drawing">${I.x}</button></div>` : '') + pendingAtts.map(id => { const m = mediaOf(p, id); return m ? `<div class="attach">${m.thumb ? `<img src="${m.thumb}">` : `<div class="ph">${m.type === 'audio' ? '♪' : '▶'}</div>`}<span>${esc(m.name)}</span><button data-rm="${id}">${I.x}</button></div>` : ''; }).join('');
+    $('#atts', cp).innerHTML = (markup ? `<div class="attach markup-chip"><img src="${markup.img}"><span>${PEN} Scene ${markup.scene + 1}${markup.targets[0] ? ' · ' + KIND_LABEL[markup.targets[0].kind] : ''}</span><button data-rmmark title="Remove drawing">${I.x}</button></div>` : '') + pendingAtts.map(id => { const m = mediaOf(p, id); return m ? `<div class="attach">${m.thumb ? `<img src="${m.thumb}">` : `<div class="ph">${m.type === 'audio' ? '♪' : '▶'}</div>`}<span>${esc(m.name)}</span><button data-rm="${id}">${I.x}</button></div>` : ''; }).join('');
     updSend();
   }
   async function addFiles(list) {
@@ -263,11 +264,11 @@ export function mountVibe(root, { home, studio }) {
     }
     saveProject(p); renderAtts(); ensureTranscripts(p);
   }
-  $('[data-attach]', root).onclick = () => $('#file', root).click();
-  $('#file', root).onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
-  $('#atts', root).onclick = e => { if (e.target.closest('[data-rmmark]')) { markup = null; renderAtts(); renderSel(); return; } const b = e.target.closest('[data-rm]'); if (b) { pendingAtts.splice(pendingAtts.indexOf(b.dataset.rm), 1); renderAtts(); } };
+  $('[data-attach]', cp).onclick = () => $('#file', cp).click();
+  $('#file', cp).onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
+  $('#atts', cp).onclick = e => { if (e.target.closest('[data-rmmark]')) { markup = null; renderAtts(); renderSel(); return; } const b = e.target.closest('[data-rm]'); if (b) { pendingAtts.splice(pendingAtts.indexOf(b.dataset.rm), 1); renderAtts(); } };
   // a style of its own for this video, designed from what is said in it (ownStyle in js/ai.js)
-  const ownBtn = $('#own', root);
+  const ownBtn = $('#own', cp);
   const renderOwn = () => {
     const on = !!p.own?.on, takes = zhortsModel().per10; ownBtn.classList.toggle('on', on); ownBtn.setAttribute('aria-pressed', on);
     ownBtn.title = !on ? `Have this video drawn from scratch, from what is said in it. Takes about ${takes} credits for every 10 seconds.` : p.own.made ? 'This video has its own style. Ask for “a new style” to get another one.' : `On: with your next request this video is also drawn from scratch. That takes about ${takes} credits for every 10 seconds.`;
@@ -277,13 +278,13 @@ export function mountVibe(root, { home, studio }) {
     if (p.own.on && claudeMode() == null) toast('Log in to have a style designed for this video.'); else if (p.own.on && !p.own.made) warnOwn();
   };
   renderOwn();
-  const comp = $('#composer', root);
+  const comp = $('#composer', cp);
   for (const e of ['pointerdown', 'keydown', 'input']) comp.addEventListener(e, () => comp.classList.add('touched')); // the field is ready from the start; its ring waits for a person
   comp.addEventListener('dragover', e => { e.preventDefault(); comp.classList.add('drag'); });
   comp.addEventListener('dragleave', () => comp.classList.remove('drag'));
   comp.addEventListener('drop', e => { e.preventDefault(); comp.classList.remove('drag'); addFiles([...e.dataTransfer.files]); });
   function renderSel() {
-    $('#selpill', root).innerHTML = selected != null && scenes(p)[selected] ? `<span class="attach sel-chip"><b>Scene ${selected + 1}</b><button type="button" data-unsel aria-label="Ask about the whole video">${I.x}</button></span>` : '';
+    $('#selpill', cp).innerHTML = selected != null && scenes(p)[selected] ? `<span class="attach sel-chip"><b>Scene ${selected + 1}</b><button type="button" data-unsel aria-label="Ask about the whole video">${I.x}</button></span>` : '';
     input.placeholder = comments().length ? 'Anything else? Or just send your comments.' : markup ? `What should change in the marked ${KIND_LABEL[markup.targets[0]?.kind] || 'area'}? e.g. “make this bigger”` : selected != null ? `Ask for a change to scene ${selected + 1}…` : p.own?.on && !p.own.made ? (p.media.length || p.clips.length ? 'What should I make? I’ll design a new style for it too.' : 'What is the video about? I’ll design a style for it.') : scenes(p).length ? 'Ask for any change…' : 'Ask Zhorts…';
   }
   // The scene a request is about: chosen with its number on the film, or on the storyboard.
@@ -291,7 +292,7 @@ export function mountVibe(root, { home, studio }) {
     selected = i; const s = scenes(p)[i]; if (s) { engine.pause(); engine.seek(s.start + Math.min(0.9, s.duration * 0.5)); }
     renderSel(); markStrip(); renderBoard();
   }
-  $('#selpill', root).onclick = e => { if (e.target.closest('[data-unsel]')) { choose(null); input.focus(); } };
+  $('#selpill', cp).onclick = e => { if (e.target.closest('[data-unsel]')) { choose(null); input.focus(); } };
 
   msgs.addEventListener('click', e => {
     const mk = e.target.closest('[data-short]');
@@ -318,25 +319,26 @@ export function mountVibe(root, { home, studio }) {
   // The film: every scene is as long as its time in the video, with its pictures side by side. Press or drag anywhere to move
   // through the video, also from a number; pressing the number of a scene asks for a change to that scene alone. A scene too short
   // for its number shows it at the marker, when the marker stands there.
-  const scrub = $('#scrub', root), strip = $('#strip', root), here = $('#here', root), knob = $('#knob', root), board = $('#board', root), boardBtn = $('#boardbtn', root);
+  const scrub = $('#scrub', cp), strip = $('#strip', cp), here = $('#here', cp), knob = $('#knob', cp), board = $('#board', cp), boardBtn = $('#boardbtn', cp);
   engine.posters().then(() => renderStrip()); // the small pictures are drawn once, so draw them again when there is a still to show
   const stillAt = c => c.start + Math.min(1.2, c.duration * 0.6);
+  const small = (t, w) => { const on = engine.playing; engine.playing = false; try { return engine.still(t, w); } finally { engine.playing = on; } }; // asks for its own drawing alone, also while the video plays: what plays needs the next ones first
   let filming = 0, filmed = '', perSec = 0;
   function renderStrip(again = true) {
     const list = scenes(p), total = engine.duration(), { w, h } = canvasSize(p), W = scrub.clientWidth, H = scrub.clientHeight, run = ++filming; filmed = W && H ? `${W} ${H}` : ''; if (!filmed) return;
     perSec = W / total; strip.style.setProperty('--gap', (W / list.length > 24 ? 1.5 : W / list.length > 8 ? 1 : 0.5) + 'px');
     const d = Math.min(2, devicePixelRatio || 1), one = H * w / h, old = $$('canvas', strip), todo = [];
-    strip.innerHTML = list.map((c, i) => `<div class="scene-card" data-i="${i}" style="left:${c.start / total * 100}%;width:${c.duration / total * 100}%"><canvas></canvas>${c.scene?.headline ? `<span class="nm" translate="no">${esc(c.scene.headline.replace(/\*/g, ''))}</span>` : ''}<button type="button" class="tag" title="Ask for a change to scene ${i + 1}" aria-label="Ask for a change to scene ${i + 1}">${i + 1}</button></div>`).join('');
+    strip.innerHTML = list.map((c, i) => `<div class="scene-card" data-i="${i}" style="left:${c.start / total * 100}%;width:${c.duration / total * 100}%"><canvas title="${esc(c.scene?.headline && c.duration * perSec > 60 ? '' : c.scene?.headline?.replace(/\*/g, '') || c.name)}" translate="no"></canvas>${c.scene?.headline ? `<span class="nm" translate="no">${esc(c.scene.headline.replace(/\*/g, ''))}</span>` : ''}<button type="button" class="tag" title="Ask for a change to scene ${i + 1}" aria-label="Ask for a change to scene ${i + 1}">${i + 1}</button></div>`).join('');
     list.forEach((c, i) => {
       const cv = strip.children[i].firstChild, x = cv.getContext('2d'), wide = c.duration / total * W, n = Math.max(1, Math.ceil(wide / one - 0.05)), from = stillAt(c), to = Math.max(from, end(c) - 0.2);
       cv.width = Math.max(1, Math.round(wide * d)); cv.height = Math.round(H * d); if (old[i]?.width) x.drawImage(old[i], 0, 0, cv.width, cv.height); // what was there stays until the new one is drawn
       for (let k = 0; k < n; k++) todo.push({ x, k, left: n > 1 ? k * one : Math.min(0, (wide - one) / 2), t: from + (n > 1 ? k / (n - 1) : 0) * (to - from) }); // a short scene shows the middle of its picture
     });
-    if (again) engine.drawings(todo.map(q => q.t))?.then(() => { if (root.isConnected && engine.p === p) renderStrip(false); });
+    if (again) engine.drawings(todo.map(q => q.t))?.then(() => { if (cp.isConnected && engine.p === p) renderStrip(false); });
     todo.sort((a, b) => a.k - b.k); // one picture of every scene first; a few at a time, so nothing else has to wait
     (function some() {
-      const t0 = performance.now(); if (run !== filming || !root.isConnected || engine.p !== p) return;
-      while (todo.length && performance.now() - t0 < 12) { const { x, left, t } = todo.shift(); x.drawImage(engine.still(t, Math.max(2, Math.round(one * d))), Math.round(left * d), 0); }
+      const t0 = performance.now(); if (run !== filming || !cp.isConnected || engine.p !== p) return;
+      while (todo.length && performance.now() - t0 < 12) { const { x, left, t } = todo.shift(); x.drawImage(small(t, Math.max(2, Math.round(one * d))), Math.round(left * d), 0); }
       if (todo.length) setTimeout(some);
     })();
     markStrip();
@@ -344,7 +346,7 @@ export function mountVibe(root, { home, studio }) {
   const markStrip = () => { for (const el of strip.children) { const on = +el.dataset.i === selected; el.classList.toggle('sel', on); $('.tag', el).setAttribute('aria-pressed', on); } highlightPlaying(); };
   let slid = false; // the press began beside a number, or pulled it along (a phone gives a tap beside a button to the button); the keyboard has no detail
   strip.onclick = here.onclick = e => { const n = e.target.closest('.tag'); if (!n || (slid && e.detail)) return; const i = n.textContent - 1; choose(i === selected ? null : i); input.focus(); };
-  $('[data-addscene]', root).onclick = () => { if (!busy) doSend(tr('add a scene "Your next idea"')); };
+  $('[data-addscene]', cp).onclick = () => { if (!busy) doSend(tr('add a scene "Your next idea"')); };
   function highlightPlaying() {
     const list = scenes(p), t = engine.t, at = list.findIndex(c => t >= c.start && t < end(c)), n = at + 1;
     for (const el of strip.children) el.classList.toggle('playing', +el.dataset.i === at);
@@ -352,12 +354,12 @@ export function mountVibe(root, { home, studio }) {
     here.style.left = `clamp(14px, ${t * perSec}px, calc(100% - 14px))`; here.setAttribute('aria-pressed', at === selected);
     if (here.textContent !== String(n)) { here.textContent = n; here.title = `Ask for a change to scene ${n}`; here.setAttribute('aria-label', here.title); }
   }
-  let room = 0; const sized = new ResizeObserver(() => { onResize(); clearTimeout(room); room = setTimeout(() => { if (root.isConnected && filmed !== `${scrub.clientWidth} ${scrub.clientHeight}`) renderStrip(false); }, filmed ? 120 : 0); }); // another width asks for another number of pictures
+  let room = 0; const sized = new ResizeObserver(() => { onResize(); clearTimeout(room); room = setTimeout(() => { if (cp.isConnected && filmed !== `${scrub.clientWidth} ${scrub.clientHeight}`) renderStrip(false); }, filmed ? 120 : 0); }); // another width asks for another number of pictures
   let typing = false; // a field of the storyboard was just changed: its fields stay as they are, or the next one would lose the cursor
   function renderBoard(again = true) {
     if (view !== 'board') return;
-    const list = scenes(p), pic = c => engine.still(stillAt(c), 240).toDataURL('image/jpeg', 0.8);
-    if (again) engine.drawings(list.map(stillAt))?.then(() => { if (view === 'board' && root.isConnected && engine.p === p && !board.contains(document.activeElement)) renderBoard(false); });
+    const list = scenes(p), pic = c => small(stillAt(c), 240).toDataURL('image/jpeg', 0.8);
+    if (again) engine.drawings(list.map(stillAt))?.then(() => { if (view === 'board' && cp.isConnected && engine.p === p && !board.contains(document.activeElement)) renderBoard(false); });
     if (typing) return $$('.bthumb img', board).forEach((im, i) => { if (list[i]) im.src = pic(list[i]); });
     board.innerHTML = `<header><h2>Storyboard</h2><button type="button" class="zb md" data-back>Back to the video</button></header>${list.length ? list.map((c, i) => `
       <article class="board-card ${i === selected ? 'sel' : ''}" data-i="${i}">
@@ -391,29 +393,30 @@ export function mountVibe(root, { home, studio }) {
 
   const setMode = () => { cp.dataset.mode = view === 'board' ? 'board' : drawing ? 'draw' : noting ? 'note' : 'watch'; }; // the layout follows this
   function setView(v) {
-    view = v; if (v !== 'preview') { setNoting(false); if (drawing) stopDraw(); }
+    view = v; if (v !== 'preview') setNoting(false); // a drawing waits until you are back
     boardBtn.setAttribute('aria-pressed', v === 'board'); setMode();
     stage.hidden = v !== 'preview'; board.hidden = v !== 'board';
     if (v === 'preview') placePins(); else board.scrollTop = 0;
     renderBoard(); updSend();
   }
   boardBtn.onclick = () => setView(view === 'board' ? 'preview' : 'board');
-  const shape = $('#aspect', root); shape.value = p.settings.aspect; bindPicks(root); bindAspect(root);
+  const shape = $('#aspect', cp); shape.value = p.settings.aspect; bindPicks(root); bindAspect(root);
   shape.addEventListener('change', () => { const a = shape.value; if (a !== p.settings.aspect) commit('Aspect ' + a, pp => { pp.settings.aspect = a; }); });
+  let byMouse = false; shape.addEventListener('pointerdown', () => { byMouse = true; }); shape.addEventListener('blur', () => { byMouse = false; }); // opened with the mouse, the keys still belong to the video
 
   // playing
-  const playBtn = $('#play', root), clock = $('#tc', root);
+  const playBtn = $('#play', cp), clock = $('#tc', cp);
   const onTime = t => {
     const d = engine.duration(), now = `${fmt(t)} / ${fmt(d)}`;
     if (clock.textContent !== now) { clock.innerHTML = `<b>${fmt(t)}</b> / ${fmt(d)}`; knob.setAttribute('aria-valuemax', Math.round(d)); knob.setAttribute('aria-valuenow', Math.round(t)); knob.setAttribute('aria-valuetext', now); }
     knob.style.left = (d ? (t / d) * 100 : 0) + '%';
     highlightPlaying(); renderPins();
   };
-  const onState = pl => { playBtn.innerHTML = pl ? I.pause : I.play; playBtn.setAttribute('aria-label', pl ? 'Pause' : 'Play'); $('#bigplay', root).classList.toggle('paused', !pl); };
+  const onState = pl => { playBtn.innerHTML = pl ? I.pause : I.play; playBtn.setAttribute('aria-label', pl ? 'Pause' : 'Play'); $('#bigplay', cp).classList.toggle('paused', !pl); };
   const offT = engine.onTime(onTime), offS = engine.onState(onState);
   playBtn.onclick = () => engine.toggle();
   stage.onclick = e => { if (drawing || noting || e.target.closest('.gen-overlay, .draw-bar, .cm-pin, .cm-pop, .clip-load .btn')) return; engine.toggle(); };
-  $('#loop', root).onclick = e => { engine.loop = !engine.loop; e.currentTarget.setAttribute('aria-pressed', engine.loop); };
+  $('#loop', cp).onclick = e => { engine.loop = !engine.loop; e.currentTarget.setAttribute('aria-pressed', engine.loop); };
   knob.onkeydown = e => {
     const d = engine.duration(), to = { ArrowLeft: engine.t - 1, ArrowRight: engine.t + 1, PageDown: engine.t - 5, PageUp: engine.t + 5, Home: 0, End: d }[e.key];
     if (to != null) { e.preventDefault(); engine.seek(clamp(to, 0, d)); }
@@ -425,6 +428,7 @@ export function mountVibe(root, { home, studio }) {
     slid = !e.target.closest('.tag'); if (slid) scrub.setPointerCapture(e.pointerId);
     const tAt = ev => { const r = scrub.getBoundingClientRect(); return clamp((ev.clientX - r.left) / r.width, 0, 1) * engine.duration(); };
     const from = tAt(e), go = ev => {
+      if (ev.type === 'pointermove' && !ev.buttons && ev.pointerType !== 'touch') return scrub.onpointerup(); // let go outside, after a press on a number
       if (!slid) { if (Math.abs(ev.clientX - e.clientX) < 5) return; slid = true; scrub.setPointerCapture(e.pointerId); }
       const t = tAt(ev); engine.seek(t); if (noting) { closeNote(); range = [Math.min(from, t), Math.max(from, t)]; renderMarks(); }
     };
@@ -438,20 +442,20 @@ export function mountVibe(root, { home, studio }) {
   };
 
   // top bar
-  $('[data-home]', root).onclick = home;
-  $('[data-settings]', root).onclick = () => { openSettings(); };
-  $('[data-studio]', root).onclick = studio;
-  $('[data-export]', root).onclick = e => exportMenu(e.currentTarget, { onStudio: studio });
-  $('[data-more]', root).onclick = e => dropdown(e.currentTarget, `<div class="it" data-do="settings">${I.gear}<div>AI settings</div></div><div class="it" data-do="studio">${I.sliders}<div>Open in Studio<small>Full editor: timeline, color, audio, deliver</small></div></div>`, { // where there is no room for both
+  $('[data-home]', cp).onclick = home;
+  $('[data-settings]', cp).onclick = () => { openSettings(); };
+  $('[data-studio]', cp).onclick = studio;
+  $('[data-export]', cp).onclick = e => exportMenu(e.currentTarget, { onStudio: studio });
+  $('[data-more]', cp).onclick = e => dropdown(e.currentTarget, `<div class="it" data-do="settings">${I.gear}<div>AI settings</div></div><div class="it" data-do="studio">${I.sliders}<div>Open in Studio<small>Full editor: timeline, color, audio, deliver</small></div></div>`, { // where there is no room for both
     onMount(d, close) { d.addEventListener('click', ev => { const it = ev.target.closest('[data-do]'); if (!it) return; close(); if (it.dataset.do === 'studio') studio(); else openSettings(); }); },
   });
-  const pname = $('#pname', root);
+  const pname = $('#pname', cp);
   pname.onchange = () => commit('Rename', pp => { pp.name = pname.value.trim() || 'Untitled short'; });
   pname.onkeydown = e => { if (e.key === 'Enter') pname.blur(); };
 
   // ---------- draw on the preview ----------
   // Shapes are stored in frame-relative coordinates (0..1) so they survive resizes.
-  const layer = $('#drawlayer', root), lctx = layer.getContext('2d'), bar = $('#drawbar', root), drawBtn = $('#drawbtn', root);
+  const layer = $('#drawlayer', cp), lctx = layer.getContext('2d'), bar = $('#drawbar', cp), drawBtn = $('#drawbtn', cp);
   let drawing = false, tool = 'pen', ink = INK[0], shapes = [], cur = null;
   function placeLayer() {
     const r = engine.canvas.getBoundingClientRect(), sr = stage.getBoundingClientRect(), dpr = devicePixelRatio || 1;
@@ -518,7 +522,7 @@ export function mountVibe(root, { home, studio }) {
     if (a) ({ undo: () => { shapes.pop(); paint(); }, clear: () => { shapes = []; paint(); }, cancel: stopDraw, done: finishDraw })[a.dataset.dact]();
     refreshBar();
   };
-  drawBtn.onclick = () => { if (drawing) return stopDraw(); if (view !== 'preview') setView('preview'); startDraw(); };
+  drawBtn.onclick = () => { if (view !== 'preview') { setView('preview'); if (drawing) return; } if (drawing) stopDraw(); else startDraw(); }; // from the storyboard, back to a drawing that waits
 
   // What did the user mark? Compare their strokes with the element boxes the engine draws at this time.
   function shapeBox(s) {
@@ -572,7 +576,7 @@ export function mountVibe(root, { home, studio }) {
   }
   const tc = t => `${Math.floor(t / 60)}:${(Math.floor(t * 10) / 10 % 60).toFixed(1).padStart(4, '0')}`;
   const when = m => (m.to != null ? `${tc(m.from)}–${tc(m.to)}` : tc(m.from));
-  const cmLayer = $('#cmlayer', root), cmBtn = $('#cmbtn', root);
+  const cmLayer = $('#cmlayer', cp), cmBtn = $('#cmbtn', cp);
 
   function setNoting(on) {
     if (on && (busy || drawing || !scenes(p).length)) return; if (on && view !== 'preview') setView('preview');
@@ -580,7 +584,7 @@ export function mountVibe(root, { home, studio }) {
     if (on) engine.pause(); else closeNote();
     cmBtn.style.minWidth = on ? cmBtn.offsetWidth + 'px' : ''; // the bar keeps its width
     stage.classList.toggle('noting', on); cmBtn.setAttribute('aria-pressed', String(on)); cmBtn.setAttribute('aria-label', $('span', cmBtn).textContent = on ? 'Done' : 'Comment'); setMode();
-    renderPins(); renderMarks();
+    renderPins(); renderMarks(); updSend();
   }
   // the pins sit over the frame, wherever the stage puts it
   function placePins() {
@@ -596,14 +600,14 @@ export function mountVibe(root, { home, studio }) {
   function renderMarks() {
     const d = engine.duration() || 1, bar = (a, b, cls, attr = '', n = '') => `<i class="${cls}" ${attr} style="left:${a / d * 100}%;${b != null ? `width:${Math.max(0.4, (b - a) / d * 100)}%` : ''}">${n}</i>`;
     const sel = range || (draft && draft.to != null ? [draft.from, draft.to] : null);
-    $('#cmmarks', root).innerHTML = comments().map((c, i) => { const m = moment(c); return bar(m.from, m.to, m.to != null ? 'span' : 'dot', `data-cm="${c.id}" title="${esc(`${i + 1}. ${c.text}`)}"`); }).join('') + (sel ? bar(sel[0], sel[1], 'span new') : '');
+    $('#cmmarks', cp).innerHTML = comments().map((c, i) => { const m = moment(c); return bar(m.from, m.to, m.to != null ? 'span' : 'dot', `data-cm="${c.id}" title="${esc(`${i + 1}. ${c.text}`)}"`); }).join('') + (sel ? bar(sel[0], sel[1], 'span new') : '');
   }
   function renderNotes() {
     const list = comments();
-    $('#cmlist', root).innerHTML = list.length ? `<div class="cm-head">${NOTE} ${list.length} comment${list.length > 1 ? 's' : ''}<div class="spacer"></div><button type="button" data-cmclear>Clear</button></div>${list.map((c, i) => `<div class="cm-row"><button type="button" class="go" data-cm="${c.id}" title="Show and edit"><b>${i + 1}</b><span class="t">${when(moment(c))}</span><span class="x">${esc(c.text)}</span></button><button type="button" class="rm" data-cmrm="${c.id}" aria-label="Remove comment ${i + 1}">${I.x}</button></div>`).join('')}` : '';
+    $('#cmlist', cp).innerHTML = list.length ? `<div class="cm-head">${NOTE} ${list.length} comment${list.length > 1 ? 's' : ''}<div class="spacer"></div><button type="button" data-cmclear>Clear</button></div>${list.map((c, i) => `<div class="cm-row"><button type="button" class="go" data-cm="${c.id}" title="Show and edit"><b>${i + 1}</b><span class="t">${when(moment(c))}</span><span class="x">${esc(c.text)}</span></button><button type="button" class="rm" data-cmrm="${c.id}" aria-label="Remove comment ${i + 1}">${I.x}</button></div>`).join('')}` : '';
     renderPins(); renderMarks(); updSend(); renderSel();
   }
-  function closeNote() { root.querySelector('.cm-pop')?.remove(); draft = null; renderPins(); renderMarks(); }
+  function closeNote() { cp.querySelector('.cm-pop')?.remove(); draft = null; renderPins(); renderMarks(); }
   function openNote(d, text = '') {
     closeNote(); draft = d; engine.pause(); engine.seek(d.from);
     const pop = document.createElement('form'); pop.className = 'cm-pop';
@@ -654,7 +658,7 @@ export function mountVibe(root, { home, studio }) {
     const r = cmLayer.getBoundingClientRect();
     openNote({ from: engine.t, point: { x: +clamp((e.clientX - r.left) / r.width, 0, 1).toFixed(3), y: +clamp((e.clientY - r.top) / r.height, 0, 1).toFixed(3) } });
   };
-  $('#cmlist', root).onclick = e => {
+  $('#cmlist', cp).onclick = e => {
     const rm = e.target.closest('[data-cmrm]'), go = e.target.closest('[data-cm]');
     if (rm) p.comments = comments().filter(c => c.id !== rm.dataset.cmrm); else if (e.target.closest('[data-cmclear]')) p.comments = []; else return go && showNote(go.dataset.cm);
     closeNote(); saveProject(p); renderNotes();
@@ -670,12 +674,12 @@ export function mountVibe(root, { home, studio }) {
   }
   function renderEngineTag() {
     const c = claudeMode() === 'server' ? creditsNow() : null;
-    const tag = $('#engine-tag', root);
+    const tag = $('#engine-tag', cp);
     tag.innerHTML = `<b>${claudeMode() ? aiName().replace(/^Zhorts /, '<i>$&</i>') : 'Built-in AI'}</b>${c ? `<span class="long">${fmtCredits(c.total)} credits</span><span class="short">${fmtCredits(c.total)}</span>` : ''}${I.chev}`;
     tag.title = c ? `${fmtCredits(c.monthly)} of ${fmtCredits(c.allowance)} monthly credits left${Number(c.extra) ? ` + ${fmtCredits(c.extra)} extra` : ''}. Refills ${dayOf(c.resets_on)}.` : '';
     tag.classList.toggle('low', !!c && Number(c.total) < 5);
   }
-  $('#engine-tag', root).onclick = e => (claudeMode() === 'server' ? modelMenu(e.currentTarget, () => input.focus(), !!p.own?.on && !p.own.made) : openSettings());
+  $('#engine-tag', cp).onclick = e => (claudeMode() === 'server' ? modelMenu(e.currentTarget, () => input.focus(), !!p.own?.on && !p.own.made) : openSettings());
   const offCredits = onCredits(() => { renderEngineTag(); renderOwn(); }), offModel = bus.on('model', () => { renderEngineTag(); renderOwn(); });
 
   // ---------- transcripts of the user's clips ----------
@@ -683,7 +687,7 @@ export function mountVibe(root, { home, studio }) {
   function renderTx() {
     const rows = p.media.filter(m => (m.type === 'video' || m.type === 'audio') && (txStatus(m.id) || (m.transcript && m.transcript.status !== 'none'))).slice(-3);
     const lost = p.media.filter(m => clipLoad(m.id)?.state === 'missing').slice(-3).map(m => `<div class="tx-row err"><span class="tx-ic">!</span><span class="tx-name" title="${esc(m.name)}">${esc(m.name)}</span><span class="tx-what" title="Open this project on the phone or computer you added the clip from.">This clip isn’t in your account yet</span><button class="tx-btn" data-bring>Try again</button></div>`).join('');
-    $('#tx', root).innerHTML = lost + rows.map(m => {
+    $('#tx', cp).innerHTML = lost + rows.map(m => {
       const s = txStatus(m.id), t = m.transcript;
       const name = `<span class="tx-name" title="${esc(m.name)}">${esc(m.name)}</span>`;
       if (s) {
@@ -698,12 +702,12 @@ export function mountVibe(root, { home, studio }) {
       return `<div class="tx-row"><span class="tx-ic ok">${I.check}</span>${name}<span class="tx-what">${t.segments.length ? `${mmss(t.seconds || 0)} of speech` : 'No speech found'}${t.credits ? ` · ${fmtCredits(t.credits)} credits` : ''}${t.note === 'busy' ? ' · <span title="The Estonian speech server had no free machine, so the simpler model in your browser did it and may have misheard words.">rough version</span>' : ''}</span>${langSel}${t.note === 'busy' ? `<button class="tx-btn" data-tx-retry="${m.id}">Redo</button>` : ''}${t.segments.length ? `<button class="tx-btn" data-tx-view="${m.id}">Text</button>` : ''}</div>`;
     }).join('');
   }
-  $('#tx', root).addEventListener('change', e => {
+  $('#tx', cp).addEventListener('change', e => {
     const sel = e.target.closest('[data-tx-lang]'); if (!sel) return;
     const m = mediaOf(p, sel.dataset.txLang);
     retranscribe(p, m.id, sel.value, sel.value === 'auto' && !!askLanguage(m)); renderTx();
   });
-  $('#tx', root).addEventListener('click', e => {
+  $('#tx', cp).addEventListener('click', e => {
     if (e.target.closest('[data-bring]')) return bringAgain(p, ['missing']);
     const r = e.target.closest('[data-tx-retry]');
     if (r) { const m = mediaOf(p, r.dataset.txRetry); retranscribe(p, m.id, m.transcript?.lang || p.settings.speechLang || 'auto'); renderTx(); return; }
@@ -723,13 +727,13 @@ export function mountVibe(root, { home, studio }) {
   renderTx();
   ensureTranscripts(p);
   const SAVED = { saving: 'Saving…', saved: 'Saved', failed: user() ? 'Not saved on this device' : 'Not saved' };
-  const showSaved = () => { const s = $('#saved', root); if (s) s.textContent = SAVED[saveState(p)]; };
+  const showSaved = () => { const s = $('#saved', cp); if (s) s.textContent = SAVED[saveState(p)]; };
   const offSaved = bus.on('saved', ({ id }) => { if (id === p.id) showSaved(); });
   const offChange = bus.on('change', () => { renderAll(); showSaved(); });
 
   const onKey = e => {
-    if (e.target.closest('input,textarea,select')) return;
-    if (drawing) {
+    const box = e.target.closest('input,textarea,select'); if (box && !(box === shape && (byMouse || e.metaKey || e.ctrlKey))) return;
+    if (drawing && view === 'preview') {
       if (e.key === 'Escape') { e.preventDefault(); stopDraw(); }
       else if ((e.metaKey || e.ctrlKey) && e.key === 'z') { e.preventDefault(); shapes.pop(); paint(); }
       else if (e.key === 'Enter') { e.preventDefault(); finishDraw(); }
@@ -738,7 +742,7 @@ export function mountVibe(root, { home, studio }) {
     if (noting && e.key === 'Escape') { e.preventDefault(); draft ? closeNote() : setNoting(false); return; }
     if (e.key.toLowerCase() === 'c' && !e.metaKey && !e.ctrlKey && view === 'preview') { e.preventDefault(); setNoting(!noting); return; }
     if (e.key.toLowerCase() === 'd' && !e.metaKey && !e.ctrlKey && view === 'preview') { e.preventDefault(); startDraw(); return; }
-    if (e.code === 'Space') { e.preventDefault(); engine.toggle(); }
+    if (e.code === 'Space') { e.preventDefault(); if (!drawing) engine.toggle(); }
     const k = e.key.toLowerCase();
     if ((e.metaKey || e.ctrlKey) && (k === 'y' || (k === 'z' && e.shiftKey))) { e.preventDefault(); const l = redo(); toast(l ? 'Redid: ' + l : 'Nothing to redo'); }
     else if ((e.metaKey || e.ctrlKey) && k === 'z') { e.preventDefault(); const l = undo(); toast(l ? 'Undid: ' + l : 'Nothing to undo'); }
@@ -750,7 +754,10 @@ export function mountVibe(root, { home, studio }) {
 
   // a prompt handed over from the landing page
   const pend = localStorage.getItem('zhorts.pending.' + p.id);
-  if (pend) { localStorage.removeItem('zhorts.pending.' + p.id); const { text, attachments } = JSON.parse(pend); setTimeout(() => doSend(text, attachments || []), 250); }
+  if (pend) setTimeout(() => { // left again before it went out, or taken by another tab: it is not sent from here, and the first keeps it for the next visit
+    if (gone || !localStorage.getItem('zhorts.pending.' + p.id)) return;
+    localStorage.removeItem('zhorts.pending.' + p.id); const { text, attachments } = JSON.parse(pend); doSend(text, attachments || []);
+  }, 250);
   else if (p.chat.at(-1)?.role === 'user' && jobOf(p.id)) goOn(false);
   else setTimeout(() => input.focus(), 50);
 
