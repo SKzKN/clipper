@@ -20,6 +20,7 @@
 .z-on.z-plain { --bg: var(--panel); --card: var(--page); }
 .z-night { --page: #0b0b0d; --ink: #fff; --soft: #b4b4bd; --line: #2b2b31; --panel: #1b1b1f; color: var(--ink); }
 html[data-in=public] { background: #fff; }
+html[data-in=public]:has(.z-nav.z-night) { background: #0b0b0d; } /* a phone paints its own bars in this colour: black while the menu lies over black */
 html[data-in=app], html[data-in=chat] { color-scheme: dark; } /* scroll bars and lists of the system */
 
 .z :is(h1, h2, h3, h4, p) { margin: 0; }
