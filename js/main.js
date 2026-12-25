@@ -24,7 +24,12 @@ let dispose = null, current = 0, shown = null, routed = null;
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 // What lies around a page (the ground behind it, scroll bars, windows on top) follows where we are: the white public pages, the black app, the chat editor or Studio.
 const placeOf = page => /^#\/studio\//.test(page) ? 'studio' : /^#\/p\//.test(page) ? 'chat' : /^#\/(projects|templates|import|claim)\b/.test(page) || (isLoggedIn() && !/^#\/(login|editors|pricing|privacy|terms)\b/.test(page)) ? 'app' : 'public';
+// Safari may get here before the styles do, and uses none of them until the last one (the letters) is there. Pages measure
+// themselves as they are put up, so the first one waits for them all; nothing can be seen before that anyway.
+let styled = false;
+const styles = new Promise(r => { if (document.readyState === 'complete' || [...document.querySelectorAll('link[rel=stylesheet]')].every(l => l.sheet)) r(); else addEventListener('load', r); }).then(() => { styled = true; });
 function show(turn, mount) {
+  if (!styled) return styles.then(() => show(turn, mount));
   const page = location.hash.split('?')[0], moved = shown !== null && shown !== page;
   let done = false;
   const put = () => { if (!done && turn === current) { done = true; dispose?.(); document.documentElement.dataset.in = placeOf(page); dispose = mount(); shown = page; } }; // not when the visitor has already gone on

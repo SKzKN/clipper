@@ -500,7 +500,7 @@ export function mountPricing(root) {
   const render = () => {
     if (gone) return;
     $('#plans', root).innerHTML = PLANS.map(p => `<article class="z-plan${p.key === fits ? ' fits' : ''}" data-key="${p.key}"><h2>${p.name}</h2>
-        ${offer ? `<p class="z-pr">${offer[p.key] ? `<b>${money(offer[p.key])}</b> a month + tax` : p.key === 'free' ? `<b>${money({ amount: 0, currency: Object.values(offer)[0]?.currency || 'usd' })}</b>` : ''}</p>${note(p)}` : ''}
+        ${offer ? `<p class="z-pr">${offer[p.key] ? `<b>${money(offer[p.key])}</b> a month + tax` : p.key === 'free' ? `<b>${money({ amount: 0, currency: Object.values(offer)[0]?.currency || 'usd' })}</b>` : ''}</p>${note(p)}` : waiting ? `<p class="z-pr">${p.key === 'team' ? '' : '<b>&nbsp;</b>'}</p>` : ''/* the prices have their place before they are there */}
         <p>${p.blurb}</p><ul>${p.feats.map(f => `<li>${IC.check}<span>${f}</span></li>`).join('')}</ul>${button(p)}
       </article>`).join('');
   };
