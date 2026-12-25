@@ -83,7 +83,7 @@ export function openSettings() {
       <div class="field" style="flex:1">Quality check<select id="qa"><option value="" ${s.qa !== 'off' ? 'selected' : ''}>On (every step is reviewed)</option><option value="off" ${s.qa === 'off' ? 'selected' : ''}>Off</option></select></div>
     </div>
     <div class="row"><div class="field" style="flex:1;min-width:0">Template<select id="tp" style="width:100%;min-width:0"><option value="">Auto (the AI picks or designs one)</option><optgroup label="Style library">${LIBRARY.map(k => `<option value="${k.id}" ${k.id === s.template ? 'selected' : ''}>${k.name}</option>`).join('')}</optgroup></select></div></div>
-    <p style="font-size:12px;color:var(--dim);margin-top:-2px"><span id="ed-about">${aboutModel(EDITOR_MODELS.some(m => !m.pipeline && m.id === s.editor) ? s.editor : zhortsModel().id)}</span> <span>Edits run on the Zhorts server and use your credits. The fields below are only for using your own Claude key instead.</span></p>` : ''}
+    <p class="tiny"><span id="ed-about">${aboutModel(EDITOR_MODELS.some(m => !m.pipeline && m.id === s.editor) ? s.editor : zhortsModel().id)}</span> <span>Edits run on the Zhorts server and use your credits. The fields below are only for using your own Claude key instead.</span></p>` : ''}
     <p>Zhorts runs a built-in editing engine offline. Connect Claude for open-ended prompts and real, topic-specific scripts. Your key is stored only in this browser and sent straight to Anthropic.</p>
     <div class="field">Anthropic API key<input id="k" type="password" placeholder="sk-ant-…" value="${esc(s.key || '')}" autocomplete="off"></div>
     <div class="row">
@@ -94,7 +94,7 @@ export function openSettings() {
         ${['low', 'medium', 'high'].map(m => `<option ${m === s.effort ? 'selected' : ''}>${m}</option>`).join('')}
       </select></div>
     </div>
-    <div class="row" style="margin-top:6px"><span style="font-size:12px;color:var(--dim)">${s.key ? 'Claude connected' : 'Using built-in engine'}</span><div class="spacer"></div>
+    <div class="row" style="margin-top:6px"><span class="tiny">${s.key ? 'Claude connected' : 'Using built-in engine'}</span><div class="spacer"></div>
       ${s.key ? '<button class="btn" id="clr">Disconnect</button>' : ''}<button class="btn" data-close>Cancel</button><button class="btn primary" id="save">Save</button></div>
   `, {
     onMount(m, close) {
@@ -197,7 +197,7 @@ export function renderDialog({ scale = 1, bitrate = 12e6, name } = {}) {
     <h3>Rendering “${esc(p.name)}”</h3>
     <p>Rendering in real time (${Math.ceil(engine.duration())}s). Keep this tab visible until it finishes.</p>
     <div class="progress"><div id="bar"></div></div>
-    <div class="row" style="margin-top:14px"><span id="pct" style="font-size:12px;color:var(--muted)">0%</span><div class="spacer"></div><button class="btn" id="cancel">Cancel</button></div>
+    <div class="row" style="margin-top:14px"><span id="pct" class="tiny">0%</span><div class="spacer"></div><button class="btn" id="cancel">Cancel</button></div>
   `, {
     width: 420,
     onMount(m) {

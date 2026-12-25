@@ -1,22 +1,13 @@
-// #/projects — the signed-in workspace: a sidebar and every project in a searchable grid, sorted into folders.
-import { esc, timeAgo, toast, $, modal, LOGO_SVG, WORDMARK } from './util.js';
+// #/projects — the signed-in workspace: the rail every app page shares, and all projects in a wall, sorted into folders.
+import { esc, fmt, timeAgo, toast, $, modal } from './util.js';
 import { listProjects, loadProject, saveProjectNow, deleteProject, cloudHooks } from './store.js';
 import { I, dropdown } from './ui.js';
 import { cloudEnabled, user, creditsNow, refreshCredits, fmtCredits } from './cloud.js';
-import { bindHeader, accountHTML, avatarInner } from './marketing.js';
-import { tr } from './i18n.js';
+import { bindHeader, avatarInner, pickHTML, bindPicks } from './marketing.js';
+import { IC, zMark } from './site.js';
+import { tr, dayOf } from './i18n.js';
 
-const IC = {
-  search: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>`,
-  folder: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>`,
-  tiles: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>`,
-  plus: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>`,
-  spark: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg>`,
-  palette: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M12 3.5a8.5 8.5 0 1 0 0 17c1.4 0 2-.9 2-1.9 0-1.3-1-1.6-1-2.7 0-1 .8-1.6 1.9-1.6h2.2a3.4 3.4 0 0 0 3.4-3.4C20.5 6.8 16.7 3.5 12 3.5z"/><circle cx="8" cy="11" r="1"/><circle cx="11.5" cy="7.5" r="1"/><circle cx="16" cy="9" r="1"/></svg>`,
-  tag: `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M4 4h7l9 9-7 7-9-9z"/><circle cx="8.5" cy="8.5" r="1.2"/></svg>`,
-  chev: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>`,
-  dots: `<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>`,
-};
+const DOTS = `<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="19" cy="12" r="1.9"/></svg>`;
 
 // Folders: a project's folder is saved in the project (so it follows the account); empty folders are remembered here.
 const FKEY = () => 'zhorts.folders.' + (cloudHooks.uid() || 'local');
@@ -31,32 +22,30 @@ export function firstName() {
   const raw = u ? String(u.user_metadata?.full_name || u.email || '').trim().split(/[\s@._]/)[0] : '';
   return raw ? raw[0].toUpperCase() + raw.slice(1) : '';
 }
-export const ownerAvatar = () => { const u = account(); return u ? `<span class="av" aria-hidden="true">${avatarInner(u)}</span>` : ''; };
 export const allFolders = () => [...new Set([...savedFolders(), ...listProjects().map(x => x.folder).filter(Boolean)])].sort((a, b) => a.localeCompare(b));
-const thumbHTML = x => (x.thumb ? `<img class="bg" src="${x.thumb}" alt="" aria-hidden="true"><img src="${x.thumb}" alt="">` : I.film);
-// One project tile, used on the Projects page and on the signed-in home.
+// One project, in the shape its video has. Used on the Projects page and on the signed-in home.
 export const projectCard = (x, { folder = true, more = true } = {}) => `
-      <article class="z-pcard" data-open="${x.id}" tabindex="0" role="link" aria-label="Open ${esc(x.name)}">
-        <div class="th">${thumbHTML(x)}<div class="bd">${x.aspect ? `<span class="z-num">${esc(x.aspect)}</span>` : ''}${x.folder && folder ? `<span>${esc(x.folder)}</span>` : ''}</div></div>
-        <div class="meta">${ownerAvatar()}<div class="tx"><div class="t">${esc(x.name)}</div><div class="m">Edited ${timeAgo(x.updatedAt)}</div></div></div>
-        ${more ? `<button class="more" type="button" data-more="${x.id}" aria-label="More for ${esc(x.name)}" aria-haspopup="menu">${IC.dots}</button>` : ''}
+      <article class="z-pcard${/^(16:9|2\d:9)$/.test(x.aspect) ? ' wide' : ''}" data-open="${x.id}" tabindex="0" role="link" aria-label="Open ${esc(x.name)}" style="--ar:${/^\d+:\d+$/.test(x.aspect) ? x.aspect.replace(':', '/') : '9/16'}">
+        <div class="th">${x.thumb ? `<img src="${x.thumb}" alt="">` : I.film}</div>
+        <div class="t">${esc(x.name)}</div>
+        <div class="m">${x.secs ? `<span class="z-num">${fmt(x.secs)}</span>` : ''}<span title="Edited ${timeAgo(x.updatedAt)}">${timeAgo(x.updatedAt)}</span></div>
+        ${x.folder && folder ? `<div class="bd">${esc(x.folder)}</div>` : ''}
+        ${more ? `<button class="more" type="button" data-more="${x.id}" aria-label="More for ${esc(x.name)}" aria-haspopup="menu">${DOTS}</button>` : ''}
       </article>`;
 
 // The workspace rail shared by the signed-in home ('new') and the Projects page ('projects').
 const JUMP = 'zhorts.dash.jump'; // what the Projects page should do on arrival: {folder} or {search:true}
 export function sideHTML(active) {
-  const u = account(), first = firstName();
-  const it = (key, href, icon, label, attrs = '') => `<a href="${href}" class="it${active === key ? ' on' : ''}"${active === key ? ' aria-current="page"' : ''} ${attrs}>${icon}<span>${label}</span></a>`;
+  const u = account(), on = key => (active === key ? ' on" aria-current="page' : '');
+  const it = (key, icon, label) => `<a class="it${on(key)}" href="#/${key}">${icon}<span>${label}</span></a>`;
   return `<aside class="z-side" aria-label="Workspace">
-      <a class="z-brand" href="#/" aria-label="Zhorts home">${LOGO_SVG(20)}${WORDMARK}</a>
-      ${u ? `<button type="button" class="z-ws" data-account aria-label="Account" aria-haspopup="menu">${ownerAvatar()}<span class="n">${esc(first ? first + '’s Zhorts' : 'Your Zhorts')}</span>${IC.chev}</button>` : `<div class="z-ws-out">${accountHTML()}</div>`}
-      <nav class="z-side-nav">
-        ${it('new', '#/', IC.plus, 'New video', 'data-side-new')}
-        <button type="button" class="it" data-focus-search>${IC.search}<span>Search</span></button>
-        ${it('projects', '#/projects', IC.tiles, 'Projects')}
-        ${it('templates', '#/templates', IC.spark, 'Templates')}
-        ${it('styles', '#/styles', IC.palette, 'Styles')}
-        ${it('pricing', '#/pricing', IC.tag, 'Pricing')}
+      <div class="z-side-top"><a class="z-brand" href="#/" aria-label="Zhorts home">${zMark(28)}<span>Zhorts</span></a>
+        ${u ? `<button type="button" class="avatar" data-account title="${esc(u.email || 'Account')}" aria-label="Account" aria-haspopup="menu">${avatarInner(u)}</button>` : cloudEnabled ? '<a class="z-login" href="#/login">Log in</a>' : ''}</div>
+      <nav class="z-side-nav" aria-label="Zhorts pages">
+        <a class="it new${on('new')}" href="#/" data-side-new>${IC.plus}<span>New video</span></a>
+        <div class="it-2">${it('projects', IC.grid, 'Projects')}<button type="button" class="find" data-focus-search title="Search projects" aria-label="Search projects">${IC.search}</button></div>
+        ${it('templates', IC.tpl, 'Templates')}
+        ${it('styles', IC.look, 'Styles')}
       </nav>
       <div class="z-side-sec" id="side-folders"></div>
       <div class="z-side-sec" id="side-recent"></div>
@@ -64,16 +53,16 @@ export function sideHTML(active) {
     </aside>`;
 }
 export function fillSide(root, activeFolder = null) {
-  const list = listProjects(), names = allFolders();
-  $('#side-folders', root).innerHTML = names.length ? `<h2>Folders</h2>${names.map(n => `<button type="button" class="it${activeFolder === n ? ' on' : ''}" data-folder="${esc(n)}">${IC.folder}<span>${esc(n)}</span></button>`).join('')}` : '';
-  $('#side-recent', root).innerHTML = list.length ? `<h2>Recent</h2>${list.slice(0, 5).map(x => `<a class="it" href="#/p/${x.id}">${x.thumb ? `<img class="mini" src="${x.thumb}" alt="">` : '<span class="mini" aria-hidden="true"></span>'}<span>${esc(x.name)}</span></a>`).join('')}` : '';
+  const folders = $('#side-folders', root), list = listProjects(), names = allFolders(); if (!folders) return; // the page that is there now has no such menu
+  folders.innerHTML = names.length ? `<h2>Folders</h2>${names.map(n => `<button type="button" class="it${activeFolder === n ? ' on' : ''}" data-folder="${esc(n)}">${IC.folder}<span>${esc(n)}</span></button>`).join('')}` : '';
+  $('#side-recent', root).innerHTML = list.length ? `<h2>Recent</h2>${list.slice(0, 5).map(x => `<a class="it" href="#/p/${x.id}">${x.thumb ? `<img class="mini" src="${x.thumb}" alt="">` : '<i class="mini" aria-hidden="true"></i>'}<span>${esc(x.name)}</span></a>`).join('')}` : '';
 }
 export function sideCredits(root) {
   if (!cloudEnabled) return;
   const show = c => {
     const el = $('#side-credits', root); if (!c || !el) return;
     const pct = Math.max(0, Math.min(100, (Number(c.monthly) / Number(c.allowance || 1)) * 100));
-    el.innerHTML = `<a class="z-side-card" href="#/pricing"><span class="r"><b>AI credits</b><b class="z-num">${fmtCredits(c.total)}</b></span><span class="bar"><i style="width:${pct}%"></i></span><small>${esc(c.plan_name || 'Free')} plan · refills ${esc(c.resets_on)}</small></a>`;
+    el.innerHTML = `<p><b class="z-num">${fmtCredits(c.total)}</b> <span>AI credits left</span></p><i class="bar"><b style="width:${pct}%"></b></i><small><span>${esc(c.plan_name || 'Free')} plan</span><span>Refills ${esc(dayOf(c.resets_on))}</span></small><a href="#/pricing">Get more</a>`;
   };
   show(creditsNow()); refreshCredits().then(show).catch(() => {});
 }
@@ -89,27 +78,25 @@ export function sideJumps(page) {
 
 export function mountDashboard(root, { open }) {
   const view = { q: '', folder: null, sort: localStorage.getItem('zhorts.dash.sort') || 'recent' }; // folder: null = all, NONE = not in a folder
-  root.innerHTML = `<div class="landing z z-dash">
+  root.innerHTML = `<div class="landing z z-app z-p-projects">
     ${sideHTML('projects')}
-    <main class="z-dash-main">
-      <div class="z-dash-in">
-        <header class="z-dash-head">
+    <main class="z-main">
+      <section class="z-row z-page">
+        <header>
           <h1>Projects</h1>
-          <div class="z-dash-acts">
-            <button class="zb outline" type="button" data-new-folder>New folder</button>
-            <a class="zb blue" href="#/">New video</a>
-          </div>
+          <label class="z-find">${IC.search}<input type="search" id="q" placeholder="Search projects…" aria-label="Search projects" autocomplete="off"></label>
+          <a class="zb primary z-new" href="#/">${IC.plus}<span>New video</span></a>
         </header>
-        <div class="z-dash-tools">
-          <label class="z-search">${IC.search}<input type="search" id="q" placeholder="Search projects…" aria-label="Search projects" autocomplete="off"></label>
-          <label class="zsel"><span class="sr">Sort by</span><select id="sort" aria-label="Sort by">${Object.entries(SORTS).map(([k, v]) => `<option value="${k}"${k === view.sort ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
+        <div class="z-tabs">
+          <div id="folders" role="group" aria-label="Folders"></div>
+          <button class="z-tool" type="button" data-new-folder>${IC.plus}<span>New folder</span></button>
+          ${pickHTML('sort', 'Sort by', Object.entries(SORTS).map(([k, v]) => `<option value="${k}"${k === view.sort ? ' selected' : ''}>${v}</option>`).join(''))}
         </div>
-        <div class="z-folders" id="folders" role="tablist" aria-label="Folders"></div>
-        <div class="z-dash-grid" id="grid"></div>
-      </div>
+        <div class="z-pj-wall" id="grid"></div>
+      </section>
     </main>
   </div>`;
-  bindHeader(root);
+  bindHeader(root); bindPicks(root);
   const grid = $('#grid', root), foldersEl = $('#folders', root), q = $('#q', root);
 
   const all = () => listProjects();
@@ -126,15 +113,16 @@ export function mountDashboard(root, { open }) {
   };
 
   function render() {
+    if (!grid.isConnected) return fillSide(root); // left while a window was open, and that one is done now
     const list = all(), names = folderNames();
     if (view.folder && view.folder !== NONE && !names.includes(view.folder)) view.folder = null;
     const count = f => (f === null ? list.length : f === NONE ? list.filter(x => !x.folder).length : list.filter(x => x.folder === f).length);
-    const tab = (f, label) => `<button type="button" role="tab" class="z-folder${view.folder === f ? ' on' : ''}" aria-selected="${view.folder === f}" data-folder="${f === null ? '' : esc(f)}">${IC.folder}<span class="n">${esc(label)}</span><span class="c z-num">${count(f)}</span></button>`;
-    foldersEl.innerHTML = tab(null, 'All projects') + names.map(n => tab(n, n)).join('') + (names.length ? tab(NONE, 'No folder') : '')
-      + (view.folder && view.folder !== NONE ? `<button type="button" class="zb text" data-del-folder>Remove folder</button>` : '');
-    const shown = inView();
-    grid.innerHTML = shown.length ? shown.map(x => projectCard(x, { folder: !view.folder })).join('')
-      : `<div class="z-dash-empty"><h2>${list.length ? 'Nothing here' : 'No videos yet'}</h2><p>${list.length ? (view.q ? 'No project matches that search.' : 'This folder is empty. Use the three dots on a project to move it here.') : 'Describe a video and Zhorts cuts it for you. It will show up here.'}</p>${list.length ? '' : '<a class="zb blue" href="#/">New video</a>'}</div>`;
+    const tab = (f, label) => `<button type="button" class="z-folder" aria-pressed="${view.folder === f}" data-folder="${f === null ? '' : esc(f)}"><span class="n">${esc(label)}</span> <span class="c z-num">${count(f)}</span></button>`;
+    foldersEl.innerHTML = tab(null, 'All projects') + names.map(n => tab(n, n)).join('') + (names.length ? tab(NONE, 'No folder') : '');
+    const shown = inView(), folder = view.folder && view.folder !== NONE;
+    grid.innerHTML = (shown.length ? shown.map(x => projectCard(x, { folder: !view.folder })).join('')
+      : `<div class="z-none"><h2>${list.length ? 'Nothing here' : 'No videos yet'}</h2><p>${list.length ? (view.q ? 'No project matches that search.' : 'This folder is empty. Use the three dots on a project to move it here.') : 'Describe a video and Zhorts cuts it for you. It will show up here.'}</p>${list.length ? '' : `<a class="zb primary" href="#/">${IC.plus}<span>New video</span></a>`}</div>`)
+      + (folder ? '<button type="button" class="zb text z-del" data-del-folder>Remove folder</button>' : '');
     fillSide(root, view.folder);
   }
   sideCredits(root);
@@ -168,6 +156,7 @@ export function mountDashboard(root, { open }) {
       ${x.folder ? '<div class="it" data-move="">No folder</div>' : ''}
       <div class="it" data-do="newf">New folder…</div>
       <div class="sep"></div><div class="it danger" data-do="del">Delete</div>`, {
+      align: btn.getBoundingClientRect().left < innerWidth / 2 ? 'left' : 'right',
       onMount(d, close) {
         d.querySelectorAll('[data-move]').forEach(it => (it.onclick = () => { close(); setFolder(id, it.dataset.move); }));
         d.querySelectorAll('[data-do]').forEach(it => (it.onclick = () => {
@@ -201,9 +190,10 @@ export function mountDashboard(root, { open }) {
   });
   page.addEventListener('keydown', e => {
     if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('.z-pcard')) { e.preventDefault(); open(e.target.dataset.open); }
-    if (e.key === '/' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) { e.preventDefault(); q.focus(); }
   });
+  const slash = e => { if (e.key === '/' && !e.metaKey && !e.ctrlKey && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '') && !document.querySelector('.modal, .dropdown')) { e.preventDefault(); q.focus(); } };
+  addEventListener('keydown', slash);
   q.oninput = () => { view.q = q.value; render(); };
   $('#sort', root).onchange = e => { view.sort = e.target.value; localStorage.setItem('zhorts.dash.sort', view.sort); render(); };
-  return () => {};
+  return () => removeEventListener('keydown', slash);
 }

@@ -4,20 +4,25 @@
 
 | Route | What it is |
 |---|---|
-| `#/` | Home: prompt box, your projects and community templates (original header) |
+| `#/` | For visitors: a prompt box and a sample edit that changes as you ask (`js/home.js`). Signed in: the prompt box, your projects and templates (`js/landing.js`) |
+| `#/projects`, `#/templates` | Signed in: every project, with folders and search (`js/dashboard.js`), and the templates to attach to a prompt |
 | `#/styles` | Style gallery (`js/gallery.js`): every library style drawn by the engine, filtered by niche. Choosing one selects it in the home prompt |
-| `#/youtube` | Footer page for YouTube creators: paste a YouTube link, add the original file, get a Short |
-| `#/editors` | Footer page for video editors: prompt box, live Studio mock-up, NLE exports |
-| `#/pricing` | Free, Creator, Pro, Teams. Plans differ only by AI credits; paid plans say "Coming soon" until billing exists |
+| `#/youtube` | For YouTubers: paste a YouTube link, add the original file, get a Short |
+| `#/editors` | For video editors: prompt box, live Studio mock-up, NLE exports |
+| `#/pricing` | Free, Creator, Pro, Teams, and a slider that says which plan covers how many Shorts. Prices come from Stripe |
 | `#/privacy`, `#/terms` | Privacy Policy and Terms (`js/legal.js`). Set `CONTACT_EMAIL` in `js/config.js` so they show a contact address |
 
-The YouTube, editors and pricing pages are linked only from the footer and share the home page's header.
+The YouTube, editors and pricing pages are linked from the header and the footer. Signed in, the pages share a menu on the left, which is a bar at the bottom on phones.
+
+## Look
+
+`css/site.css` is every page except Studio; `css/app.css` is Studio and what the pages share with it. The only colours are the logo's pink `#FF4F8B`, orange `#FF8A3D` and blue `#5B8CFF`, blended as in the logo, on white, grey and black: public pages are white, the app is black. `<html data-in>` says where we are (`public`, `app`, `chat`, `studio`), so new rules for menus and windows leave Studio alone.
 
 ## Editing
 
 Two ways to edit the same project:
 
-1. **Vibe mode** (`#/p/<id>`): Lovable-style. Chat on the left, live video on the right. Describe the video, attach clips with **+**, and refine by chatting ("faster", "cinematic", "teal and orange", "scene 2 headline "…"", "16:9", "remove scene 3"). Every AI turn is a version you can restore. Click a scene thumbnail to aim the next prompt at that scene. The Storyboard view lets you edit text directly. **Comment** (C) pins notes to a spot on the frame or a stretch of the timeline; they are sent together and become one new version.
+1. **Vibe mode** (`#/p/<id>`): Lovable-style. Chat on the left, live video on the right. Describe the video, attach clips with **+**, and refine by chatting ("faster", "cinematic", "teal and orange", "scene 2 headline "…"", "16:9", "remove scene 3"). Every AI turn is a version you can restore. The film below the video shows every scene as long as it is: drag along it to move through the video, press a scene's number to aim the next prompt at that scene. The Storyboard view lets you edit text directly. **Comment** (C) pins notes to a spot on the frame or a stretch of the timeline; they are sent together and become one new version.
 2. **Studio** (`#/studio/<id>/<page>`): Resolve-style pro editor with Media, Edit and Deliver pages (Fusion and Fairlight exist in code but are hidden). A hideable **Ask Zhorts** chat panel on the left (⌘/) edits the timeline from prompts. It has a multi-track timeline (select/trim/blade, snapping, linked clips, markers, keyframes), an inspector and a render queue.
 
 ## Run
@@ -40,7 +45,7 @@ No build step and no dependencies. Projects and media are saved in IndexedDB.
 
 ## Code map
 
-`js/store.js` model + persistence + undo · `js/engine.js` canvas compositor/playback/grading · `js/music.js` procedural music · `js/ai.js` prompt → operations · `js/export.js` interchange + render · `js/marketing.js` footer pages + shared header/footer · `js/landing.js` home · `js/vibe.js`, `js/studio.js`, `js/timeline.js` UI
+`js/store.js` model + persistence + undo · `js/engine.js` canvas compositor/playback/grading · `js/music.js` procedural music · `js/ai.js` prompt → operations · `js/export.js` interchange + render · `js/home.js`, `js/marketing.js` pages for visitors + shared header/footer · `js/site.js`, `js/take.js` their shared pieces and sample video · `js/landing.js` prompt box, signed-in home, templates · `js/dashboard.js` side menu + projects · `js/vibe.js`, `js/studio.js`, `js/timeline.js` UI
 
 ## Accounts (Supabase)
 

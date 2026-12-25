@@ -182,7 +182,7 @@ export const cloudHooks = {
   fetchMedia: null,     // (project, media, loaded => …) -> Blob | null when the account has none, for clips not on this device
 };
 
-const indexEntry = p => ({ id: p.id, name: p.name, updatedAt: p.updatedAt, aspect: p.settings.aspect, thumb: p.thumb || null, owner: p.owner || null, folder: p.folder || null });
+const indexEntry = p => ({ id: p.id, name: p.name, updatedAt: p.updatedAt, aspect: p.settings.aspect, thumb: p.thumb || null, owner: p.owner || null, folder: p.folder || null, secs: (p.clips || []).reduce((m, c) => (c.type === 'music' ? m : Math.max(m, c.start + c.duration || 0)), 0) }); // secs: how long the video is
 let index = [];               // one small entry per project on this device, newest first
 const unsaved = new Map();    // id -> { json, edited }: the newest copy while it isn't in IndexedDB (still being written, or it didn't fit)
 const failed = new Set();     // ids whose newest copy could not be stored on this device at all

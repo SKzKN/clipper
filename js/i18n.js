@@ -33,7 +33,7 @@ const HOW = {
   l: v => v.split(', ').map(x => find(x) ?? x).join(', '),                 // a list of them
   n: (v, one, many) => `${v} ${v === '1' ? one : many}`,                   // 1 klipp, 2 klippi
   r: v => v.replace(/ to /g, '–'),                                         // 0:01 to 0:04
-  d: v => { const d = new Date(v + 'T12:00:00'); return isNaN(d) ? v : d.toLocaleDateString(now, { day: 'numeric', month: 'long' }); },
+  d: v => { const d = new Date(v + ', 2024 12:00'); return isNaN(d) ? v : d.toLocaleDateString(now, { day: 'numeric', month: 'long' }); },   // January 1, as dayOf() writes it
 };
 const fill = (out, got) => out.replace(/\{(\d)(?::(\w)(?:\|([^|}]*)\|([^}]*))?)?\}/g, (_, i, how, a, b) => (how ? HOW[how](got[i], a, b) : got[i]));
 function find(s) {
@@ -60,6 +60,8 @@ export function understand(text) {
   return String(text).replace(/[„“]([^“”"„]*)[“”"]/g, '“$1”').split(/(["“][^"”]*["”])/)
     .map((part, i) => (i % 2 ? part : asks.reduce((t, [re, en]) => t.replace(re, en), part))).join('');
 }
+// 2027-01-01 → January 1
+export const dayOf = iso => { const d = new Date(iso + 'T12:00:00'); return isNaN(d) ? String(iso ?? '') : d.toLocaleDateString('en-US', { day: 'numeric', month: 'long' }); };
 export const script = () => writes; // what the built-in engine writes when it makes a new short
 export const legalPages = () => legal; // the privacy policy and the terms are translated whole
 

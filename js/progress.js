@@ -1,7 +1,8 @@
 // What Zhorts is doing while the AI works: the real steps in the chat, and a little scene being built over the video.
 // The steps come from the "ai" events that js/ai.js sends when each request starts and ends; nothing here is made up.
-import { LOGO_SVG, esc, bus, $ } from './util.js';
+import { esc, bus, $ } from './util.js';
 import { I } from './ui.js';
+import { zMark } from './site.js';
 
 const STEPS = {
   read: ['Reading your request', 'Read your request'],
@@ -68,7 +69,7 @@ const scene = (p, thumb) => `<div class="mk" style="--ar:${/^\d+:\d+$/.test(p.se
 export function liveProgress(p, { msgs, stage }) {
   const el = document.createElement('div'), over = $('.gen-overlay', stage), seen = new Map();
   el.className = 'msg-ai live';
-  el.innerHTML = `<div class="who">${LOGO_SVG(20)} Zhorts <span class="lp-time" aria-hidden="true"></span></div><ol class="lp" role="status"></ol><div class="lp-tiles" aria-hidden="true"></div>`;
+  el.innerHTML = `${zMark(18)}<span class="lp-time" aria-hidden="true"></span><ol class="lp" role="status"></ol><div class="lp-tiles" aria-hidden="true"></div>`;
   const list = $('.lp', el), tiles = $('.lp-tiles', el), time = $('.lp-time', el), t0 = performance.now();
   over.innerHTML = `${scene(p, p.media.find(m => m.type !== 'audio' && m.thumb)?.thumb)}<div class="shimmer" id="genmsg"></div>`;
   const mk = $('.mk', over), msg = $('#genmsg', over), txt = $('.mk-txt', over);
