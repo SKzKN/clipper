@@ -104,7 +104,7 @@ export function footerHTML() {
 // A list of the system behind a quiet label that shows only what is chosen. short: what to show for a choice, when its name in the list is longer.
 export const pickHTML = (id, label, options, lead = '') => `<label class="zsel">${lead}<b></b><select id="${id}" aria-label="${label}">${options}</select></label>`;
 export function bindPicks(root) {
-  const upd = sel => { const o = sel.selectedOptions[0], b = sel.parentElement.querySelector('b'); if (b && o) b.textContent = o.dataset.short || o.textContent; };
+  const upd = sel => { const o = sel.selectedOptions[0], b = sel.parentElement.querySelector('b'); if (b && o) b.textContent = o.dataset.short || o.textContent; sel.parentElement.classList.toggle('set', !!sel.value); };
   const all = [...root.querySelectorAll('.zsel > select')]; all.forEach(sel => { sel.addEventListener('change', () => upd(sel)); upd(sel); });
   Promise.resolve().then(() => all.forEach(upd)); // once more when the list is in the visitor's language
   const off = bus.on('lang', () => (all.some(s => s.isConnected) ? all.forEach(upd) : off()));

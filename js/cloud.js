@@ -168,6 +168,10 @@ async function inAccount(uid) {
   return out;
 }
 export function rememberAfterLogin(hash) { try { localStorage.setItem(AFTER_LOGIN, hash); } catch {} } // only a convenience: never stand in the way of the login page
+// what a visitor asked for before logging in: their project waits behind the login page with its first prompt (js/landing.js)
+export function waitingPrompt() {
+  try { const id = (localStorage.getItem(AFTER_LOGIN) || '').match(/^#\/p\/([\w-]+)/)?.[1]; return id ? String(JSON.parse(localStorage.getItem('zhorts.pending.' + id) || '{}').text || '').split('\n')[0].slice(0, 140) : ''; } catch { return ''; }
+}
 function takeAfterLogin() { const h = localStorage.getItem(AFTER_LOGIN); localStorage.removeItem(AFTER_LOGIN); return h; }
 
 // ---------------------------------------------------------------- sync

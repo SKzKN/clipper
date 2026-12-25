@@ -8,6 +8,7 @@ import { applyOps } from './ai.js';
 import { LIBRARY, NICHES, STYLE_DEMOS } from './style-library.js';
 import { headerHTML, bindHeader, footerHTML, isLoggedIn } from './marketing.js';
 import { sideHTML, fillSide, sideCredits, sideJumps } from './dashboard.js';
+import { calm } from './take.js';
 
 export const PICK_STYLE = 'zhorts.style'; // the style chosen here, selected in the home prompt on arrival
 const W = 360, H = 640, STILL = 1.5; // the still is taken this many seconds in, once the headline has landed
@@ -21,6 +22,22 @@ function demoProject(k) {
     { headline: line, sub, kicker: '01', voiceover: sub || line.replace(/\*/g, ''), duration: 2.8, layout: 'center' },
   ] }]);
   return p;
+}
+
+// Cards that play their own little video while the pointer or the keyboard is on them, and show their still otherwise.
+// of(card) → { ctx, p, dur } or nothing when it isn't there yet. → stop()
+export function playCards(cards, of) {
+  let raf = 0, playing = null, t0 = 0, eng = null;
+  const draw = (it, t) => { eng ||= new Engine(); eng.p = it.p; eng.renderFrame(it.ctx, it.w || W, it.h || H, t); };
+  const stop = () => { cancelAnimationFrame(raf); const it = playing; playing = null; if (it) it.end ? it.end() : draw(it, STILL); };
+  const play = el => {
+    const it = calm.matches ? null : of(el); if (!it || it === playing) return;
+    stop(); playing = it; t0 = performance.now();
+    const tick = now => { if (playing !== it) return; draw(it, ((now - t0) / 1000) % it.dur); raf = requestAnimationFrame(tick); };
+    raf = requestAnimationFrame(tick);
+  };
+  cards.forEach(c => { c.onpointerenter = e => { if (e.pointerType === 'mouse') play(c); }; c.onpointerleave = stop; c.onfocus = () => { if (c.matches(':focus-visible')) play(c); }; c.onblur = stop; });
+  return { draw, stop };
 }
 
 export function mountGallery(root) {
@@ -54,9 +71,8 @@ export function mountGallery(root) {
   if (signedIn) { fillSide(root); sideCredits(root); sideJumps(root.firstElementChild); }
 
   // ---------- previews: a still for each, drawn when it is about to be seen; the one under the pointer plays ----------
-  const eng = new Engine(), items = new Map();
-  let raf = 0, playing = null, t0 = 0, gone = false;
-  const draw = (it, t) => { eng.p = it.p; eng.renderFrame(it.ctx, W, H, t); };
+  const items = new Map(), cards = [...root.querySelectorAll('.z-style')], { draw, stop } = playCards(cards, c => items.get(c));
+  let gone = false;
   const io = new IntersectionObserver(es => es.forEach(async e => {
     if (!e.isIntersecting) return;
     io.unobserve(e.target);
@@ -67,16 +83,7 @@ export function mountGallery(root) {
     it.dur = it.p.clips.reduce((m, c) => Math.max(m, c.start + c.duration), 0);
     items.set(e.target, it); draw(it, STILL);
   }), { rootMargin: '300px' });
-  const cards = [...root.querySelectorAll('.z-style')];
   cards.forEach(c => io.observe(c));
-  const stop = () => { cancelAnimationFrame(raf); if (playing) draw(playing, STILL); playing = null; };
-  const play = el => {
-    const it = items.get(el); if (!it || it === playing || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-    stop(); playing = it; t0 = performance.now();
-    const tick = now => { if (playing !== it) return; draw(it, ((now - t0) / 1000) % it.dur); raf = requestAnimationFrame(tick); };
-    raf = requestAnimationFrame(tick);
-  };
-  cards.forEach(c => { c.onpointerenter = e => { if (e.pointerType === 'mouse') play(c); }; c.onpointerleave = stop; c.onfocus = () => { if (c.matches(':focus-visible')) play(c); }; c.onblur = stop; });
 
   $('.z-niches', root).onclick = e => {
     const b = e.target.closest('[data-niche]'); if (!b) return;

@@ -241,7 +241,7 @@ export function mountVibe(root, { home, studio }) {
     doSend(last.text, last.atts || [], false, job?.pick || null, job || { id: 'job_' + last.time.toString(36) + 'again', text: last.text, typed: last.typed ?? last.text, attachments: last.atts || [], selected: null, markup: mk || null, sent: [], when: [], time: last.time });
   }
   function updateThumb() {
-    const t = Math.min(1.5, (scenes(p)[0]?.duration || 2) * 0.7), take = () => { try { p.thumb = engine.still(t, 260).toDataURL('image/jpeg', 0.75); } catch {} };
+    const t = Math.min(1.5, (scenes(p)[0]?.duration || 2) * 0.7), [aw, ah] = p.settings.aspect.split(':').map(Number), take = () => { try { p.thumb = engine.still(t, Math.round(260 * Math.sqrt(aw / ah * 16 / 9))).toDataURL('image/jpeg', 0.75); } catch {} }; // as many pixels for a wide video as for a tall one
     take(); engine.drawings([t])?.then(() => { if (engine.p === p) { take(); saveProject(p); } });
   }
 

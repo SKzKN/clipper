@@ -14,7 +14,7 @@ import { publicHomeHTML, bindPublicHome } from './home.js';
 import { IC, zArt } from './site.js';
 import { Live, calm } from './take.js';
 import { brandPillHTML, bindBrandPill, pickedBrand } from './brand-ui.js';
-import { PICK_STYLE } from './gallery.js';
+import { PICK_STYLE, playCards } from './gallery.js';
 import { sideHTML, fillSide, sideCredits, sideJumps, firstName, projectCard } from './dashboard.js';
 
 // hook: the headline on the card, where the prompt alone would not give a good one
@@ -42,30 +42,38 @@ export const TEMPLATES = [
 ];
 
 const SUGGEST = ['Explainer about black holes', 'Launch teaser for my app', 'Recap video from my clips', 'Top 3 tips for public speaking', 'Recipe short: 10-minute ramen'];
-const importBtn = () => `<label class="zb text" tabindex="0">${IMPORT_IC}<span>Import project</span><input type="file" class="imp" accept=".json" hidden></label>`;
+const importBtn = () => `<label class="zb text" tabindex="0" title="Import project">${IMPORT_IC}<span>Import project</span><input type="file" class="imp" accept=".json" hidden></label>`;
 
 // ---------------------------------------------------------------- templates: every picture is drawn by the real engine
-let thumbEngine;
-const thumbCache = new Map();
-function templateThumb(t) {
-  const id = lang() + t.title; if (thumbCache.has(id)) return thumbCache.get(id);
-  thumbEngine ||= new Engine();
+let tplEngine;
+const tplVideos = new Map();
+// a template's own little video in this language: { p, dur, url (a picture of it) }
+function templateVideo(t) {
+  const id = lang() + t.title; if (tplVideos.has(id)) return tplVideos.get(id);
+  tplEngine ||= new Engine();
   const p = newProject(t.title); p.settings.style = t.style; p.settings.aspect = t.aspect;
   applyOps(p, localPlan(p, t.prompt).ops.map(o => (o.op === 'generate' ? { ...o, style: t.style, aspect: t.aspect } : o)));
   const hook = tr(t.hook || (lang() === 'en' ? '' : t.title));
   if (hook && p.clips[0]?.scene) { p.clips[0].scene.headline = hook; p.clips = p.clips.filter(c => c.type !== 'caption'); p.settings.captions.on = false; }
-  thumbEngine.p = p; thumbEngine.resize(0.5);
-  const [aw, ah] = t.aspect.split(':').map(Number);
-  const c = thumbEngine.still(Math.min(1.6, p.clips[0]?.duration * 0.7 || 1), Math.min(900, Math.round(600 * aw / ah)));
-  const url = c.toDataURL('image/jpeg', 0.8); thumbCache.set(id, url);
-  return url;
+  tplEngine.p = p; tplEngine.resize(0.5);
+  const [aw, ah] = t.aspect.split(':').map(Number), c = tplEngine.still(Math.min(1.6, p.clips[0]?.duration * 0.7 || 1), Math.min(900, Math.round(600 * aw / ah)));
+  const it = { p, dur: p.clips.reduce((m, x) => Math.max(m, x.start + x.duration), 0), url: c.toDataURL('image/jpeg', 0.8) };
+  tplVideos.set(id, it);
+  return it;
 }
+const templateThumb = t => templateVideo(t).url;
 const PICK = 'zhorts.tpl'; // the template chosen on the Templates page, attached to the home prompt on arrival
 const HOME_TEMPLATES = 8; // the home page shows the first ones and links to the rest
-const tplCards = (n = TEMPLATES.length) => TEMPLATES.slice(0, n).map((t, i) => `<div class="z-card" data-tpl="${i}" style="--ar:${t.aspect.replace(':', '/')}" tabindex="0" role="button" aria-label="Use the ${esc(t.title)} template"><div class="z-thumb" id="tt${i}"></div><div class="t">${esc(t.title)}</div><div class="m"><span>${libraryKit(t.style)?.name || ''}</span><span class="z-num">${t.aspect}</span></div></div>`).join('');
+const tplCards = (n = TEMPLATES.length) => TEMPLATES.slice(0, n).map((t, i) => `<div class="z-card${t.aspect === '16:9' ? ' wide' : ''}" data-tpl="${i}" style="--ar:${t.aspect.replace(':', '/')}" tabindex="0" role="button" aria-label="Use the ${esc(t.title)} template"><div class="z-thumb" id="tt${i}"></div><div class="t">${esc(t.title)}</div><div class="m"><span>${libraryKit(t.style)?.name || ''}</span><span class="z-num">${t.aspect}</span></div></div>`).join('');
 // the cards are drawn once their fonts are there
 const tplFonts = () => loadFonts(TEMPLATES.flatMap(t => Object.values(libraryKit(t.style)?.fonts || {})));
 const drawTplThumbs = root => tplFonts().then(() => document.fonts?.ready).then(() => setTimeout(() => TEMPLATES.forEach((t, i) => { const el = $('#tt' + i, root); if (el) el.innerHTML = `<img src="${templateThumb(t)}" alt="">`; }), 30));
+// the template under the pointer plays: a canvas over its picture
+const playTpls = root => playCards([...root.querySelectorAll('[data-tpl]')], card => {
+  const t = TEMPLATES[+card.dataset.tpl], pic = card.querySelector('.z-thumb'); if (!pic.firstChild) return null;
+  const [aw, ah] = t.aspect.split(':').map(Number), h = Math.round(Math.min(640, 640 * ah / aw)), w = Math.round(h * aw / ah), c = Object.assign(document.createElement('canvas'), { width: w, height: h });
+  pic.append(c); return { ...templateVideo(t), ctx: c.getContext('2d'), w, h, end: () => c.remove() };
+}).stop;
 
 // ---------------------------------------------------------------- the prompt box
 const styleHTML = () => {
@@ -81,7 +89,6 @@ const boxHTML = signedIn => `<div class="z-box" id="pb">
         <button class="z-tool z-add" type="button" title="Attach clips, photos or audio" data-attach>${IC.plus}<span>Add clips</span></button>
         ${aspectHTML(Object.keys(ASPECTS))}
         ${signedIn ? styleHTML() : `<button class="z-tool z-looks" type="button" title="Style and brand look" aria-label="Style and brand look" aria-expanded="false" aria-controls="z-more" data-looks>${IC.sliders}</button>`}
-        ${signedIn && claudeMode() === 'server' ? `<button class="zsel model-btn" type="button" id="model" aria-label="Model"><span></span>${IC.chev}</button>` : ''}
         <button class="zb primary z-make" type="button" id="go">${signedIn ? '<span>Make it</span>' : '<span class="w">Make my Short</span><span class="n">Make it</span>'}${IC.right}</button>
       </div>
       ${signedIn ? '' : `<div class="z-more" id="z-more" hidden>${styleHTML()}${ownHTML()}${brandPillHTML()}</div>`}
@@ -183,13 +190,13 @@ function mountStart(root, { open }) {
         <h1 class="z-mega">${esc(firstName() ? `What should we make, ${firstName()}?` : 'What should we make?')}</h1>
         ${boxHTML(true)}
         <div class="z-under">
-          <div class="z-try" role="group" aria-label="Ideas to start from">${SUGGEST.map(s => `<button type="button" data-sug="${esc(s)}">${esc(s)}</button>`).join('')}</div>
-          <div class="z-own">${ownHTML()}${brandPillHTML()}</div>
+          <div class="z-try" role="group" aria-label="Ideas to start from">${SUGGEST.slice(0, 2).map(s => `<button type="button" data-sug="${esc(s)}">${esc(s)}</button>`).join('')}</div>
+          <div class="z-own">${ownHTML()}${brandPillHTML()}${claudeMode() === 'server' ? `<button class="zsel model-btn" type="button" id="model" aria-label="Model"><span></span>${IC.chev}</button>` : ''}</div>
         </div>
       </section>
       <section class="z-row" id="projects"></section>
       <section class="z-row" id="templates">
-        <header><h2>Start from a template</h2><a class="zb line" href="#/templates">All templates ${IC.right}</a></header>
+        <header><h2>Start from a template</h2><a class="zb line" href="#/templates"><span>All templates</span>${IC.right}</a></header>
         <div class="z-cards slide" id="tpl">${tplCards(HOME_TEMPLATES)}</div>
       </section>
     </main>
@@ -201,11 +208,11 @@ function mountStart(root, { open }) {
   const mine = $('#projects', root);
   const renderMine = () => {
     const list = listProjects();
-    mine.innerHTML = `<header><h2>${list.length ? 'Keep going' : 'Your projects'}</h2><div class="z-acts">${importBtn()}${list.length ? `<a class="zb line" href="#/projects">All projects ${IC.right}</a>` : ''}</div></header>
+    mine.innerHTML = `<header><h2>${list.length ? 'Keep going' : 'Your projects'}</h2><div class="z-acts">${importBtn()}${list.length ? `<a class="zb line" href="#/projects"><span>All projects</span>${IC.right}</a>` : ''}</div></header>
       ${list.length ? `<div class="z-pj-row">${list.slice(0, 8).map(x => projectCard(x, { more: false })).join('')}</div>` : '<p class="z-none">No projects yet. Describe a video above and Zhorts will cut it for you.</p>'}`;
     fillSide(root);
   };
-  renderMine(); sideCredits(root); sideJumps(page); drawTplThumbs(root);
+  renderMine(); sideCredits(root); sideJumps(page); drawTplThumbs(root); const stop = playTpls(root);
   $('[data-side-new]', root)?.addEventListener('click', e => { e.preventDefault(); toTop(); });
   // choosing a template attaches it to the prompt; the video is made when the prompt is sent
   const attach = t => { pick(t); toTop(); };
@@ -229,7 +236,7 @@ function mountStart(root, { open }) {
   });
   const came = sessionStorage.getItem(PICK);
   if (came !== null) { sessionStorage.removeItem(PICK); if (TEMPLATES[+came]) (document.fonts?.ready || Promise.resolve()).then(() => { if (page.isConnected) attach(TEMPLATES[+came]); }); }
-  return off;
+  return () => { off(); stop(); };
 }
 
 // #/youtube for someone signed in: the same link box as the public page, inside the workspace.
@@ -237,8 +244,9 @@ export function mountYouTube(root) {
   root.innerHTML = `<div class="landing z z-app z-p-youtube">
     ${sideHTML('youtube')}
     <main class="z-main">
-      <section class="z-start z-on">
+      <section class="z-start z-on">${zArt()}
         <h1 class="z-mega">Turn a YouTube video into a Short</h1>
+        <p class="z-lead">Paste a link, add your copy of the video, then chat your way to a vertical Short with a hook, captions and graphics.</p>
         ${ytBoxHTML()}
       </section>
     </main>
@@ -262,10 +270,10 @@ export function mountTemplates(root) {
     </main>
   </div>`;
   bindHeader(root); fillSide(root); sideCredits(root); sideJumps(root.firstElementChild);
-  drawTplThumbs(root);
+  drawTplThumbs(root); const stop = playTpls(root);
   const use = c => { sessionStorage.setItem(PICK, c.dataset.tpl); location.hash = '#/'; };
   const page = root.firstElementChild;
   page.addEventListener('click', e => { const c = e.target.closest('[data-tpl]'); if (c) use(c); });
   page.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('[data-tpl]')) { e.preventDefault(); use(e.target); } });
-  return () => {};
+  return stop;
 }
