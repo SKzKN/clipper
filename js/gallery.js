@@ -51,20 +51,20 @@ export function mountGallery(root) {
         ${NICHES.map(([id, label, list]) => `<button type="button" class="zchip" data-niche="${id}" aria-pressed="false">${esc(label)} <span class="z-num">${list.length}</span></button>`).join('')}
       </div>
       <div class="z-styles" id="styles">${LIBRARY.map(card).join('')}</div>`;
-  root.innerHTML = signedIn ? `<div class="landing z z-dash">
+  root.innerHTML = signedIn ? `<div class="landing z z-app z-p-styles">
     ${sideHTML('styles')}
-    <main class="z-dash-main"><div class="z-dash-in z-tpl-in">
-      <header class="z-dash-head"><h1>Styles</h1></header>
-      <p class="z-tpl-lead">Each style sets the colours, type, captions and pacing. Pick one and your next video starts in it.</p>
+    <main class="z-main"><section class="z-row z-page">
+      <header><h1>Styles</h1></header>
+      <p class="z-intro">Each style sets the colours, type, captions and pacing. Pick one and your next video starts in it.</p>
       ${body}
-    </div></main>
+    </section></main>
   </div>` : `<div class="landing z">
     ${headerHTML('styles')}
-    <header class="z-hero gal">
-      <h1 class="z-h1">Pick a look for your next Short</h1>
+    <section class="z-wrap z-gal">
+      <h1 class="z-big">Pick a look for your next Short</h1>
       <p class="z-lead">Each style sets the colours, type, captions and pacing. Choose one, add your clips, and change anything by asking.</p>
-    </header>
-    <section class="z-wrap">${body}</section>
+      ${body}
+    </section>
     ${footerHTML()}
   </div>`;
   bindHeader(root);

@@ -1,11 +1,13 @@
-// The Lovable-style workspace: chat on the left, live video preview on the right.
-import { LOGO_SVG, esc, fmt, toast, $, bus, clamp, modal } from './util.js';
+// The chat editor: the talk on the left, the video beside it, and every scene as a strip of film below.
+import { esc, fmt, toast, $, $$, bus, clamp, modal } from './util.js';
 import { S, commit, undo, redo, setClipLength, scenes, end, ASPECTS, STYLES, importFile, saveProject, saveState, snapshotOf, restoreSnapshot, mediaOf, canvasSize, saveProjectNow, mediaURL, clipLoad, clipsHere, bringAgain } from './store.js';
 import { engine, collectHits } from './engine.js';
 import { plan, applyOps, HELP, HELP_SHORT, aiSettings, finalize, claudeMode, aiName, zhortsModel, goesBack } from './ai.js';
 import { creditsNow, refreshCredits, onCredits, fmtCredits, user } from './cloud.js';
 import { ensureTranscripts, awaitTranscripts, txStatus, retranscribe, transcribeMedia, askLanguage, unheard, SPEECH_LANGS } from './transcribe.js';
-import { I, openSettings, exportMenu, modelMenu, warnOwn, clipLoadCard, clipsLoading } from './ui.js';
+import { I, openSettings, exportMenu, modelMenu, warnOwn, dropdown, clipLoadCard, clipsLoading } from './ui.js';
+import { IC, zMark } from './site.js';
+import { aspectHTML, bindPicks, bindAspect } from './marketing.js';
 import { liveProgress } from './progress.js';
 import { tr } from './i18n.js';
 import { keepAwake, keepJob, jobOf, dropJob, claimJob, freeJob } from './awake.js';
@@ -15,7 +17,7 @@ const PEN = SVG('<path d="M4 20l4.5-1L19 8.5 15.5 5 5 15.5z"/><path d="M13.5 7l3
 const BOX = SVG('<rect x="4" y="5" width="16" height="14" rx="2"/>');
 const ARROW = SVG('<path d="M5 19L19 5"/><path d="M10 5h9v9"/>');
 const NOTE = SVG('<path d="M5 5h14a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5h-7l-4.5 3.5V17H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 5z"/>');
-const INK = ['#ff3b6b', '#ffd60a', '#22d3ee', '#ffffff'];
+const INK = ['#FF4F8B', '#FF8A3D', '#5B8CFF', '#ffffff'];
 const KIND_LABEL = { headline: 'headline', sub: 'subtitle', kicker: 'label', emoji: 'emoji', caption: 'caption', title: 'title overlay', media: 'clip', background: 'background' };
 
 // What is being made in this tab, by request: a workspace opened again waits for the same work instead of starting it once more.
@@ -25,7 +27,7 @@ const NO_CHANGE = 'That didn’t change anything in this video, so I left it as 
 const INTROS = ['Done! Here’s what I changed:', 'Here you go — I updated your video:', 'All set. Changes:', 'Nice idea. I made these edits:'];
 const GEN_INTROS = ['Your first cut is ready. Hit play and tell me what to tweak.', 'Here’s a first version — press play, then ask for changes like “faster” or “cinematic”.'];
 
-const MIC = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
+const MIC = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
 export function mountVibe(root, { home, studio }) {
   const p = S.project;
   let view = 'preview', selected = null, busy = false, live = null, gone = false; // live: what the AI is doing right now
@@ -33,77 +35,75 @@ export function mountVibe(root, { home, studio }) {
   let markup = null;       // pending drawing on the preview: { img, t, scene, targets, region }
 
   root.innerHTML = `
-  <div class="ws">
-    <header class="ws-top">
-      <button class="btn ghost" data-home title="Home" style="padding:6px">${LOGO_SVG(24)}</button>
-      <div class="proj"><div><input id="pname" value="${esc(p.name)}" spellcheck="false"><small id="saved">Auto-saved</small></div></div>
-      <div class="spacer"></div>
-      <div class="seg" id="views"><button data-v="preview" class="on">${I.eye} Preview</button><button data-v="board">${I.grid} Storyboard</button></div>
-      <div class="spacer"></div>
-      <div class="seg" id="aspects">${Object.keys(ASPECTS).map(a => `<button data-a="${a}" title="${ASPECTS[a].label}">${a === '9:16' ? I.phone : a === '16:9' ? I.monitor : I.square} ${a}</button>`).join('')}</div>
-      <button class="btn ghost" data-settings title="AI settings">${I.gear}</button>
-      <button class="btn" data-studio title="Open the full editor">${I.sliders} Studio</button>
-      <button class="btn primary" data-export>${I.share} Export</button>
+  <div class="cp">
+    <header class="cp-top">
+      <button type="button" class="cp-home" data-home title="Home" aria-label="Home">${zMark(29)}</button>
+      <div class="cp-name"><input id="pname" value="${esc(p.name)}" aria-label="Project name" autocomplete="off" spellcheck="false"><small id="saved">Saved</small></div>
+      <div class="cp-tools" role="group" aria-label="Tools">
+        ${aspectHTML(Object.keys(ASPECTS))}
+        <button type="button" class="z-tool" id="cmbtn" title="Pin a comment to a moment (C)" aria-label="Comment" aria-pressed="false">${IC.talk}<span>Comment</span></button>
+        <button type="button" class="z-tool" id="drawbtn" title="Draw on the frame to show what to change (D)" aria-label="Draw" aria-pressed="false">${IC.pen}<span>Draw</span></button>
+        <button type="button" class="z-tool" id="boardbtn" title="All scenes, their words and their lengths" aria-label="Storyboard" aria-pressed="false">${IC.grid}<span>Storyboard</span></button>
+      </div>
+      <div class="cp-right">
+        <button type="button" class="z-tool" data-settings title="AI settings" aria-label="AI settings">${IC.sliders}</button>
+        <button type="button" class="zb line md" data-studio title="Open the full editor">Studio</button>
+        <button type="button" class="z-tool" data-more title="More" aria-label="More" aria-haspopup="true">${IC.dots}</button>
+        <button type="button" class="zb primary md" data-export aria-label="Export">${IC.out}<span>Export</span></button>
+      </div>
     </header>
-    <div class="ws-main">
-      <aside class="chat">
-        <div class="chat-scroll" id="msgs"></div>
-        <div class="composer-wrap">
-          <div class="tx" id="tx"></div>
-          <div class="composer" id="composer">
-            <div class="cm-list" id="cmlist"></div>
-            <div class="attach-list" id="atts"></div>
-            <textarea id="input" rows="2" placeholder="Ask Zhorts…"></textarea>
-            <div class="bar">
-              <button class="round" data-attach title="Attach clips, photos, audio">${I.plus}</button>
-              <button class="own-btn" type="button" id="own" aria-pressed="false">${I.sparkle}<span>Own style</span></button>
-              <span id="selpill"></span>
-              <div class="spacer"></div>
-              <button class="engine-tag" type="button" id="engine-tag"></button>
-              <button class="send" id="send" disabled>${I.up}</button>
-            </div>
-            <input type="file" id="file" multiple accept="video/*,image/*,audio/*" hidden>
-          </div>
+    <section class="cp-chat" aria-label="Chat">
+      <div class="cp-thread" id="msgs"></div>
+      <div class="tx" id="tx"></div>
+      <div class="cp-ask" id="composer">
+        <div class="cm-list" id="cmlist"></div>
+        <div class="cp-about"><span id="selpill"></span><div class="attach-list" id="atts"></div></div>
+        <textarea id="input" rows="2" aria-label="Ask for a change" placeholder="Ask Zhorts…"></textarea>
+        <div class="cp-row">
+          <button type="button" class="z-tool" data-attach title="Attach clips, photos, audio" aria-label="Attach clips, photos, audio">${IC.plus}</button>
+          <button type="button" class="z-tool own-btn" id="own" aria-label="Own style" aria-pressed="false">${IC.look}<span>Own style</span></button>
+          <button type="button" class="z-tool engine-tag" id="engine-tag"></button>
+          <button type="button" class="zround cp-send" id="send" aria-label="Send" disabled>${IC.up}</button>
         </div>
-      </aside>
-      <main class="preview">
-        <div class="stage" id="stage"><div class="frame" id="frame"></div><div class="bigplay paused" id="bigplay"><div>${I.play}</div></div>
-          <canvas class="draw-layer" id="drawlayer"></canvas>
-          <div class="cm-layer" id="cmlayer"></div>
-          <div class="stage-btns"><button class="draw-btn cm-btn" id="cmbtn" title="Pin a comment to a moment (C)" aria-pressed="false">${NOTE} <span>Comment</span></button><button class="draw-btn" id="drawbtn" title="Draw on the frame to show what to change (D)">${PEN} Draw</button></div>
-          <div class="cm-hint" id="cmhint">Click the frame, or drag along the timeline below</div>
-          <div class="draw-bar" id="drawbar">
-            <button data-dt="pen" title="Pen">${PEN}</button><button data-dt="box" title="Box">${BOX}</button><button data-dt="arrow" title="Arrow">${ARROW}</button>
-            <span class="sep"></span>${INK.map(c => `<button class="sw" data-dc="${c}" style="--c:${c}" title="Colour"></button>`).join('')}
-            <span class="sep"></span><button data-dact="undo" title="Undo last mark (⌘Z)">${I.undo}</button><button data-dact="clear" title="Clear all marks">${I.trash}</button>
-            <span class="sep"></span><button class="txt" data-dact="cancel">Cancel</button><button class="txt primary" data-dact="done">Add to chat</button>
-          </div>
-          <div class="draw-hint" id="drawhint">Circle, box or point at what should change</div><div class="gen-overlay"></div></div>
-        <div class="board" id="board" style="display:none"></div>
-        <div class="transport">
-          <button class="round" id="play" style="border:0;background:var(--panel2);color:var(--text)">${I.play}</button>
-          <span class="tc" id="tc">0:00 / 0:00</span>
-          <div class="scrub" id="scrub"><div class="track"><div class="fill" id="fill"></div></div><div class="cm-marks" id="cmmarks"></div><div class="knob" id="knob"></div></div>
-          <button class="btn ghost sm" id="loop" title="Loop">${I.loop}</button>
+        <input type="file" id="file" multiple accept="video/*,image/*,audio/*" hidden>
+      </div>
+    </section>
+    <main class="cp-stage">
+      <div class="stage" id="stage"><div class="frame" id="frame"></div><p class="cp-none">Your video shows up here.</p><div class="bigplay paused" id="bigplay"><div>${I.play}</div></div>
+        <canvas class="draw-layer" id="drawlayer"></canvas>
+        <div class="cm-layer" id="cmlayer"></div>
+        <div class="cm-hint" id="cmhint">Click the frame, or drag along the timeline below</div>
+        <div class="draw-bar" id="drawbar">
+          <div><button type="button" data-dt="pen" title="Pen" aria-label="Pen">${IC.pen}</button><button type="button" data-dt="box" title="Box" aria-label="Box">${BOX}</button><button type="button" data-dt="arrow" title="Arrow" aria-label="Arrow">${ARROW}</button></div>
+          <div>${INK.map(c => `<button type="button" class="sw" data-dc="${c}" style="--c:${c}" title="Colour" aria-label="Colour"></button>`).join('')}</div>
+          <div><button type="button" data-dact="undo" title="Undo last mark (⌘Z)" aria-label="Undo last mark (⌘Z)">${I.undo}</button><button type="button" data-dact="clear" title="Clear all marks" aria-label="Clear all marks">${I.trash}</button></div>
+          <div><button type="button" class="txt" data-dact="cancel">Cancel</button><button type="button" class="txt primary" data-dact="done">Add to chat</button></div>
         </div>
-        <div class="strip" id="strip"></div>
-      </main>
-    </div>
+        <div class="draw-hint" id="drawhint">Circle, box or point at what should change</div><div class="gen-overlay"></div></div>
+      <div class="cp-board" id="board" hidden></div>
+    </main>
+    <footer class="cp-film">
+      <button type="button" class="zround" id="play" aria-label="Play">${I.play}</button>
+      <div class="cp-time"><span class="tc" id="tc">0:00 / 0:00</span><button type="button" id="loop" title="Loop" aria-label="Loop" aria-pressed="false">${IC.loop}</button></div>
+      <div class="cp-reel" id="scrub"><div id="strip"></div><div class="cm-marks" id="cmmarks"></div><span class="ph" id="knob" role="slider" tabindex="0" aria-label="Place in the video" aria-valuemin="0"></span></div>
+      <button type="button" class="zround" data-addscene title="Add a scene" aria-label="Add a scene">${IC.plus}</button>
+    </footer>
   </div>`;
 
-  const msgs = $('#msgs', root), input = $('#input', root), send = $('#send', root), stage = $('#stage', root);
+  const cp = root.firstElementChild, msgs = $('#msgs', root), input = $('#input', root), send = $('#send', root), stage = $('#stage', root);
   engine.attach($('#frame', root));
   engine.loop = false;
 
   // ---------- chat ----------
   const md = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\n/g, '<br>');
+  const says = html => `<div class="msg-ai">${zMark(18)}${html}</div>`; // the Z stands beside what Zhorts says
   function renderMsgs() {
     if (!p.chat.length && finished()) {
-      msgs.innerHTML = `<div class="msg-ai"><div class="who">${LOGO_SVG(20)} Zhorts</div><p>This video is ready to watch: press play. If you want something changed, tell me here in plain words — a title, a caption word, a colour.</p><p style="color:var(--dim);font-size:13px">Try: “In the captions, "epoxi" should be "epoxy"”. Every change is saved as a version you can restore.</p></div>`;
+      msgs.innerHTML = says('<p>This video is ready to watch: press play. If you want something changed, tell me here in plain words — a title, a caption word, a colour.</p><p class="hint">Try: “In the captions, "epoxi" should be "epoxy"”. Every change is saved as a version you can restore.</p>');
       return;
     }
     if (!p.chat.length) {
-      msgs.innerHTML = `<div class="msg-ai"><div class="who">${LOGO_SVG(20)} Zhorts</div><p>Hi! Describe the video you want — topic, length, vibe — or attach your clips with <b>+</b>. I’ll cut a first version, then we refine it together.</p><p style="color:var(--dim);font-size:13px">Try: “Make a 20s short about why sleep matters, energetic style”.</p></div>`;
+      msgs.innerHTML = says('<p>Hi! Describe the video you want — topic, length, vibe — or attach your clips with <b>+</b>. I’ll cut a first version, then we refine it together.</p><p class="hint">Try: “Make a 20s short about why sleep matters, energetic style”.</p>');
       return;
     }
     let v = 0;
@@ -113,21 +113,19 @@ export function mountVibe(root, { home, studio }) {
         const mk = m.markup ? `<div class="mk-shot"><img src="${m.markup.img}" alt="Markup"><span>${PEN} Scene ${m.markup.scene + 1}${m.markup.targets?.[0] ? ' · ' + KIND_LABEL[m.markup.targets[0].kind] : ''}</span></div>` : '';
         return `<div class="msg-user">${mk}${m.comments ? `${m.typed ? `<div>${esc(m.typed)}</div>` : ''}<ul class="cm-sent">${m.comments.map(c => `<li><span>${esc(c.when)}</span>${esc(c.text)}</li>`).join('')}</ul>` : esc(m.text)}${atts.length ? `<div class="atts">${atts.map(a => a.thumb ? `<img src="${a.thumb}" title="${esc(a.name)}">` : `<span class="chip">${esc(a.name)}</span>`).join('')}</div>` : ''}</div>`;
       }
-      if (m.original) return `<div class="msg-ai"><div class="version"><span class="vbadge">v0</span><b>Original</b><div class="spacer"></div><button class="btn sm" data-restore="${i}">Restore</button></div></div>`;
+      if (m.original) return `<div class="msg-ai"><div class="version"><span class="vbadge">v0</span><b>Original</b><button type="button" class="btn sm" data-restore="${i}">Restore</button></div></div>`;
       if (m.version) v++;
-      return `<div class="msg-ai">
-        <div class="who">${LOGO_SVG(20)} Zhorts</div>
-        ${m.thought ? `<div class="thought">${I.sparkle} Thought for ${m.thought}s${m.engine === 'claude' ? ' · ' + (m.engineName || 'Claude') : ''}${m.cost != null ? ` · ${fmtCredits(m.cost)} credit${m.cost === 1 ? '' : 's'}` : ''}</div>` : ''}
+      return says(`
+        ${m.thought ? `<div class="thought">Thought for ${m.thought}s${m.engine === 'claude' ? ' · ' + (m.engineName || 'Claude') : ''}${m.cost != null ? ` · ${fmtCredits(m.cost)} credit${m.cost === 1 ? '' : 's'}` : ''}</div>` : ''}
         ${m.warning ? m.warning.split('\n').map(w => `<p class="warn">${esc(w)}</p>`).join('') : ''}
         <p>${md(m.text)}</p>
-        ${m.shorts ? m.shorts.list.map(s => `<div class="version" style="margin-top:8px;align-items:flex-start"><span class="vbadge">${s.n}</span><div style="flex:1;min-width:0"><b>${esc(s.title)}</b><div>${esc(s.why)}</div><div style="color:var(--dim)">${s.secs} s · from ${fmt(s.at)}</div></div><button class="btn sm" data-short="${i}:${s.n}">Make</button></div>`).join('') : ''}
-        ${m.deaf && i === p.chat.length - 1 ? '<button class="btn sm" data-nowords style="margin-top:8px">Edit without the words</button>' : ''}
-        ${m.edits?.length ? `<details class="edits" ${i === p.chat.length - 1 ? 'open' : ''}><summary>${I.check} ${m.edits.length} edit${m.edits.length > 1 ? 's' : ''} ${I.chev}</summary><ul>${m.edits.map((e, k) => `<li style="animation-delay:${k * 70}ms"><span class="ck">${I.check}</span>${esc(e)}</li>`).join('')}</ul></details>` : ''}
-        ${m.version ? `<div class="version"><span class="vbadge">v${v}</span><b>${esc(m.vlabel || 'Edit')}</b><div class="spacer"></div>${i === lastVersionIdx() ? '<span style="font-size:11.5px">Current</span>' : `<button class="btn sm" data-restore="${i}">Restore</button>`}</div>` : ''}
-      </div>`;
+        ${m.shorts ? m.shorts.list.map(s => `<div class="version found"><span class="vbadge">${s.n}</span><div><b>${esc(s.title)}</b><p>${esc(s.why)}</p><small>${s.secs} s · from ${fmt(s.at)}</small></div><button type="button" class="btn sm primary" data-short="${i}:${s.n}">Make</button></div>`).join('') : ''}
+        ${m.deaf && i === p.chat.length - 1 ? '<button type="button" class="btn sm" data-nowords>Edit without the words</button>' : ''}
+        ${m.edits?.length ? `<details class="edits" ${i === p.chat.length - 1 ? 'open' : ''}><summary>${m.edits.length} edit${m.edits.length > 1 ? 's' : ''} ${IC.chev}</summary><ul>${m.edits.map((e, k) => `<li style="animation-delay:${k * 70}ms"><span class="ck">${I.check}</span>${esc(e)}</li>`).join('')}</ul></details>` : ''}
+        ${m.version ? `<div class="version"><span class="vbadge">v${v}</span><b>${esc(m.vlabel || 'Edit')}</b>${i === lastVersionIdx() ? '<small>Current</small>' : `<button type="button" class="btn sm" data-restore="${i}">Restore</button>`}</div>` : ''}`);
     }).join('');
     if (live) msgs.append(live.el);
-    else if (!busy && p.chat.at(-1).role === 'user') msgs.insertAdjacentHTML('beforeend', `<div class="msg-ai"><div class="who">${LOGO_SVG(20)} Zhorts</div><p>${jobOf(p.id) ? 'This was cut off before it was finished. Your clips and your request are safe.' : 'This request has no answer yet. If it isn’t being made on another device right now, I can go on with it here.'}</p><button class="btn sm" data-goon>Carry on</button></div>`);
+    else if (!busy && p.chat.at(-1).role === 'user') msgs.insertAdjacentHTML('beforeend', says(`<p>${jobOf(p.id) ? 'This was cut off before it was finished. Your clips and your request are safe.' : 'This request has no answer yet. If it isn’t being made on another device right now, I can go on with it here.'}</p><button type="button" class="btn sm" data-goon>Carry on</button>`));
     msgs.scrollTop = msgs.scrollHeight;
   }
   const short = s => (s.length > 38 ? s.slice(0, 38) + '…' : s);
@@ -141,7 +139,7 @@ export function mountVibe(root, { home, studio }) {
     if ((!text && !attachments.length && !sent.length) || busy) return;
     if (back) { /* its words are complete */ } else if (sent.length) text = `${text ? text + '\n\n' : ''}${tr('My comments on the video:')}\n${sent.map((c, i) => `${i + 1}. [${when(at[i])}] ${c.text}`).join('\n')}`;
     else if (!text) text = tr('Make a short from my clips');
-    busy = true; send.disabled = true;
+    busy = true; updSend();
     if (sent.length && !back) { p.comments = []; closeNote(); setNoting(false); renderNotes(); }
     const mk = back ? back.markup : markup, time = back?.time || Date.now(); if (!back) markup = null;
     if (!back) { pendingAtts.length = 0; renderAtts(); input.value = ''; autosize(); }
@@ -247,7 +245,10 @@ export function mountVibe(root, { home, studio }) {
 
   // ---------- composer ----------
   const autosize = () => { input.style.height = 'auto'; input.style.height = Math.min(200, input.scrollHeight) + 'px'; };
-  const updSend = () => { send.disabled = busy || (!input.value.trim() && !pendingAtts.length && !comments().length); };
+  const updSend = () => {
+    send.disabled = busy || (!input.value.trim() && !pendingAtts.length && !comments().length);
+    cmBtn.disabled = busy || drawing || !scenes(p).length; drawBtn.disabled = $('[data-addscene]', root).disabled = busy || !scenes(p).length; // there has to be a video to point at
+  };
   input.addEventListener('input', () => { autosize(); updSend(); });
   input.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); doSend(input.value, undefined, true); } });
   send.onclick = () => doSend(input.value, undefined, true);
@@ -277,14 +278,20 @@ export function mountVibe(root, { home, studio }) {
   };
   renderOwn();
   const comp = $('#composer', root);
+  for (const e of ['pointerdown', 'keydown', 'input']) comp.addEventListener(e, () => comp.classList.add('touched')); // the field is ready from the start; its ring waits for a person
   comp.addEventListener('dragover', e => { e.preventDefault(); comp.classList.add('drag'); });
   comp.addEventListener('dragleave', () => comp.classList.remove('drag'));
   comp.addEventListener('drop', e => { e.preventDefault(); comp.classList.remove('drag'); addFiles([...e.dataTransfer.files]); });
   function renderSel() {
-    $('#selpill', root).innerHTML = selected != null && scenes(p)[selected] ? `<span class="selpill">${I.cursor} Scene ${selected + 1}<button data-unsel>${I.x}</button></span>` : '';
-    input.placeholder = comments().length ? 'Anything else? Or just send your comments.' : markup ? `What should change in the marked ${KIND_LABEL[markup.targets[0]?.kind] || 'area'}? e.g. “make this bigger”` : selected != null ? `Ask for a change to scene ${selected + 1}…` : p.own?.on && !p.own.made ? (p.media.length || p.clips.length ? 'What should I make? I’ll design a new style for it too.' : 'What is the video about? I’ll design a style for it.') : 'Ask Zhorts…';
+    $('#selpill', root).innerHTML = selected != null && scenes(p)[selected] ? `<span class="attach sel-chip"><b>Scene ${selected + 1}</b><button type="button" data-unsel aria-label="Ask about the whole video">${I.x}</button></span>` : '';
+    input.placeholder = comments().length ? 'Anything else? Or just send your comments.' : markup ? `What should change in the marked ${KIND_LABEL[markup.targets[0]?.kind] || 'area'}? e.g. “make this bigger”` : selected != null ? `Ask for a change to scene ${selected + 1}…` : p.own?.on && !p.own.made ? (p.media.length || p.clips.length ? 'What should I make? I’ll design a new style for it too.' : 'What is the video about? I’ll design a style for it.') : scenes(p).length ? 'Ask for any change…' : 'Ask Zhorts…';
   }
-  $('#selpill', root).onclick = e => { if (e.target.closest('[data-unsel]')) { selected = null; renderSel(); renderStrip(); renderBoard(); } };
+  // The scene a request is about: chosen with its number on the film, or on the storyboard.
+  function choose(i) {
+    selected = i; const s = scenes(p)[i]; if (s) { engine.pause(); engine.seek(s.start + Math.min(0.9, s.duration * 0.5)); }
+    renderSel(); markStrip(); renderBoard();
+  }
+  $('#selpill', root).onclick = e => { if (e.target.closest('[data-unsel]')) { choose(null); input.focus(); } };
 
   msgs.addEventListener('click', e => {
     const mk = e.target.closest('[data-short]');
@@ -307,58 +314,60 @@ export function mountVibe(root, { home, studio }) {
     saveProject(p); renderMsgs(); renderAll(); toast('Version restored');
   });
 
-  // ---------- preview, strip, storyboard ----------
-  const thumbH = 78;
-  engine.posters().then(() => renderStrip()); // the small previews are drawn once, so draw them again when there is a still to show
+  // ---------- preview, film, storyboard ----------
+  // The film: every scene is as long as its time in the video, with its pictures side by side. Press or drag anywhere to move
+  // through the video; the number of a scene is a button, for asking for a change to that scene alone.
+  const scrub = $('#scrub', root), strip = $('#strip', root), knob = $('#knob', root), board = $('#board', root), boardBtn = $('#boardbtn', root);
+  engine.posters().then(() => renderStrip()); // the small pictures are drawn once, so draw them again when there is a still to show
   const stillAt = c => c.start + Math.min(1.2, c.duration * 0.6);
+  let filming = 0, filmed = '';
   function renderStrip(again = true) {
-    const list = scenes(p); if (again) engine.drawings(list.map(stillAt))?.then(() => { if (root.isConnected && engine.p === p) renderStrip(false); });
-    const { w, h } = canvasSize(p);
-    const tw = Math.round(thumbH * (w / h));
-    const strip = $('#strip', root); strip.innerHTML = '';
+    const list = scenes(p), total = engine.duration(), { w, h } = canvasSize(p), W = scrub.clientWidth, H = scrub.clientHeight, run = ++filming; filmed = W && H ? `${W} ${H}` : ''; if (!filmed) return;
+    const d = Math.min(2, devicePixelRatio || 1), one = H * w / h, old = $$('canvas', strip), todo = [];
+    strip.innerHTML = list.map((c, i) => `<div class="scene-card" data-i="${i}" style="left:${c.start / total * 100}%;width:${c.duration / total * 100}%"><canvas></canvas>${c.scene?.headline ? `<span class="nm" translate="no">${esc(c.scene.headline.replace(/\*/g, ''))}</span>` : ''}<button type="button" class="tag" title="Ask for a change to scene ${i + 1}" aria-label="Ask for a change to scene ${i + 1}">${i + 1}</button></div>`).join('');
     list.forEach((c, i) => {
-      const card = document.createElement('div');
-      card.className = 'scene-card' + (i === selected ? ' sel' : '');
-      card.dataset.i = i;
-      const cv = engine.still(stillAt(c), tw * 2);
-      cv.style.height = thumbH + 'px'; cv.style.width = tw + 'px';
-      card.appendChild(cv);
-      card.insertAdjacentHTML('beforeend', `<span class="n">${i + 1}</span><span class="d">${c.duration.toFixed(1)}s</span>`);
-      card.title = c.scene?.headline?.replace(/\*/g, '') || c.name;
-      strip.appendChild(card);
+      const cv = strip.children[i].firstChild, x = cv.getContext('2d'), wide = c.duration / total * W, n = Math.max(1, Math.ceil(wide / one - 0.05)), from = stillAt(c), to = Math.max(from, end(c) - 0.2);
+      cv.width = Math.max(1, Math.round(wide * d)); cv.height = Math.round(H * d); if (old[i]?.width) x.drawImage(old[i], 0, 0, cv.width, cv.height); // what was there stays until the new one is drawn
+      for (let k = 0; k < n; k++) todo.push({ x, k, t: from + (n > 1 ? k / (n - 1) : 0) * (to - from) });
     });
-    if (list.length) strip.insertAdjacentHTML('beforeend', `<button class="add" title="Add a scene" data-addscene>${I.plus}</button>`);
-    highlightPlaying();
+    if (again) engine.drawings(todo.map(q => q.t))?.then(() => { if (root.isConnected && engine.p === p) renderStrip(false); });
+    todo.sort((a, b) => a.k - b.k); // one picture of every scene first; a few at a time, so nothing else has to wait
+    (function some() {
+      const t0 = performance.now(); if (run !== filming || !root.isConnected || engine.p !== p) return;
+      while (todo.length && performance.now() - t0 < 12) { const { x, k, t } = todo.shift(); x.drawImage(engine.still(t, Math.max(2, Math.round(one * d))), Math.round(k * one * d), 0); }
+      if (todo.length) setTimeout(some);
+    })();
+    markStrip(); highlightPlaying();
   }
-  $('#strip', root).onclick = e => {
-    if (e.target.closest('[data-addscene]')) { doSend(tr('add a scene "Your next idea"')); return; }
-    const c = e.target.closest('.scene-card'); if (!c) return;
-    const i = +c.dataset.i;
-    selected = selected === i ? null : i;
-    const s = scenes(p)[i]; if (s) { engine.pause(); engine.seek(s.start + Math.min(0.9, s.duration * 0.5)); }
-    renderSel(); renderStrip(); input.focus();
-  };
+  const markStrip = () => { for (const el of strip.children) { const on = +el.dataset.i === selected; el.classList.toggle('sel', on); $('.tag', el).setAttribute('aria-pressed', on); } };
+  strip.onclick = e => { const i = +e.target.closest('.tag')?.parentNode.dataset.i; if (Number.isNaN(i)) return; choose(i === selected ? null : i); input.focus(); };
+  $('[data-addscene]', root).onclick = () => { if (!busy) doSend(tr('add a scene "Your next idea"')); };
   function highlightPlaying() {
     const list = scenes(p), t = engine.t;
-    root.querySelectorAll('.scene-card').forEach(el => { const c = list[+el.dataset.i]; el.classList.toggle('playing', !!c && t >= c.start && t < end(c)); });
+    for (const el of strip.children) { const c = list[+el.dataset.i]; el.classList.toggle('playing', !!c && t >= c.start && t < end(c)); }
   }
+  let room = 0; const sized = new ResizeObserver(() => { onResize(); clearTimeout(room); room = setTimeout(() => { if (root.isConnected && filmed !== `${scrub.clientWidth} ${scrub.clientHeight}`) renderStrip(false); }, filmed ? 120 : 0); }); // another width asks for another number of pictures
+  let typing = false; // a field of the storyboard was just changed: its fields stay as they are, or the next one would lose the cursor
   function renderBoard(again = true) {
     if (view !== 'board') return;
-    const list = scenes(p); if (again) engine.drawings(list.map(stillAt))?.then(() => { if (view === 'board' && root.isConnected && engine.p === p && !$('#board', root).contains(document.activeElement)) renderBoard(false); });
-    $('#board', root).innerHTML = list.length ? list.map((c, i) => `
-      <div class="board-card ${i === selected ? 'sel' : ''}" data-i="${i}">
-        <div class="bthumb" data-seek="${i}"><img src="${engine.still(stillAt(c), 180).toDataURL('image/jpeg', .8)}"></div>
+    const list = scenes(p), pic = c => engine.still(stillAt(c), 240).toDataURL('image/jpeg', 0.8);
+    if (again) engine.drawings(list.map(stillAt))?.then(() => { if (view === 'board' && root.isConnected && engine.p === p && !board.contains(document.activeElement)) renderBoard(false); });
+    if (typing) return $$('.bthumb img', board).forEach((im, i) => { if (list[i]) im.src = pic(list[i]); });
+    board.innerHTML = `<header><h2>Storyboard</h2><button type="button" class="zb md" data-back>Back to the video</button></header>${list.length ? list.map((c, i) => `
+      <article class="board-card ${i === selected ? 'sel' : ''}" data-i="${i}">
+        <button type="button" class="bthumb" data-seek="${i}" title="Show scene ${i + 1}" aria-label="Show scene ${i + 1}"><img src="${pic(c)}" alt=""></button>
         <div class="bf">
-          <div class="hd"><b style="color:var(--text)">Scene ${i + 1}</b> · <input type="number" step="0.1" min="0.5" value="${c.duration.toFixed(1)}" data-f="duration" style="width:62px;padding:2px 6px"> s<div class="spacer"></div>${c.type !== 'scene' ? esc(c.name) : ''}</div>
+          <div class="hd"><b>Scene ${i + 1}</b><label><input type="number" step="0.1" min="0.5" value="${c.duration.toFixed(1)}" data-f="duration" aria-label="Seconds"> s</label><button type="button" class="z-tool" data-ask="${i}" title="Ask for a change to scene ${i + 1}" aria-label="Ask for a change to scene ${i + 1}">${IC.talk}<span>Ask for a change</span></button></div>
           ${c.scene ? `<input class="h" value="${esc(c.scene.headline)}" data-f="headline" placeholder="Headline (wrap a *word* to accent it)" title="Words wrapped in *stars* get the accent colour">
           <input value="${esc(c.scene.sub)}" data-f="sub" placeholder="Subtitle">
-          <textarea rows="2" data-f="voiceover" placeholder="Voiceover / captions">${esc(c.scene.voiceover)}</textarea>` : `<textarea rows="2" data-f="caption" placeholder="Caption for this clip">${esc(c.caption || '')}</textarea>`}
+          <textarea rows="2" data-f="voiceover" placeholder="Voiceover / captions">${esc(c.scene.voiceover)}</textarea>` : `<p class="cl-name">${esc(c.name)}</p><textarea rows="2" data-f="caption" placeholder="Caption for this clip">${esc(c.caption || '')}</textarea>`}
         </div>
-      </div>`).join('') : `<div style="color:var(--dim);padding:40px">No scenes yet — ask for a video in the chat.</div>`;
+      </article>`).join('') : '<p>No scenes yet — ask for a video in the chat.</p>'}`;
   }
-  $('#board', root).addEventListener('change', e => {
+  board.addEventListener('change', e => {
     const f = e.target.dataset.f; if (!f) return;
     const i = +e.target.closest('[data-i]').dataset.i;
+    typing = true;
     commit('Edit scene', pp => {
       const c = scenes(pp)[i]; if (!c) return;
       if (f === 'duration') setClipLength(pp, c, clamp(+e.target.value || 1, 0.5, 30));
@@ -366,36 +375,45 @@ export function mountVibe(root, { home, studio }) {
       else { c.scene[f] = e.target.value; if (f === 'headline') c.name = e.target.value.replace(/\*/g, '').slice(0, 40); }
       finalize(pp);
     });
+    typing = false; const now = scenes(p)[i]; if (f === 'duration' && now) e.target.value = now.duration.toFixed(1);
   });
-  $('#board', root).addEventListener('click', e => { const s = e.target.closest('[data-seek]'); if (s) { const c = scenes(p)[+s.dataset.seek]; engine.seek(c.start + 0.8); setView('preview'); } });
+  board.addEventListener('click', e => {
+    const b = e.target.closest('[data-back], [data-seek], [data-ask]'); if (!b) return;
+    const s = b.dataset.seek, a = b.dataset.ask; setView('preview');
+    if (s) engine.seek(scenes(p)[+s].start + 0.8); else if (a) { choose(+a); input.focus(); } else boardBtn.focus({ preventScroll: true });
+  });
 
+  const setMode = () => { cp.dataset.mode = view === 'board' ? 'board' : drawing ? 'draw' : noting ? 'note' : 'watch'; }; // the layout follows this
   function setView(v) {
-    view = v; if (v !== 'preview') setNoting(false);
-    root.querySelectorAll('#views button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
-    stage.style.display = v === 'preview' ? '' : 'none';
-    $('#board', root).style.display = v === 'board' ? '' : 'none';
-    $('#strip', root).style.display = v === 'preview' ? '' : 'none';
-    renderBoard();
+    view = v; if (v !== 'preview') { setNoting(false); if (drawing) stopDraw(); }
+    boardBtn.setAttribute('aria-pressed', v === 'board'); setMode();
+    stage.hidden = v !== 'preview'; board.hidden = v !== 'board';
+    if (v === 'preview') placePins(); else board.scrollTop = 0;
+    renderBoard(); updSend();
   }
-  $('#views', root).onclick = e => { const b = e.target.closest('[data-v]'); if (b) setView(b.dataset.v); };
-  $('#aspects', root).onclick = e => { const b = e.target.closest('[data-a]'); if (b && b.dataset.a !== p.settings.aspect) commit('Aspect ' + b.dataset.a, pp => { pp.settings.aspect = b.dataset.a; }); };
+  boardBtn.onclick = () => setView(view === 'board' ? 'preview' : 'board');
+  const shape = $('#aspect', root); shape.value = p.settings.aspect; bindPicks(root); bindAspect(root);
+  shape.addEventListener('change', () => { const a = shape.value; if (a !== p.settings.aspect) commit('Aspect ' + a, pp => { pp.settings.aspect = a; }); });
 
-  // transport
-  const playBtn = $('#play', root);
+  // playing
+  const playBtn = $('#play', root), clock = $('#tc', root);
   const onTime = t => {
-    const d = engine.duration();
-    $('#tc', root).textContent = `${fmt(t)} / ${fmt(d)}`;
-    const f = d ? (t / d) * 100 : 0;
-    $('#fill', root).style.width = f + '%'; $('#knob', root).style.left = f + '%';
+    const d = engine.duration(), now = `${fmt(t)} / ${fmt(d)}`;
+    if (clock.textContent !== now) { clock.innerHTML = `<b>${fmt(t)}</b> / ${fmt(d)}`; knob.setAttribute('aria-valuemax', Math.round(d)); knob.setAttribute('aria-valuenow', Math.round(t)); knob.setAttribute('aria-valuetext', now); }
+    knob.style.left = (d ? (t / d) * 100 : 0) + '%';
     highlightPlaying(); renderPins();
   };
-  const onState = pl => { playBtn.innerHTML = pl ? I.pause : I.play; $('#bigplay', root).classList.toggle('paused', !pl); };
+  const onState = pl => { playBtn.innerHTML = pl ? I.pause : I.play; playBtn.setAttribute('aria-label', pl ? 'Pause' : 'Play'); $('#bigplay', root).classList.toggle('paused', !pl); };
   const offT = engine.onTime(onTime), offS = engine.onState(onState);
   playBtn.onclick = () => engine.toggle();
-  stage.onclick = e => { if (drawing || noting || e.target.closest('.gen-overlay, .draw-btn, .draw-bar, .cm-pin, .cm-pop, .clip-load .btn')) return; engine.toggle(); };
-  $('#loop', root).onclick = e => { engine.loop = !engine.loop; e.currentTarget.classList.toggle('on', engine.loop); e.currentTarget.style.color = engine.loop ? 'var(--text)' : ''; };
-  const scrub = $('#scrub', root);
+  stage.onclick = e => { if (drawing || noting || e.target.closest('.gen-overlay, .draw-bar, .cm-pin, .cm-pop, .clip-load .btn')) return; engine.toggle(); };
+  $('#loop', root).onclick = e => { engine.loop = !engine.loop; e.currentTarget.setAttribute('aria-pressed', engine.loop); };
+  knob.onkeydown = e => {
+    const d = engine.duration(), to = { ArrowLeft: engine.t - 1, ArrowRight: engine.t + 1, PageDown: engine.t - 5, PageUp: engine.t + 5, Home: 0, End: d }[e.key];
+    if (to != null) { e.preventDefault(); engine.seek(clamp(to, 0, d)); }
+  };
   scrub.onpointerdown = e => {
+    if (e.button || e.target.closest('.tag')) return;
     const dot = e.target.closest('[data-cm]');
     if (dot && !noting) return showNote(dot.dataset.cm);
     scrub.setPointerCapture(e.pointerId);
@@ -415,13 +433,16 @@ export function mountVibe(root, { home, studio }) {
   $('[data-settings]', root).onclick = () => { openSettings(); };
   $('[data-studio]', root).onclick = studio;
   $('[data-export]', root).onclick = e => exportMenu(e.currentTarget, { onStudio: studio });
+  $('[data-more]', root).onclick = e => dropdown(e.currentTarget, `<div class="it" data-do="settings">${I.gear}<div>AI settings</div></div><div class="it" data-do="studio">${I.sliders}<div>Open in Studio<small>Full editor: timeline, color, audio, deliver</small></div></div>`, { // where there is no room for both
+    onMount(d, close) { d.addEventListener('click', ev => { const it = ev.target.closest('[data-do]'); if (!it) return; close(); if (it.dataset.do === 'studio') studio(); else openSettings(); }); },
+  });
   const pname = $('#pname', root);
   pname.onchange = () => commit('Rename', pp => { pp.name = pname.value.trim() || 'Untitled short'; });
   pname.onkeydown = e => { if (e.key === 'Enter') pname.blur(); };
 
   // ---------- draw on the preview ----------
   // Shapes are stored in frame-relative coordinates (0..1) so they survive resizes.
-  const layer = $('#drawlayer', root), lctx = layer.getContext('2d'), bar = $('#drawbar', root);
+  const layer = $('#drawlayer', root), lctx = layer.getContext('2d'), bar = $('#drawbar', root), drawBtn = $('#drawbtn', root);
   let drawing = false, tool = 'pen', ink = INK[0], shapes = [], cur = null;
   function placeLayer() {
     const r = engine.canvas.getBoundingClientRect(), sr = stage.getBoundingClientRect(), dpr = devicePixelRatio || 1;
@@ -458,9 +479,9 @@ export function mountVibe(root, { home, studio }) {
     if (drawing || busy || !scenes(p).length) return;
     setNoting(false);
     engine.pause(); drawing = true; shapes = []; cur = null;
-    stage.classList.remove('marked'); stage.classList.add('drawing'); placeLayer(); refreshBar();
+    stage.classList.remove('marked'); stage.classList.add('drawing'); drawBtn.setAttribute('aria-pressed', 'true'); setMode(); placeLayer(); refreshBar(); updSend();
   }
-  function stopDraw() { drawing = false; shapes = []; cur = null; stage.classList.remove('drawing'); paint(); }
+  function stopDraw() { drawing = false; shapes = []; cur = null; stage.classList.remove('drawing'); drawBtn.setAttribute('aria-pressed', 'false'); setMode(); paint(); updSend(); }
   const relPt = e => { const r = layer.getBoundingClientRect(); return [clamp((e.clientX - r.left) / r.width, 0, 1), clamp((e.clientY - r.top) / r.height, 0, 1)]; };
   layer.onpointerdown = e => {
     if (!drawing) return;
@@ -488,7 +509,7 @@ export function mountVibe(root, { home, studio }) {
     if (a) ({ undo: () => { shapes.pop(); paint(); }, clear: () => { shapes = []; paint(); }, cancel: stopDraw, done: finishDraw })[a.dataset.dact]();
     refreshBar();
   };
-  $('#drawbtn', root).onclick = e => { e.stopPropagation(); drawing ? stopDraw() : startDraw(); };
+  drawBtn.onclick = () => { if (drawing) return stopDraw(); if (view !== 'preview') setView('preview'); startDraw(); };
 
   // What did the user mark? Compare their strokes with the element boxes the engine draws at this time.
   function shapeBox(s) {
@@ -525,7 +546,7 @@ export function mountVibe(root, { home, studio }) {
     markup = { img: cv.toDataURL('image/jpeg', 0.78), t: +t.toFixed(2), scene, targets, region: { x: +all.x0.toFixed(3), y: +all.y0.toFixed(3), w: +(all.x1 - all.x0).toFixed(3), h: +(all.y1 - all.y0).toFixed(3) } };
     stopDraw();
     selected = scene;
-    renderAtts(); renderSel(); renderStrip();
+    renderAtts(); renderSel(); markStrip();
     input.focus();
   }
 
@@ -545,11 +566,11 @@ export function mountVibe(root, { home, studio }) {
   const cmLayer = $('#cmlayer', root), cmBtn = $('#cmbtn', root);
 
   function setNoting(on) {
-    if (on && (busy || drawing || view !== 'preview' || !scenes(p).length)) return;
+    if (on && (busy || drawing || !scenes(p).length)) return; if (on && view !== 'preview') setView('preview');
     noting = on; range = null;
     if (on) engine.pause(); else closeNote();
-    stage.classList.toggle('noting', on); root.querySelector('.transport').classList.toggle('noting', on);
-    cmBtn.setAttribute('aria-pressed', String(on)); cmBtn.querySelector('span').textContent = on ? 'Done' : 'Comment';
+    cmBtn.style.minWidth = on ? cmBtn.offsetWidth + 'px' : ''; // the bar keeps its width
+    stage.classList.toggle('noting', on); cmBtn.setAttribute('aria-pressed', String(on)); cmBtn.setAttribute('aria-label', $('span', cmBtn).textContent = on ? 'Done' : 'Comment'); setMode();
     renderPins(); renderMarks();
   }
   // the pins sit over the frame, wherever the stage puts it
@@ -577,13 +598,17 @@ export function mountVibe(root, { home, studio }) {
   function openNote(d, text = '') {
     closeNote(); draft = d; engine.pause(); engine.seek(d.from);
     const pop = document.createElement('form'); pop.className = 'cm-pop';
-    pop.innerHTML = `<div class="cm-when">${when(d)}</div><textarea rows="2" aria-label="Your comment" placeholder="${d.to != null ? 'What should happen here? e.g. “cut this pause”' : d.point ? 'What should change here? e.g. “zoom in here”' : 'What should change at this moment?'}"></textarea>
-      <div class="cm-acts"><button type="button" class="btn ghost sm" data-no>Cancel</button><button class="btn primary sm">${d.id ? 'Save' : 'Add comment'}</button></div>`;
+    pop.innerHTML = `<textarea rows="2" aria-label="Your comment" placeholder="${d.to != null ? 'What should happen here? e.g. “cut this pause”' : d.point ? 'What should change here? e.g. “zoom in here”' : 'What should change at this moment?'}"></textarea>
+      <div class="cm-acts"><span>${when(d)}</span><button type="button" class="btn ghost sm" data-no>Cancel</button><button class="btn primary sm">${d.id ? 'Save' : 'Add comment'}</button></div>`;
     stage.append(pop);
     const s = stage.getBoundingClientRect(), f = engine.canvas.getBoundingClientRect(), b = scrub.getBoundingClientRect(), w = pop.offsetWidth, h = pop.offsetHeight;
     // next to the pin, or low over the stretch of the timeline it is about
-    const x = d.point ? f.left - s.left + d.point.x * f.width + 22 : b.left - s.left + ((d.from + (d.to ?? d.from)) / 2) / (engine.duration() || 1) * b.width - w / 2;
-    const y = d.point ? f.top - s.top + d.point.y * f.height - 20 : s.height - h - 12;
+    let x = b.left - s.left + ((d.from + (d.to ?? d.from)) / 2) / (engine.duration() || 1) * b.width - w / 2, y = s.height - h - 12;
+    if (d.point) {
+      const px = f.left - s.left + d.point.x * f.width, py = f.top - s.top + d.point.y * f.height;
+      if (px + 26 + w < s.width - 10) { x = px + 26; y = py - 20; } else if (px - 26 - w > 10) { x = px - 26 - w; y = py - 20; } // on phones: under the pin, or over it
+      else { x = px - w / 2; y = py + 24 + h < s.height - 10 ? py + 24 : py - 24 - h; }
+    }
     pop.style.left = clamp(x, 10, Math.max(10, s.width - w - 10)) + 'px'; pop.style.top = clamp(y, 10, Math.max(10, s.height - h - 10)) + 'px';
     const ta = pop.querySelector('textarea'); ta.value = text; ta.focus();
     pop.onsubmit = e => { e.preventDefault(); saveNote(ta.value.trim()); };
@@ -600,7 +625,7 @@ export function mountVibe(root, { home, studio }) {
       if (d.point) {
         const { cv, boxes } = boxesAt(d.from), g = cv.getContext('2d'), r = cv.width * 0.045;
         c.point = d.point; c.targets = rank(boxes, [{ x: d.point.x - 0.03, y: d.point.y - 0.02, w: 0.06, h: 0.04 }]);
-        g.beginPath(); g.arc(d.point.x * cv.width, d.point.y * cv.height, r, 0, 7); g.lineWidth = r * 0.35; g.strokeStyle = '#fff'; g.stroke(); g.fillStyle = 'rgba(232,100,60,.75)'; g.fill();
+        g.beginPath(); g.arc(d.point.x * cv.width, d.point.y * cv.height, r, 0, 7); g.lineWidth = r * 0.35; g.strokeStyle = '#fff'; g.stroke(); g.fillStyle = 'rgba(255,79,139,.8)'; g.fill();
         c.img = cv.toDataURL('image/jpeg', 0.7);
       }
       p.comments = [...comments(), c].sort((q, r) => moment(q).from - moment(r).from);
@@ -612,7 +637,7 @@ export function mountVibe(root, { home, studio }) {
     if (view !== 'preview') setView('preview');
     openNote({ ...moment(c), point: c.point, id }, c.text);
   }
-  cmBtn.onclick = e => { e.stopPropagation(); setNoting(!noting); };
+  cmBtn.onclick = () => setNoting(!noting);
   cmLayer.onclick = e => {
     e.stopPropagation();
     const pin = e.target.closest('[data-cm]'); if (pin) return showNote(pin.dataset.cm);
@@ -625,12 +650,11 @@ export function mountVibe(root, { home, studio }) {
     if (rm) p.comments = comments().filter(c => c.id !== rm.dataset.cmrm); else if (e.target.closest('[data-cmclear]')) p.comments = []; else return go && showNote(go.dataset.cm);
     closeNote(); saveProject(p); renderNotes();
   };
-  const onResize = () => { if (drawing) placeLayer(); placePins(); };
-  addEventListener('resize', onResize);
+  function onResize() { if (drawing) placeLayer(); placePins(); }
 
   function renderAll() {
     engine.refresh();
-    root.querySelectorAll('#aspects button').forEach(b => b.classList.toggle('on', b.dataset.a === p.settings.aspect));
+    cp.classList.toggle('empty', !p.clips.length); cp.dataset.shape = p.settings.aspect; if (shape.value !== p.settings.aspect) { shape.value = p.settings.aspect; shape.dispatchEvent(new Event('change')); }
     renderEngineTag(); renderOwn();
     if (document.activeElement !== pname) pname.value = p.name;
     renderStrip(); renderBoard(); renderNotes(); onTime(engine.t);
@@ -689,7 +713,7 @@ export function mountVibe(root, { home, studio }) {
   });
   renderTx();
   ensureTranscripts(p);
-  const SAVED = { saving: 'Saving…', saved: 'Auto-saved', failed: user() ? 'Not saved on this device' : 'Not saved' };
+  const SAVED = { saving: 'Saving…', saved: 'Saved', failed: user() ? 'Not saved on this device' : 'Not saved' };
   const showSaved = () => { const s = $('#saved', root); if (s) s.textContent = SAVED[saveState(p)]; };
   const offSaved = bus.on('saved', ({ id }) => { if (id === p.id) showSaved(); });
   const offChange = bus.on('change', () => { renderAll(); showSaved(); });
@@ -712,7 +736,7 @@ export function mountVibe(root, { home, studio }) {
   };
   addEventListener('keydown', onKey);
 
-  renderMsgs(); renderAll(); setView('preview');
+  renderMsgs(); renderAll(); setView('preview'); for (const el of [scrub, stage, engine.canvas]) sized.observe(el);
   (document.fonts?.ready || Promise.resolve()).then(() => { engine.draw(); renderStrip(); });
 
   // a prompt handed over from the landing page
@@ -721,5 +745,5 @@ export function mountVibe(root, { home, studio }) {
   else if (p.chat.at(-1)?.role === 'user' && jobOf(p.id)) goOn(false);
   else setTimeout(() => input.focus(), 50);
 
-  return () => { gone = true; offT(); offS(); offChange(); offSaved(); offCredits(); offModel(); offTx(); offMedia(); card.stop(); removeEventListener('keydown', onKey); removeEventListener('resize', onResize); engine.pause(); };
+  return () => { gone = true; offT(); offS(); offChange(); offSaved(); offCredits(); offModel(); offTx(); offMedia(); card.stop(); sized.disconnect(); clearTimeout(room); removeEventListener('keydown', onKey); engine.pause(); };
 }

@@ -5,7 +5,8 @@ import { newProject, makeClip, importFile, saveKit, saveProjectNow, roleTrack, m
 import { openHandoff, handoffMedia } from './cloud.js';
 import { finalize } from './ai.js';
 import { uid, esc, $ } from './util.js';
-import { headerHTML, bindHeader } from './marketing.js';
+import { bindHeader } from './marketing.js';
+import { sideHTML, fillSide, sideCredits, sideJumps } from './dashboard.js';
 
 // ---------------------------------------------------------------- import package -> projects
 // One recipe -> one project. getFile(name) returns the Blob of a file in the package.
@@ -67,19 +68,19 @@ export async function importPackage(manifest, files, onStep = () => {}) {
 }
 
 export function mountImport(root, { home, src }) {
-  root.innerHTML = `<div class="landing z">
-    ${headerHTML('')}
-    <section class="z-wrap z-import">
-      <h1>Import finished edits</h1>
-      <p class="z-sub">Pick the folder of an import package. Each video in it becomes a project you can keep editing: the cuts, titles, captions and end card stay separate pieces.</p>
+  root.innerHTML = `<div class="landing z z-app">
+    ${sideHTML('')}
+    <main class="z-main"><section class="z-row z-page z-import">
+      <header><h1>Import finished edits</h1></header>
+      <p class="z-intro">Pick the folder of an import package. Each video in it becomes a project you can keep editing: the cuts, titles, captions and end card stay separate pieces.</p>
       <div class="z-import-actions">
         <label class="zb primary md"><input type="file" id="pick" webkitdirectory multiple hidden>Choose folder</label>
       </div>
       <ol class="z-import-list" id="list" aria-live="polite"></ol>
       <p class="z-import-note" id="note"></p>
-    </section>
+    </section></main>
   </div>`;
-  bindHeader(root);
+  bindHeader(root); fillSide(root); sideCredits(root); sideJumps(root.firstElementChild);
   const list = $('#list', root), note = $('#note', root);
   let busy = false;
   const run = async (manifest, files) => {
@@ -149,17 +150,17 @@ export async function claimHandoff(h, onStep = () => {}) {
 
 const CLAIMED = 'zhorts.claimed';
 export function mountClaim(root, { id, home }) {
-  root.innerHTML = `<div class="landing z">
-    ${headerHTML('')}
-    <section class="z-wrap z-import">
-      <h1 id="ttl">Opening your videos…</h1>
-      <p class="z-sub" id="sub"></p>
+  root.innerHTML = `<div class="landing z z-app">
+    ${sideHTML('')}
+    <main class="z-main"><section class="z-row z-page z-import">
+      <header><h1 id="ttl">Opening your videos…</h1></header>
+      <p class="z-intro" id="sub"></p>
       <ol class="z-import-list" id="list" aria-live="polite"></ol>
       <div class="z-import-actions" id="acts"></div>
       <p class="z-import-note" id="note" role="status"></p>
-    </section>
+    </section></main>
   </div>`;
-  bindHeader(root);
+  bindHeader(root); fillSide(root); sideCredits(root); sideJumps(root.firstElementChild);
   const ttl = $('#ttl', root), sub = $('#sub', root), list = $('#list', root), acts = $('#acts', root), note = $('#note', root);
   let gone = false;
   (async () => {
