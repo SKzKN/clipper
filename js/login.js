@@ -27,7 +27,7 @@ export function mountLogin(root, { home }) {
     <div class="z-auth-r z-on z-night" aria-hidden="true">${zArt()}${vidHTML('authvid', '')}<p class="z-said-it"${asked ? ' translate="no"' : ''}>${esc(asked || 'Make a Short from my clip')}</p></div>
   </div></div>`;
   takeVideo($('#authvid', root), { on: DONE, words: asked });
-  const card = $('#card', root), done = () => Live.clear(root);
+  const card = $('#card', root), done = () => Live.clear(root); // the answers come later, so everything is looked up in the card itself
   if (!cloudEnabled) {
     card.innerHTML = `<h1>Log in to Zhorts</h1><p class="sub">Your projects, on every device.</p>
       <div class="z-note-box">Accounts aren't connected yet. Add your Supabase details to <code>js/config.js</code>. Until then everything is saved in this browser.</div><a class="zb primary full" href="#/">Continue without an account</a>`;
@@ -41,7 +41,7 @@ export function mountLogin(root, { home }) {
   };
   const sent = (title, body) => {
     card.innerHTML = `<h1>${title}</h1><p class="sub">${body}</p><button class="zb line full" type="button" id="again">Back to log in</button>`;
-    $('#again', root).onclick = () => { mode = 'login'; draw(); };
+    $('#again', card).onclick = () => { mode = 'login'; draw(); };
   };
   function draw() {
     const t = T[mode], pw = mode !== 'forgot', em = mode !== 'new', google = GOOGLE_SIGN_IN && (mode === 'signup' || mode === 'login');
@@ -57,10 +57,10 @@ export function mountLogin(root, { home }) {
       <p class="alt">${mode === 'signup' ? '<span>Already have an account?</span> <a href="#" data-mode="login">Log in</a>'
         : mode === 'login' ? '<span>New here?</span> <a href="#" data-mode="signup">Create an account</a><a href="#" data-mode="forgot" class="far">Forgot password?</a>'
         : mode === 'forgot' ? '<a href="#" data-mode="login">Back to log in</a>' : ''}</p>`;
-    const form = $('#form', root), email = $('#email', root), pass = $('#pw', root), go = $('#go', root);
+    const form = $('#form', card), email = $('#email', card), pass = $('#pw', card), go = $('#go', card);
     setTimeout(() => (email && !email.value ? email : pass || email)?.focus(), 60);
-    root.querySelectorAll('[data-mode]').forEach(a => { a.onclick = e => { e.preventDefault(); keepEmail = email?.value.trim() || ''; mode = a.dataset.mode; draw(); }; });
-    $('#google', root)?.addEventListener('click', async () => {
+    card.querySelectorAll('[data-mode]').forEach(a => { a.onclick = e => { e.preventDefault(); keepEmail = email?.value.trim() || ''; mode = a.dataset.mode; draw(); }; });
+    $('#google', card)?.addEventListener('click', async () => {
       try { await signInWithGoogle(); } catch (e) { toast(e.message, 'error', 4000); }
     });
     form.onsubmit = async e => {

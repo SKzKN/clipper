@@ -53,8 +53,8 @@ export function sideHTML(active) {
     </aside>`;
 }
 export function fillSide(root, activeFolder = null) {
-  const list = listProjects(), names = allFolders();
-  $('#side-folders', root).innerHTML = names.length ? `<h2>Folders</h2>${names.map(n => `<button type="button" class="it${activeFolder === n ? ' on' : ''}" data-folder="${esc(n)}">${IC.folder}<span>${esc(n)}</span></button>`).join('')}` : '';
+  const folders = $('#side-folders', root), list = listProjects(), names = allFolders(); if (!folders) return; // the page that is there now has no such menu
+  folders.innerHTML = names.length ? `<h2>Folders</h2>${names.map(n => `<button type="button" class="it${activeFolder === n ? ' on' : ''}" data-folder="${esc(n)}">${IC.folder}<span>${esc(n)}</span></button>`).join('')}` : '';
   $('#side-recent', root).innerHTML = list.length ? `<h2>Recent</h2>${list.slice(0, 5).map(x => `<a class="it" href="#/p/${x.id}">${x.thumb ? `<img class="mini" src="${x.thumb}" alt="">` : '<i class="mini" aria-hidden="true"></i>'}<span>${esc(x.name)}</span></a>`).join('')}` : '';
 }
 export function sideCredits(root) {
@@ -113,6 +113,7 @@ export function mountDashboard(root, { open }) {
   };
 
   function render() {
+    if (!grid.isConnected) return fillSide(root); // left while a window was open, and that one is done now
     const list = all(), names = folderNames();
     if (view.folder && view.folder !== NONE && !names.includes(view.folder)) view.folder = null;
     const count = f => (f === null ? list.length : f === NONE ? list.filter(x => !x.folder).length : list.filter(x => x.folder === f).length);
