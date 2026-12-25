@@ -76,6 +76,11 @@ export const FONTS = {
   'VT323': { css: 'VT323, monospace', q: 'VT323', w: 400 },
   'Silkscreen': { css: 'Silkscreen, monospace', q: 'Silkscreen:wght@400;700', w: 700 },
 };
+// Safari answers "loaded" with an empty list while it doesn't know the letters yet (several font sheets landing at once): ask until it names one.
+export async function fontHere(font, text, tries = 40) {
+  if (typeof document === 'undefined') return;
+  for (let n = 0; n < tries; n++) { try { if ((await document.fonts.load(font, text)).length) return; } catch { return; } await new Promise(r => setTimeout(r, 50)); }
+}
 const loadedFonts = new Map(); // name → when it is ready, so a second caller waits for the same download
 export function loadFonts(names) {
   if (typeof document === 'undefined') return Promise.resolve();
@@ -84,8 +89,8 @@ export function loadFonts(names) {
     const link = document.createElement('link'); link.rel = 'stylesheet';
     link.href = `https://fonts.googleapis.com/css2?${want.map(n => 'family=' + FONTS[n].q).join('&')}&display=swap`;
     document.head.appendChild(link);
-    const ready = new Promise(r => { link.onload = r; link.onerror = r; setTimeout(r, 4000); })
-      .then(() => Promise.all(want.map(n => document.fonts.load(`${FONTS[n].w} 40px ${FONTS[n].css.split(',')[0]}`).catch(() => {}))));
+    const ready = new Promise(r => { link.onload = () => r(40); link.onerror = () => r(1); setTimeout(() => r(40), 4000); })
+      .then(tries => Promise.all(want.map(n => fontHere(`${FONTS[n].w} 40px ${FONTS[n].css.split(',')[0]}`, undefined, tries))));
     want.forEach(n => loadedFonts.set(n, ready));
   }
   return Promise.all(all.map(n => loadedFonts.get(n)));

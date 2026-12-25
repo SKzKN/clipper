@@ -22,10 +22,12 @@ let dispose = null, current = 0, shown = null;
 
 // Puts a page on screen. Going from one page to another cross-fades (css/site.css, "between pages"); the bar and the side rail stay put.
 const still = matchMedia('(prefers-reduced-motion: reduce)');
+// What lies around a page (the ground behind it, scroll bars, windows on top) follows where we are: the white public pages, the black app, the chat editor or Studio.
+const placeOf = page => /^#\/studio\//.test(page) ? 'studio' : /^#\/p\//.test(page) ? 'chat' : /^#\/(projects|templates|import|claim)\b/.test(page) || (isLoggedIn() && !/^#\/(login|editors|pricing|privacy|terms)\b/.test(page)) ? 'app' : 'public';
 function show(turn, mount) {
   const page = location.hash.split('?')[0], moved = shown !== null && shown !== page;
   let done = false;
-  const put = () => { if (!done && turn === current) { done = true; dispose?.(); dispose = mount(); shown = page; } }; // not when the visitor has already gone on
+  const put = () => { if (!done && turn === current) { done = true; dispose?.(); document.documentElement.dataset.in = placeOf(page); dispose = mount(); shown = page; } }; // not when the visitor has already gone on
   if (!moved || still.matches || document.hidden || !document.startViewTransition) return put();
   const t = document.startViewTransition(put);
   for (const x of [t.ready, t.finished]) x.catch(() => {}); // skipped when the next page comes first
