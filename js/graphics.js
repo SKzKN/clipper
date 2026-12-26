@@ -12,6 +12,7 @@ import { normalizeDesign, drawDesignGraphic, speaker, pageState, makeRoom, pageM
 import { drawPicture } from './infographic.js';
 import { drawSceneGraphic } from './scene.js';
 import { drawCodeGraphic } from './drawn.js';
+import { findFace } from './face.js';
 
 export const GRAPHIC_KINDS = ['infographic', 'page', 'statement', 'points', 'cards', 'stat', 'quote', 'article', 'chart', 'chapter', 'lower', 'cta', 'endcard'];
 
@@ -254,12 +255,22 @@ export function framedCard(ctx, x, y, w, h, T, u, inset = true) {
   ctx.strokeStyle = T.frame; ctx.lineWidth = Math.max(1, (r ? 2 : 2.4) * u); rr(ctx, x + i, y + i, w - 2 * i, h - 2 * i, r); ctx.stroke();
 }
 // a picture (img/video/canvas) covering a box; fy = vertical focus (0 top .. 1 bottom)
-export function cover(ctx, src, x, y, w, h, fy = 0.5, filter) {
+// The strip of the footage that stays beside (or above) a page: the middle of it, unless that would cut through the face.
+// Measured in the footage itself, once for each page. A page that follows another one right away keeps its strip, so the
+// picture does not jump between them. → [across, down], 0 to 1: the middle of the strip
+const strips = new WeakMap();
+export function stripFor(g, under, lt, tall, prior) {
+  const was = strips.get(g), usual = tall ? [0.5, 0.4] : [0.5, 0.5]; if (was) return was.at;
+  let b = null; try { b = under && findFace(under); } catch {} if (!b) { const at = strips.get(prior)?.at || usual; if (under && lt > 0.3) strips.set(g, { at }); return at; } // looked for again while the page is still coming in
+  const n = tall ? 1 : 0, half = tall ? 21 : 18, a = b[n], z = a + b[n + 2], fits = at => at && a >= at[n] * 100 - half && z <= at[n] * 100 + half;
+  const at = [strips.get(prior)?.at, usual].find(fits) || (tall ? [0.5, (a + z) / 200] : [(a + z) / 200, 0.5]); strips.set(g, { at }); return at;
+}
+export function cover(ctx, src, x, y, w, h, fy = 0.5, filter, fx = 0.5) {
   if (!src) return false;
   const sw = src.videoWidth || src.naturalWidth || src.width, sh = src.videoHeight || src.naturalHeight || src.height;
   if (!sw || !sh) return false;
   const s = Math.max(w / sw, h / sh), vw = w / s, vh = h / s;
-  const sx = (sw - vw) / 2, sy = clamp(sh * fy - vh / 2, 0, sh - vh);
+  const sx = clamp(sw * fx - vw / 2, 0, sw - vw), sy = clamp(sh * fy - vh / 2, 0, sh - vh);
   ctx.save(); if (filter) ctx.filter = filter;
   ctx.drawImage(src, sx, sy, vw, vh, x, y, w, h);
   ctx.restore(); return true;
@@ -475,7 +486,8 @@ export function drawGraphic(ctx, W, H, g, lt, d, T, opts = {}) {
   // staged reveal: kicker, headline, rule, then items one by one across the first part of the shot
   const items = Math.max(1, g.points?.length || g.data?.length || 1);
   const stepT = clamp((d - 1.4) / (items + 2), 0.2, 0.9);
-  const a = i => clamp((lt - 0.2 - (i <= 2 ? i * 0.12 : i >= 9 ? 0.5 + items * stepT * 0.6 : 0.36 + (i - 2) * stepT)) / 0.35, 0, 1);
+  const bare = !g.kicker && !g.headline; // nothing above the list: its first line comes with the page, so it is never empty
+  const a = i => clamp((lt - 0.2 - (i <= 2 ? i * 0.12 : i >= 9 ? 0.5 + items * stepT * 0.6 : bare ? (i - 3) * stepT : 0.36 + (i - 2) * stepT)) / 0.35, 0, 1);
   const res = {};
 
   ctx.save();
@@ -499,12 +511,12 @@ export function drawGraphic(ctx, W, H, g, lt, d, T, opts = {}) {
 
   if (layout === 'split') {
     // the speaker keeps a strip of the frame, the slide takes the rest
-    const k = easeInOut(clamp(lt / 0.5, 0, 1)) * (1 - easeInOut(clamp((lt - d + 0.4) / 0.4, 0, 1)));
+    const k = inOut(lt, d, opts, 0.5, 0.4); // stays open between two pages
     let spk;
     if (vertical) spk = { x: 0, y: 0, w: W, h: lerp(H, H * 0.42, k) };
     else spk = { x: 0, y: 0, w: lerp(W, W * 0.36, k), h: H };
     paper(ctx, 0, 0, W, H, T, u);
-    cover(ctx, under, spk.x, spk.y, spk.w, spk.h, vertical ? 0.4 : 0.5);
+    const [fx, fy] = stripFor(g, under, lt, vertical, opts.prior); cover(ctx, under, spk.x, spk.y, spk.w, spk.h, fy, undefined, fx);
     ctx.fillStyle = T.accent;
     if (vertical) ctx.fillRect(0, spk.y + spk.h - 4 * u, W, 8 * u); else ctx.fillRect(spk.x + spk.w - 4 * u, 0, 8 * u, H);
     ctx.globalAlpha = Math.min(clamp((lt - 0.25) / 0.3, 0, 1), aout);
@@ -564,7 +576,7 @@ function drawInfographic(ctx, W, H, g, lt, d, T, opts) {
   }
   if (layout === 'split') {
     const S = tall ? { x: 0, y: 0, w: W, h: lerp(H, H * 0.42, k) } : { x: 0, y: 0, w: lerp(W, W * 0.36, k), h: H };
-    paper(ctx, 0, 0, W, H, T, u); cover(ctx, under, S.x, S.y, S.w, S.h, tall ? 0.4 : 0.5); ctx.fillStyle = T.accent; tall ? ctx.fillRect(0, S.h - 4 * u, W, 8 * u) : ctx.fillRect(S.w - 4 * u, 0, 8 * u, H);
+    const [fx, fy] = stripFor(g, under, lt, tall, opts.prior); paper(ctx, 0, 0, W, H, T, u); cover(ctx, under, S.x, S.y, S.w, S.h, fy, undefined, fx); ctx.fillStyle = T.accent; tall ? ctx.fillRect(0, S.h - 4 * u, W, 8 * u) : ctx.fillRect(S.w - 4 * u, 0, 8 * u, H);
     const R = tall ? { x: W * 0.065, y: H * 0.45, w: W * 0.87, h: H * 0.475 } : { x: W * 0.4, y: H * 0.08, w: W * 0.56, h: H * 0.84 }; ctx.beginPath(); tall ? ctx.rect(0, S.h + 4 * u, W, H) : ctx.rect(S.w + 4 * u, 0, W, H); ctx.clip(); ctx.translate(tall ? 0 : S.w - W * 0.36, tall ? S.h - H * 0.42 : 0);
     ctx.globalAlpha = v; if (v > 0) fill(R, T, true); opts.hit?.(R.x, R.y, R.w, R.h);
     ctx.restore(); if (k > 0.3) pageState.over = 'split'; return tall ? { capY: 0.365 } : { capX: 0.18, capW: 0.32 };
