@@ -1,6 +1,6 @@
 // Editorial motion graphics that sit WITH the speaker's footage instead of replacing it: footage pages,
 // statements, key points, cards, stats, quotes, article cards, bar charts, chapter cards, name lower-thirds
-// and CTA end cards. One design system — the pioneerlands.org "paper" look (dotted paper #FBFAF6, ink #161614,
+// and CTA end cards. One design system — an editorial "paper" look (dotted paper #FBFAF6, ink #161614,
 // one red #C9281D, Source Serif 4 headlines, IBM Plex Sans body, IBM Plex Mono letter-spaced kickers, square
 // corners) — plus a dark variant for the darker styles.
 //
