@@ -55,7 +55,7 @@ def kit(theme, client, sample):
         'direction': theme.get('about', '')[:380], 'why': theme.get('signature', ''),
     }
 
-def convert(folder, out, ff, logo, theme):
+def convert(folder, out, ff, logo, theme, client):
     plan = json.load(open(f'{folder}/plan.json')); res = json.load(open(f'{folder}/audio/resolved.json'))
     words = json.load(open(f'{folder}/words.json'))
     src = f"{folder}/{plan['source']['video']}"; off = plan['source']['offset']; fps = plan['fps']
@@ -117,8 +117,9 @@ def convert(folder, out, ff, logo, theme):
                        # paper titles hang from the top of their box (first line one font size down); the others are centred in it
                        'y': round((y + theme['title']['size'] * (1 + 1.29 / 2) if paper(theme) else y + h / 2) / H, 4)})
     end = plan['end']
+    initials = re.escape(''.join(w[0] for w in client.split()).upper())   # Shorts are named "<client's initials> 03 Title"; the app shows "03 · Title"
     return {
-        'name': re.sub(r'^RAS (\d+) ', r'\1 · ', name), 'aspect': '9:16', 'fps': fps,
+        'name': re.sub(rf'^{initials} (\d+) ', r'\1 · ', name), 'aspect': '9:16', 'fps': fps,
         'media': [{'key': 'src', 'file': fname, 'name': fname, 'transcript': {'status': 'done', 'lang': 'en', 'engine': 'import', 'lined': True, 'segments': segs, 'text': ' '.join(s['text'] for s in segs), 'seconds': round(total, 1), 'credits': 0}},
                   {'key': 'logo', 'file': logo, 'name': logo}],
         'cuts': cuts, 'titles': titles, 'titleAnim': 'slide' if theme['title'].get('anim') == 'slide' else 'pop',
@@ -134,7 +135,7 @@ def main():
     logo = os.path.basename(first['end']['logo']); shutil.copy(first['end']['logo'], f'{a.out}/{logo}')
     recipes = []
     for f in folders:
-        r = convert(f.rstrip('/'), a.out, a.ffmpeg, logo, theme); recipes.append(r)
+        r = convert(f.rstrip('/'), a.out, a.ffmpeg, logo, theme, a.client); recipes.append(r)
         mb = os.path.getsize(f"{a.out}/{r['media'][0]['file']}") / 1e6
         print(f"{r['name']}: {len(r['cuts'])} cuts, {len(r['titles'])} titles, {len(r['media'][0]['transcript']['segments'])} caption lines, {r['note']['trimmed_seconds']}s of footage, {mb:.1f} MB")
     json.dump({'version': 1, 'client': a.client, 'kit': kit(theme, a.client, first), 'projects': recipes}, open(f'{a.out}/manifest.json', 'w'), indent=1)
