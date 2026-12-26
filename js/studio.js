@@ -1,5 +1,5 @@
 // Zhorts Studio — the advanced, Resolve-style editor (Media · Cut · Edit · Fusion · Color · Fairlight · Deliver)
-import { LOGO_SVG, esc, tc, toast, $, $$, bus, clamp, snapFrame, uid, download, slug } from './util.js';
+import { LOGO_SVG, esc, tc, toast, $, $$, bus, clamp, snapFrame, uid, download, slug, pageLetters } from './util.js';
 import { S, commit, undo, redo, pushUndo, setClipLength, snapshotOf, end, clipsOn, timelineDuration, importFile, saveProject, mediaOf, mediaURL, makeClip, carve, splitClip, roleTrack, canvasSize, STYLES, adoptStyle, LOOKS, MOODS, TRANSITIONS, CAPTION_STYLES, ASPECTS, mediaStore, clipLoad, clipsHere, bringAgain } from './store.js';
 import { engine, transformAt } from './engine.js';
 import { isDrawn, drawnWords, reword } from './drawn.js';
@@ -681,7 +681,7 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
 
   engine.loop = false;
   setPage(startPage);
-  (document.fonts?.ready || Promise.resolve()).then(() => engine.draw());
+  pageLetters.then(() => document.fonts?.ready).then(() => engine.draw());
 
   return () => { cleanup.forEach(f => f()); removeEventListener('keydown', onKey); removeEventListener('resize', onResize); engine.pause(); engine.rate = 1; Object.values(built).forEach(b => b.tl?.destroy?.()); };
 }

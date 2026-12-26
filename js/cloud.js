@@ -2,18 +2,27 @@
 // Projects are also kept on this device (fast, works offline); when signed in, every save is
 // also pushed to the `projects` table and imported clips to the private `media` bucket.
 import { SUPABASE_URL, SUPABASE_ANON_KEY, BILLING } from './config.js';
-import { S, cloudHooks, allLocalProjects, loadProject, putLocalProject, saveProjectNow, flushProject, saveState, deleteProject, mediaStore } from './store.js';
-import { toast, numberFor } from './util.js';
+import { S, cloudHooks, openProjects, allLocalProjects, loadProject, putLocalProject, saveProjectNow, flushProject, saveState, deleteProject, mediaStore } from './store.js';
+import { toast, numberFor, bus } from './util.js';
 import { overSleep, onWoke, online } from './awake.js';
 import { lang } from './i18n.js';
 
 export const cloudEnabled = !!(SUPABASE_URL && SUPABASE_ANON_KEY);
-const AFTER_LOGIN = 'zhorts.afterLogin';
+const AFTER_LOGIN = 'zhorts.afterLogin', AUTH = 'zhorts.auth';
 
 let sb = null, session = null;
+let ready = Promise.resolve(); // over when the connection stands, or could not be made (then there is no sb)
 const listeners = new Set();
+// The login this browser has kept. With it the first screen is there at once, and the account is asked behind it.
+const savedLogin = () => { try { const s = JSON.parse(localStorage.getItem(AUTH)); return s?.access_token && s.refresh_token && s.expires_at && s.user?.id ? s : null; } catch { return null; } };
 
 export const user = () => session?.user || null;
+// This person's id once the connection stands and the login is good (one that ran out is renewed on the way), otherwise null.
+// Whatever goes to the account asks this first: to somebody without a good login the account looks empty, not closed.
+async function account() {
+  await ready; const uid = user()?.id; if (!sb || !uid) return null;
+  const { data } = await sb.auth.getSession(); return data.session?.user?.id === uid && user()?.id === uid ? uid : null;
+}
 
 // ---- AI credits (balance lives in Supabase; see supabase/migrations/0002_credits.sql)
 let credits = null;
@@ -22,7 +31,8 @@ export const creditsNow = () => credits;
 export function onCredits(fn) { creditListeners.add(fn); return () => creditListeners.delete(fn); }
 const emitCredits = () => creditListeners.forEach(f => { try { f(credits); } catch (e) { console.warn(e); } });
 export async function refreshCredits() {
-  if (!sb || !user()) { credits = null; emitCredits(); return null; }
+  if (!user()) { credits = null; emitCredits(); return null; }
+  if (!await account()) return credits;
   const { data, error } = await sb.rpc('my_credits');
   if (error) console.warn('credits', error); else { credits = data; emitCredits(); }
   return credits;
@@ -55,41 +65,52 @@ function loadSupabase() {
 export const CLOUD_DOWN = "We can't reach the Zhorts servers right now. Check your connection and reload the page.";
 let cloudDown = false;
 export const cloudUnavailable = () => cloudEnabled && cloudDown;
-function auth() {
-  if (!sb) throw new Error(CLOUD_DOWN);
+async function auth() {
+  await ready; if (!sb) throw new Error(CLOUD_DOWN);
   return sb.auth;
 }
 
+// Over as soon as it is known who is here, which this device knows by itself. Only somebody who comes back from an email or
+// from Google, or was on the way to a page before logging in, waits for the account.
 export async function initCloud() {
   if (!cloudEnabled) return;
+  const params = new URLSearchParams(location.search), urlError = params.get('error_description') || params.get('error'), cameBack = params.has('code');
+  const kept = savedLogin(), wait = cameBack || !!urlError || !!(kept && localStorage.getItem(AFTER_LOGIN));
+  if (!wait) session = kept;
+  installHooks();
+  ready = connect(urlError, cameBack);
+  const synced = ready.then(() => { if (session) { refreshCredits(); return afterSignIn(); } });
+  if (wait) await synced;
+}
+async function connect(urlError, cameBack) {
+  const early = session;
   try {
     const { createClient } = await loadSupabase();
     // PKCE puts the login code in ?code= (not the #hash), so it doesn't clash with the hash router.
-    sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { flowType: 'pkce', detectSessionInUrl: true, persistSession: true, storageKey: 'zhorts.auth' }, global: { fetch: cutOnWake } });
-    const params = new URLSearchParams(location.search);
-    const urlError = params.get('error_description') || params.get('error');
-    const cameBack = params.has('code');
+    sb = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { flowType: 'pkce', detectSessionInUrl: true, persistSession: true, storageKey: AUTH }, global: { fetch: cutOnWake } });
     const { data } = await sb.auth.getSession(); // also finishes a login that just redirected back
-    session = data.session;
+    // A login that could not be renewed just now (no connection) is still kept, and the library tries again by itself.
+    if (data.session || !(early && savedLogin())) session = data.session;
     // A password-reset link signs the person in; they still have to choose the new password.
     const asked = +localStorage.getItem(RESET_ASKED) || 0;
     if (session && cameBack && Date.now() - asked < 3600e3) resetPending = true;
     if (session) localStorage.removeItem(RESET_ASKED);
     if (location.search) history.replaceState(null, '', location.pathname + location.hash);
     if (urlError) toast('Sign-in failed: ' + urlError, 'error', 5000);
-    installHooks();
     sb.auth.onAuthStateChange((event, s) => {
+      if (!s && session && savedLogin()) return; // not renewed yet, still kept
       const before = session?.user?.id;
       session = s;
       if (event === 'PASSWORD_RECOVERY' && !resetPending) { resetPending = true; emit(); }
       if (!s) resetPending = false;
       if (s?.user?.id !== before) { if (s) { afterSignIn(); refreshCredits(); } else { credits = null; emitCredits(); } emit(); }
+      else if (s && unread) { afterSignIn(); refreshCredits(); } // the account could not be read before
     });
-    if (session) { await afterSignIn(); refreshCredits(); }
   } catch (e) {
     console.warn('Cloud unavailable, working locally', e);
-    sb = null; cloudDown = true;
+    sb = null; session = null; cloudDown = true;
   }
+  if ((early && !session) || (cloudDown && /^#\/login\b/.test(location.hash))) emit(); // the page that is up already has to know
 }
 
 // ---------------------------------------------------------------- sign in / out
@@ -98,35 +119,36 @@ let resetPending = false;
 export const passwordResetPending = () => resetPending;
 // New account with a password chosen on the spot. Returns { signedIn } — false means Supabase wants the email confirmed first.
 export async function signUpWithPassword(email, password) {
-  const { data, error } = await auth().signUp({ email, password, options: { emailRedirectTo: redirectURL() } });
+  const { data, error } = await (await auth()).signUp({ email, password, options: { emailRedirectTo: redirectURL() } });
   if (error) throw error;
   // Supabase hides whether an address is taken: an existing one comes back with no identities.
   if (data.user && !data.session && data.user.identities?.length === 0) throw new Error('That email already has an account. Log in instead.');
   return { signedIn: !!data.session };
 }
 export async function signInWithPassword(email, password) {
-  const { error } = await auth().signInWithPassword({ email, password });
+  const { error } = await (await auth()).signInWithPassword({ email, password });
   if (error) throw error;
 }
 export async function sendPasswordReset(email) {
-  const { error } = await auth().resetPasswordForEmail(email, { redirectTo: redirectURL() });
+  const { error } = await (await auth()).resetPasswordForEmail(email, { redirectTo: redirectURL() });
   if (error) throw error;
   localStorage.setItem(RESET_ASKED, String(Date.now()));
 }
 export async function setPassword(password) {
-  const { error } = await auth().updateUser({ password });
+  const { error } = await (await auth()).updateUser({ password });
   if (error) throw error;
   resetPending = false;
 }
 export async function signInWithGoogle() {
-  const { error } = await auth().signInWithOAuth({ provider: 'google', options: { redirectTo: redirectURL() } });
+  const { error } = await (await auth()).signInWithOAuth({ provider: 'google', options: { redirectTo: redirectURL() } });
   if (error) throw error;
 }
 // Returns how many projects keep something on this device because it isn't in the account.
 export async function signOut() {
   const uid = user()?.id;
   if (S.project && (!S.project.owner || S.project.owner === uid)) flushProject(S.project); // an edit still waiting to be saved
-  const safe = uid ? await inAccount(uid) : null; // asked before the session ends: afterwards the account can't be read
+  await ready;
+  const safe = uid && sb ? await inAccount(uid) : null; // asked before the session ends: afterwards the account can't be read
   await sb?.auth.signOut();
   session = null;
   credits = null; emitCredits(); begun.clear();
@@ -149,7 +171,7 @@ export async function signOut() {
 // What this person's account holds right now: project id -> time saved, and the clip files. null where it can't be read.
 async function inAccount(uid) {
   await Promise.all(Object.keys(pending).map(id => { clearTimeout(pushTimers[id]); return upload(pending[id], uid); })); // edits still queued go up first
-  const out = { projects: null, files: null };
+  const out = { projects: null, files: null }; if (await account() !== uid) return out;
   try {
     const { data, error } = await sb.from('projects').select('id, updated_at');
     if (error) throw error;
@@ -182,9 +204,23 @@ const syncError = (kind, e, message) => {
   if (!warned.has(kind)) { warned.add(kind); toast(message, 'error', 7000); }
 };
 
+let asked = null, unread = false; // whose projects have been asked for by now, and whether that went wrong
+let arriving = null;              // while it runs: { uid, first: the project somebody waits for, coming: → Map(id → { here }) }
+export const projectsComing = () => !!user() && asked !== user().id;
+// Before a project is opened: a newer copy in the account comes first. Over at once when there is nothing to wait for.
+export async function projectHere(id) {
+  if (projectsComing() && !arriving) await ready;
+  const a = arriving; if (!a) return;
+  a.first = id; await (await a.coming).get(id)?.here;
+}
+// Brings this device and the account together, behind the page that is up: its lists fill in as the projects come (bus 'projects').
 async function afterSignIn() {
-  const uid = user()?.id; if (!uid) return;
+  const uid = user()?.id; if (!uid || arriving?.uid === uid) return;
+  let known; const mine = arriving = { uid, first: null, coming: new Promise(ok => { known = ok; }) }, waits = new Map();
+  const still = () => user()?.id === uid, onDevice = () => new Map(allLocalProjects().map(x => [x.id, x.updatedAt || 0]));
+  asked = null; unread = false;
   try {
+    await openProjects();
     // 1. Drafts made on this device before signing in become this person's projects.
     for (const x of allLocalProjects()) {
       if (x.owner) continue;
@@ -192,40 +228,61 @@ async function afterSignIn() {
       p.owner = uid; saveProjectNow(p);
       for (const m of p.media) uploadStoredMedia(p, m.id);
     }
-    // 2. Pull everything from the account; the newer copy wins.
-    const { data, error } = await sb.from('projects').select('id, data, updated_at');
-    if (error) throw error;
-    const cloudIds = new Set();
-    const here = new Map(allLocalProjects().map(x => [x.id, x.updatedAt || 0]));
-    let noRoom = 0;
-    await Promise.all(data.map(async row => { // one project that can't be handled never stops the others
-      cloudIds.add(row.id);
-      try {
-        const cloudTime = new Date(row.updated_at).getTime(), localTime = here.get(row.id);
-        if (localTime === undefined || cloudTime > localTime + 1000) { if (!await putLocalProject({ ...row.data, owner: uid, updatedAt: cloudTime })) noRoom++; }
-        else if (localTime > cloudTime + 1000) { const p = await loadProject(row.id); if (p) push(p); }
-      } catch (e) { syncError('project', e, 'One of your projects couldn’t be loaded from your account. Reload the page to try again.'); }
-    }));
-    if (noRoom) syncError('room', `${noRoom} not stored`, `This browser is out of storage, so ${noRoom === 1 ? 'one project is' : noRoom + ' projects are'} not kept on this device. You can still open ${noRoom === 1 ? 'it' : 'them'} from your account.`);
-    // 3. Anything of theirs that never reached the cloud (edited offline) goes up.
-    for (const x of allLocalProjects()) if (x.owner === uid && !cloudIds.has(x.id)) { const p = await loadProject(x.id); if (p) push(p); }
-    emit();
     const next = takeAfterLogin();
     if (next && location.hash !== next) location.hash = next;
-  } catch (e) { syncError('load', e, 'Couldn’t load your projects from your account. You may be seeing older versions here, so reload the page before you edit.'); }
+    // 2. What the account has: first only the times, then the projects that are newer there. The newer copy wins.
+    const before = onDevice(), removed = id => deleted.has(id) || (before.has(id) && !onDevice().has(id)); // deleted while this runs: it must not come back
+    if (await account() !== uid) throw NO_LINE.error; // (what is read is asked again by the library itself when the connection fails)
+    const { data, error } = await sb.from('projects').select('id, updated_at').order('updated_at', { ascending: false });
+    if (error) throw error;
+    const inCloud = new Map(data.map(r => [r.id, new Date(r.updated_at).getTime()])), newer = id => !removed(id) && !(inCloud.get(id) <= (onDevice().get(id) ?? -Infinity) + 1000);
+    const get = [...inCloud.keys()].filter(newer);
+    for (const id of get) { let ok; const here = new Promise(r => { ok = r; }); waits.set(id, { here, ok }); }
+    known(waits);
+    let noRoom = 0, missed = null;
+    const keep = async row => { // one project that can't be handled never stops the others
+      try {
+        if (!still() || !newer(row.id)) return;
+        if (!await putLocalProject({ ...row.data, owner: uid, updatedAt: new Date(row.updated_at).getTime() })) noRoom++;
+        if (S.project?.id === row.id) bus.emit('saved-elsewhere', { id: row.id }); // it was opened while the account could not be read
+      }
+      catch (e) { syncError('project', e, 'One of your projects couldn’t be loaded from your account. Reload the page to try again.'); }
+    };
+    const lane = async () => {
+      while (get.length && still()) {
+        const at = get.indexOf(mine.first), ids = at >= 0 ? get.splice(at, 1) : get.splice(0, 6); // the one somebody waits for goes first
+        const { data: rows, error } = await sb.from('projects').select('id, data, updated_at').in('id', ids);
+        if (error) missed = error; else await Promise.all(rows.map(keep));
+        ids.forEach(id => waits.get(id).ok()); bus.emit('projects');
+      }
+    };
+    await Promise.all([lane(), lane(), lane()]);
+    if (noRoom) syncError('room', `${noRoom} not stored`, `This browser is out of storage, so ${noRoom === 1 ? 'one project is' : noRoom + ' projects are'} not kept on this device. You can still open ${noRoom === 1 ? 'it' : 'them'} from your account.`);
+    // 3. Anything of theirs that is not in the account, or older there (edited offline), goes up.
+    for (const x of allLocalProjects()) if (still() && x.owner === uid && !(inCloud.get(x.id) + 1000 >= (x.updatedAt || 0))) { const p = await loadProject(x.id); if (p) push(p); }
+    if (missed) throw missed;
+  } catch (e) {
+    if (still()) { unread = true; syncError('load', e, 'Couldn’t load your projects from your account. You may be seeing older versions here, so reload the page before you edit.'); }
+  } finally {
+    known(waits); waits.forEach(w => w.ok());
+    if (arriving === mine) { arriving = null; asked = uid; bus.emit('projects'); }
+    if (unread && still()) setTimeout(async () => { await online(); if (unread && still()) afterSignIn(); }, 20000); // the connection may be back by then
+  }
 }
 
+const NO_LINE = { error: new Error('not connected'), status: 0 };
 const pushTimers = {}, pending = {}, deleted = new Set();
 function push(p) {
   const uid = user()?.id;
-  if (!sb || !uid || (p.owner && p.owner !== uid) || deleted.has(p.id)) return;
+  if (!uid || (p.owner && p.owner !== uid) || deleted.has(p.id)) return;
   clearTimeout(pushTimers[p.id]);
   pending[p.id] = p;
   pushTimers[p.id] = setTimeout(() => upload(p, uid), 1200);
 }
 async function upload(p, uid, tries = 0) {
   delete pending[p.id];
-  const { error, status } = await sb.from('projects').upsert({ id: p.id, user_id: uid, name: p.name, data: p, thumb: p.thumb || null, updated_at: new Date(p.updatedAt || Date.now()).toISOString() });
+  const good = await account() === uid; if (user()?.id !== uid || deleted.has(p.id)) return;
+  const { error, status } = !good ? NO_LINE : await sb.from('projects').upsert({ id: p.id, user_id: uid, name: p.name, data: p, thumb: p.thumb || null, updated_at: new Date(p.updatedAt || Date.now()).toISOString() });
   if (error && !status && tries < 3) { // no answer at all: cut off by a sleep or a bad connection
     await new Promise(r => setTimeout(r, 1500 * 2 ** tries)); await online();
     if (pending[p.id] || deleted.has(p.id) || user()?.id !== uid) return; // a newer copy is on its way
@@ -246,11 +303,11 @@ function cutOnWake(url, o = {}) {
   return fetch(url, { ...o, signal: c.signal }).finally(() => { off(); clearTimeout(timer); });
 }
 async function uploadMedia(p, id, file) {
-  const uid = user()?.id; if (!sb || !uid) return;
+  const uid = user()?.id; if (!uid) return;
   let error;
   for (let tries = 0; tries < 4; tries++) { // a phone that sleeps cuts the upload off
     if (tries) { await new Promise(r => setTimeout(r, 2000 * tries)); await online(); }
-    ({ error } = await sb.storage.from('media').upload(mediaPath(uid, id), file, { upsert: true, contentType: file.type || 'application/octet-stream' }));
+    ({ error } = await account() !== uid ? NO_LINE : await sb.storage.from('media').upload(mediaPath(uid, id), file, { upsert: true, contentType: file.type || 'application/octet-stream' }));
     if (!error || error.status || error.statusCode) break;
   }
   if (error) {
@@ -274,15 +331,15 @@ function installHooks() {
   cloudHooks.onMedia = (p, id, file) => uploadMedia(p, id, file);
   cloudHooks.onDelete = async (id, mediaIds, owner) => {
     clearTimeout(pushTimers[id]); deleted.add(id); // a save still queued must not bring it back
-    const uid = user()?.id; if (!sb || !uid || (owner && owner !== uid)) return;
-    const { error } = await sb.from('projects').delete().eq('id', id);
+    const uid = user()?.id; if (!uid || (owner && owner !== uid)) return;
+    const { error } = await account() !== uid ? NO_LINE : await sb.from('projects').delete().eq('id', id);
     if (error) return syncError('delete', error, 'Couldn’t delete that project from your account, so it may come back. Try again in a moment.');
     if (mediaIds.length) await sb.storage.from('media').remove(mediaIds.map(m => mediaPath(uid, m)));
   };
   // Brand looks, and what this person likes, are small private files next to their clips.
   const ownFile = (name, what) => ({
     async read() {
-      const uid = user()?.id; if (!sb || !uid) throw new Error('Not signed in');
+      const uid = await account(); if (!uid) throw new Error('Not signed in');
       const { data: have, error: le } = await sb.storage.from('media').list(uid, { search: name, limit: 10 });
       if (le) throw le; // not the same as "no file yet": never overwrite what could not be read
       if (!have?.some(o => o.name === name)) return null;
@@ -294,14 +351,15 @@ function installHooks() {
       return r.json();
     },
     async write(file) {
-      const uid = user()?.id; if (!sb || !uid) throw new Error('Not signed in');
+      const uid = await account(); if (!uid) throw new Error('Not signed in');
       const { error } = await sb.storage.from('media').upload(mediaPath(uid, name), new Blob([JSON.stringify(file)], { type: 'application/json' }), { upsert: true, contentType: 'application/json', cacheControl: '0' });
       if (error) throw error;
     },
   });
   cloudHooks.brandsFile = ownFile(BRANDS_FILE, 'Brand looks'); cloudHooks.tasteFile = ownFile(TASTE_FILE, 'Taste');
   cloudHooks.fetchMedia = async (p, m, onLoaded) => {
-    const uid = user()?.id; if (!sb || !uid) return null;
+    if (!user()) return null;
+    const uid = await account(); if (!uid) throw NO_LINE.error;
     return downloadMedia(mediaPath(p.owner || uid, m.id), uid, onLoaded);
   };
 }
@@ -350,7 +408,7 @@ async function downloadMedia(path, uid, onLoaded = () => {}) {
 // ---------------------------------------------------------------- hand-off links (supabase/migrations/0003_handoffs.sql)
 // Make a link that lets someone else copy these projects into their own account.
 export async function createHandoff(projectIds, label = '') {
-  const uid = user()?.id; if (!sb || !uid) throw new Error('Sign in first.');
+  const uid = await account(); if (!uid) throw new Error('Sign in first.');
   const { mediaStore } = await import('./store.js');
   const ps = (await Promise.all(projectIds.map(id => loadProject(id)))).filter(p => p && (!p.owner || p.owner === uid));
   if (!ps.length) throw new Error('Pick at least one project.');
@@ -376,12 +434,13 @@ export async function createHandoff(projectIds, label = '') {
 }
 // What a link holds: { label, owner, mine, projects: [{ id, name, thumb, data }] } or null when the link is not valid.
 export async function openHandoff(link) {
-  if (!sb || !user()) throw new Error('Sign in first.');
+  if (!await account()) throw new Error('Sign in first.');
   const { data, error } = await sb.rpc('handoff_open', { link });
   if (error) throw error;
   return data;
 }
 export async function handoffMedia(owner, id) {
+  await account();
   const { data, error } = await sb.storage.from('media').download(mediaPath(owner, id));
   if (error) throw error;
   return data;
@@ -391,7 +450,7 @@ export async function handoffMedia(owner, id) {
 export const billingEnabled = cloudEnabled && (BILLING || location.hostname === 'localhost');
 // action: plans → { open, plans } · checkout {plan} / portal → { url } to go to · sync → { subscribed }
 export async function billing(action, extra = {}) {
-  if (!sb) throw new Error(CLOUD_DOWN);
+  await ready; if (!sb) throw new Error(CLOUD_DOWN);
   const { data, error } = await sb.functions.invoke('billing', { body: { action, ...extra } });
   if (!error) return data;
   let msg = 'Payments are having a problem right now. Try again in a moment.';
@@ -401,8 +460,9 @@ export async function billing(action, extra = {}) {
 
 // ---------------------------------------------------------------- AI through the server
 // Provider keys live in the `ai` Edge Function (DeepSeek or Claude), never in the browser.
-export const serverAIAvailable = () => !!(sb && user());
+export const serverAIAvailable = () => !!user() && !cloudDown;
 async function callAI(options) {
+  await ready; if (!sb) throw new Error(CLOUD_DOWN);
   const { data, error } = await sb.functions.invoke('ai', options);
   if (error) {
     let msg = error.message, j = null;
@@ -421,7 +481,7 @@ async function callAI(options) {
 let able = null;
 export function abilities() {
   if (!serverAIAvailable()) return Promise.resolve({});
-  return able ||= sb.functions.invoke('ai', { body: {}, headers: { 'x-zhorts-action': 'abilities' } }).then(({ data, error }) => { if (error && !error.context?.status) able = null; return data?.abilities || {}; }, () => { able = null; return {}; });
+  return able ||= ready.then(() => sb.functions.invoke('ai', { body: {}, headers: { 'x-zhorts-action': 'abilities' } })).then(({ data, error }) => { if (error && !error.context?.status) able = null; return data?.abilities || {}; }, () => { able = null; return {}; });
 }
 // Every request has a number of its own. When the connection is lost on the way, or the phone slept, the same request is sent
 // again: a server that knows the number gives back the answer it has already made, and charges for it once.

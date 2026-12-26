@@ -1,8 +1,8 @@
 // #/projects — the signed-in workspace: the rail every app page shares, and all projects in a wall, sorted into folders.
-import { esc, fmt, timeAgo, toast, $, modal } from './util.js';
+import { esc, fmt, timeAgo, toast, $, modal, bus } from './util.js';
 import { listProjects, loadProject, saveProjectNow, deleteProject, cloudHooks } from './store.js';
 import { I, dropdown } from './ui.js';
-import { cloudEnabled, user, creditsNow, refreshCredits, fmtCredits } from './cloud.js';
+import { cloudEnabled, user, creditsNow, refreshCredits, fmtCredits, projectsComing } from './cloud.js';
 import { bindHeader, avatarInner, pickHTML, bindPicks } from './marketing.js';
 import { IC, zMark } from './site.js';
 import { tr, dayOf } from './i18n.js';
@@ -121,6 +121,7 @@ export function mountDashboard(root, { open }) {
     foldersEl.innerHTML = tab(null, 'All projects') + names.map(n => tab(n, n)).join('') + (names.length ? tab(NONE, 'No folder') : '');
     const shown = inView(), folder = view.folder && view.folder !== NONE;
     grid.innerHTML = (shown.length ? shown.map(x => projectCard(x, { folder: !view.folder })).join('')
+      : !list.length && projectsComing() ? '<div class="z-none"><p>Loading your projects…</p></div>'
       : `<div class="z-none"><h2>${list.length ? 'Nothing here' : 'No videos yet'}</h2><p>${list.length ? (view.q ? 'No project matches that search.' : 'This folder is empty. Use the three dots on a project to move it here.') : 'Describe a video and Zhorts cuts it for you. It will show up here.'}</p>${list.length ? '' : `<a class="zb primary" href="#/">${IC.plus}<span>New video</span></a>`}</div>`)
       + (folder ? '<button type="button" class="zb text z-del" data-del-folder>Remove folder</button>' : '');
     fillSide(root, view.folder);
@@ -195,5 +196,6 @@ export function mountDashboard(root, { open }) {
   addEventListener('keydown', slash);
   q.oninput = () => { view.q = q.value; render(); };
   $('#sort', root).onchange = e => { view.sort = e.target.value; localStorage.setItem('zhorts.dash.sort', view.sort); render(); };
-  return () => removeEventListener('keydown', slash);
+  const offList = bus.on('projects', render); // more of them came from the account
+  return () => { removeEventListener('keydown', slash); offList(); };
 }

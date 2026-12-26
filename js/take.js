@@ -4,6 +4,7 @@
 // the corner. Its words are in English here and go through tr() when they are drawn.
 import { drawBlockCaption, fontHere } from './graphics.js';
 import { tr } from './i18n.js';
+import { pageLetters } from './util.js';
 
 export const calm = matchMedia('(prefers-reduced-motion: reduce)');
 const HUE = { pink: '#FF4F8B', orange: '#FF8A3D', ink: '#0b0b0d', pale: '#EDEDF1' }; // the logo's colours, black and one grey
@@ -13,7 +14,7 @@ const BG = '"Bricolage Grotesque", sans-serif';
 // The site's own letters: a picture painted before they are here would keep stand-in letters, so wait (at most 3.5 s), and paint the stills again when they come later than that.
 let lettersOnce = null;
 export const letters = () => lettersOnce ||= (() => {
-  const real = Promise.all([500, 750, 800].map(w => fontHere(`${w} 40px "Bricolage Grotesque"`, 'Aõž'))); let late = false;
+  const real = pageLetters.then(() => Promise.all([500, 750, 800].map(w => fontHere(`${w} 40px "Bricolage Grotesque"`, 'Aõž')))); let late = false;
   real.then(() => { if (late) for (const it of Live.items) if (it.drawn && !it.playing) it.redraw(); });
   return Promise.race([real, new Promise(r => setTimeout(() => { late = true; r(); }, 3500))]);
 })();

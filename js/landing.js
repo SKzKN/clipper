@@ -1,10 +1,10 @@
 // The home page: for visitors (js/home.js under the menu) and, signed in, the place to start: the prompt box, projects and templates.
 // Also #/youtube and #/templates for someone signed in.
-import { esc, toast, $, bus } from './util.js';
+import { esc, toast, $, bus, pageLetters } from './util.js';
 import { newProject, saveProjectNow, listProjects, importFile, ASPECTS, STYLES, useBrand } from './store.js';
 import { I, modelMenu } from './ui.js';
-import { onCredits } from './cloud.js';
-import { LIBRARY, libraryKit } from './style-library.js';
+import { onCredits, projectsComing } from './cloud.js';
+import { libraryKit } from './style-library.js';
 import { Engine } from './engine.js';
 import { loadFonts } from './graphics.js';
 import { tr, lang } from './i18n.js';
@@ -67,7 +67,7 @@ const HOME_TEMPLATES = 8; // the home page shows the first ones and links to the
 const tplCards = (n = TEMPLATES.length) => TEMPLATES.slice(0, n).map((t, i) => `<div class="z-card${t.aspect === '16:9' ? ' wide' : ''}" data-tpl="${i}" style="--ar:${t.aspect.replace(':', '/')}" tabindex="0" role="button" aria-label="Use the ${esc(t.title)} template"><div class="z-thumb" id="tt${i}"></div><div class="t">${esc(t.title)}</div><div class="m"><span>${libraryKit(t.style)?.name || ''}</span><span class="z-num">${t.aspect}</span></div></div>`).join('');
 // the cards are drawn once their fonts are there
 const tplFonts = () => loadFonts(TEMPLATES.flatMap(t => Object.values(libraryKit(t.style)?.fonts || {})));
-const drawTplThumbs = root => tplFonts().then(() => document.fonts?.ready).then(() => setTimeout(() => TEMPLATES.forEach((t, i) => { const el = $('#tt' + i, root); if (el) el.innerHTML = `<img src="${templateThumb(t)}" alt="">`; }), 30));
+const drawTplThumbs = root => Promise.all([tplFonts(), pageLetters]).then(() => document.fonts?.ready).then(() => setTimeout(() => TEMPLATES.forEach((t, i) => { const el = $('#tt' + i, root); if (el) el.innerHTML = `<img src="${templateThumb(t)}" alt="">`; }), 30));
 // the template under the pointer plays: a canvas over its picture
 const playTpls = root => playCards([...root.querySelectorAll('[data-tpl]')], card => {
   const t = TEMPLATES[+card.dataset.tpl], pic = card.querySelector('.z-thumb'); if (!pic.firstChild) return null;
@@ -77,27 +77,25 @@ const playTpls = root => playCards([...root.querySelectorAll('[data-tpl]')], car
 }).stop;
 
 // ---------------------------------------------------------------- the prompt box
-const styleHTML = () => {
-  const mine = Object.entries(STYLES).filter(([, s]) => s.kit && !s.kit.library && !s.kit.brand && s.kit.way !== 'drawn');
-  return pickHTML('style', 'Style', `<option value="">Auto style</option>${mine.length ? `<optgroup label="Client styles">${mine.map(([k, s]) => `<option value="${k}">${s.name}</option>`).join('')}</optgroup>` : ''}<optgroup label="Style library">${LIBRARY.map(k => `<option value="${k.id}">${k.name}</option>`).join('')}</optgroup>`, IC.look);
-};
-// Visitors get a calm one: clips, shape and the button, with the looks behind one more. In the app the looks are out in the open.
+// There is no list of styles in it: every video gets a style of its own (js/ai.js). A ready-made one comes from the Styles page or a template.
+// Visitors get a calm box: clips, shape and the button, with the brand look behind one more.
 const boxHTML = signedIn => `<div class="z-box" id="pb">
       <div class="attach-list" id="atts"></div>
       <textarea id="prompt" rows="2" aria-label="Describe the video you want" placeholder="Ask Zhorts to create a short about…"></textarea>
       <div class="z-box-actions">
         <button class="z-tool z-add" type="button" title="Attach clips, photos or audio" data-attach>${IC.plus}<span>Add clips</span></button>
         ${aspectHTML(Object.keys(ASPECTS))}
-        ${signedIn ? styleHTML() : `<button class="z-tool z-looks" type="button" title="Style and brand look" aria-label="Style and brand look" aria-expanded="false" aria-controls="z-more" data-looks>${IC.sliders}</button>`}
+        ${signedIn ? '' : `<button class="z-tool z-looks" type="button" title="Brand look" aria-label="Brand look" aria-expanded="false" aria-controls="z-more" data-looks>${IC.sliders}</button>`}
         <button class="zb primary z-make" type="button" id="go">${signedIn ? '<span>Make it</span>' : '<span class="w">Make my Short</span><span class="n">Make it</span>'}${IC.right}</button>
       </div>
-      ${signedIn ? '' : `<div class="z-more" id="z-more" hidden>${styleHTML()}${brandPillHTML()}</div>`}
+      ${signedIn ? '' : `<div class="z-more" id="z-more" hidden>${brandPillHTML()}</div>`}
       <input type="file" id="file" multiple accept="video/*,image/*,audio/*" hidden>
     </div>`;
 // → { ta, pick(template), off() }
 function bindBox(root, { open }) {
   const files = [], pb = $('#pb', root), ta = $('#prompt', root), go = $('#go', root), looks = $('[data-looks]', root);
   let picked = null; // the attached template: the prompt builds on its style, format and structure
+  let look = null; // the style chosen on the Styles page
   const empty = () => !ta.value.trim() && !files.length && !picked;
   const upd = () => { ta.style.height = 'auto'; ta.style.height = Math.min(240, ta.scrollHeight) + 'px'; };
   ta.addEventListener('input', upd);
@@ -108,23 +106,22 @@ function bindBox(root, { open }) {
   if (looks) looks.onclick = () => showLooks(looks.getAttribute('aria-expanded') !== 'true');
 
   const renderAtts = () => {
-    $('#atts', root).innerHTML = (picked ? `<div class="attach tpl"><img src="${templateThumb(picked)}" alt=""><span><small>Template</small>${esc(picked.title)}</span><button type="button" data-rm-tpl aria-label="Remove template">${IC.x}</button></div>` : '') + files.map((f, i) => `<div class="attach">${f.type.startsWith('image') ? `<img src="${URL.createObjectURL(f)}" alt="">` : `<div class="ph">${f.type.startsWith('audio') ? I.music : I.play}</div>`}<span>${esc(f.name)}</span><button type="button" data-rm="${i}" aria-label="Remove ${esc(f.name)}">${IC.x}</button></div>`).join('');
+    $('#atts', root).innerHTML = (look ? `<div class="attach tpl"><div class="ph">${IC.look}</div><span><small>Style</small>${esc(look.name)}</span><button type="button" data-rm-look aria-label="Remove style">${IC.x}</button></div>` : '') + (picked ? `<div class="attach tpl"><img src="${templateThumb(picked)}" alt=""><span><small>Template</small>${esc(picked.title)}</span><button type="button" data-rm-tpl aria-label="Remove template">${IC.x}</button></div>` : '') + files.map((f, i) => `<div class="attach">${f.type.startsWith('image') ? `<img src="${URL.createObjectURL(f)}" alt="">` : `<div class="ph">${f.type.startsWith('audio') ? I.music : I.play}</div>`}<span>${esc(f.name)}</span><button type="button" data-rm="${i}" aria-label="Remove ${esc(f.name)}">${IC.x}</button></div>`).join('');
     upd();
   };
   const addFiles = list => { for (const f of list) if (/^(video|image|audio)\//.test(f.type)) files.push(f); renderAtts(); };
   $('[data-attach]', root).onclick = () => $('#file', root).click();
   $('#file', root).onchange = e => { addFiles(e.target.files); e.target.value = ''; };
-  const styleSel = $('#style', root), choose = (sel, v) => { sel.value = v; sel.dispatchEvent(new Event('change')); };
   const modelBtn = $('#model', root), renderModel = () => { if (modelBtn) modelBtn.firstElementChild.textContent = aiName(); };
   if (modelBtn) modelBtn.onclick = () => modelMenu(modelBtn, () => ta.focus());
   renderModel(); const offs = [bus.on('model', renderModel), onCredits(renderModel)];
   const pick = t => {
     picked = t || null;
-    if (picked) { choose($('#aspect', root), picked.aspect); if ([...styleSel.options].some(o => o.value === picked.style)) choose(styleSel, picked.style); }
+    if (picked) { const ar = $('#aspect', root); ar.value = picked.aspect; ar.dispatchEvent(new Event('change')); look = null; }
     ta.placeholder = picked ? 'What should this one be about? Or send it as it is.' : 'Ask Zhorts to create a short about…';
     renderAtts();
   };
-  $('#atts', root).onclick = e => { if (e.target.closest('[data-rm-tpl]')) return pick(null); const b = e.target.closest('[data-rm]'); if (b) { files.splice(+b.dataset.rm, 1); renderAtts(); } };
+  $('#atts', root).onclick = e => { if (e.target.closest('[data-rm-tpl]')) return pick(null); if (e.target.closest('[data-rm-look]')) return wear(null); const b = e.target.closest('[data-rm]'); if (b) { files.splice(+b.dataset.rm, 1); renderAtts(); } };
   pb.addEventListener('dragover', e => { e.preventDefault(); pb.classList.add('dragging'); });
   pb.addEventListener('dragleave', e => { if (!pb.contains(e.relatedTarget)) pb.classList.remove('dragging'); });
   pb.addEventListener('drop', e => { e.preventDefault(); pb.classList.remove('dragging'); addFiles(e.dataTransfer.files); });
@@ -138,7 +135,7 @@ function bindBox(root, { open }) {
     if (link) { sessionStorage.setItem(YT_LINK, JSON.stringify({ url: link, ask: text.replace(link, '').replace(/\s+/g, ' ').trim() })); location.hash = '#/youtube'; return; }
     const p = newProject(tr('Untitled short'));
     p.settings.aspect = $('#aspect', root).value;
-    const st = styleSel.value;
+    const st = look?.id || (libraryKit(picked?.style) ? picked.style : '');
     if (st) p.settings.style = st;
     useBrand(p, pickedBrand(), st);
     p.own = { on: !st && !picked && !chosenLook(p) }; // a style of its own (js/ai.js), unless a ready-made look was chosen
@@ -158,8 +155,8 @@ function bindBox(root, { open }) {
   root.querySelectorAll('[data-sug]').forEach(b => (b.onclick = () => { ta.value = tr(b.dataset.sug); upd(); ta.focus(); }));
   bindAspect(root); bindPicks(root);
   // a style chosen in the gallery
-  const look = libraryKit(sessionStorage.getItem(PICK_STYLE)); sessionStorage.removeItem(PICK_STYLE);
-  if (look) { choose(styleSel, look.id); showLooks(true); ta.placeholder = `What should your ${look.name} video be about? Or attach your clips with +`; }
+  const wear = kit => { look = kit; ta.placeholder = kit ? `What should your ${kit.name} video be about? Or attach your clips with +` : 'Ask Zhorts to create a short about…'; renderAtts(); };
+  const chosen = libraryKit(sessionStorage.getItem(PICK_STYLE)); sessionStorage.removeItem(PICK_STYLE); if (chosen) wear(chosen);
   offs.push(bindBrandPill(root)); if (pickedBrand()) showLooks(true); upd();
   return { ta, pick, off: () => offs.forEach(f => f?.()) };
 }
@@ -205,10 +202,10 @@ function mountStart(root, { open }) {
   const renderMine = () => {
     const list = listProjects();
     mine.innerHTML = `<header><h2>${list.length ? 'Keep going' : 'Your projects'}</h2><div class="z-acts">${importBtn()}${list.length ? `<a class="zb line" href="#/projects"><span>All projects</span>${IC.right}</a>` : ''}</div></header>
-      ${list.length ? `<div class="z-pj-row">${list.slice(0, 8).map(x => projectCard(x, { more: false })).join('')}</div>` : '<p class="z-none">No projects yet. Describe a video above and Zhorts will cut it for you.</p>'}`;
+      ${list.length ? `<div class="z-pj-row">${list.slice(0, 8).map(x => projectCard(x, { more: false })).join('')}</div>` : `<p class="z-none">${projectsComing() ? 'Loading your projects…' : 'No projects yet. Describe a video above and Zhorts will cut it for you.'}</p>`}`;
     fillSide(root);
   };
-  renderMine(); sideCredits(root); sideJumps(page); drawTplThumbs(root); const stop = playTpls(root);
+  renderMine(); sideCredits(root); sideJumps(page); drawTplThumbs(root); const stop = playTpls(root), offMine = bus.on('projects', renderMine);
   $('[data-side-new]', root)?.addEventListener('click', e => { e.preventDefault(); toTop(); });
   // choosing a template attaches it to the prompt; the video is made when the prompt is sent
   const attach = t => { pick(t); toTop(); };
@@ -231,8 +228,8 @@ function mountStart(root, { open }) {
     e.target.value = '';
   });
   const came = sessionStorage.getItem(PICK);
-  if (came !== null) { sessionStorage.removeItem(PICK); if (TEMPLATES[+came]) (document.fonts?.ready || Promise.resolve()).then(() => { if (page.isConnected) attach(TEMPLATES[+came]); }); }
-  return () => { off(); stop(); };
+  if (came !== null) { sessionStorage.removeItem(PICK); if (TEMPLATES[+came]) pageLetters.then(() => document.fonts?.ready).then(() => { if (page.isConnected) attach(TEMPLATES[+came]); }); }
+  return () => { off(); offMine(); stop(); };
 }
 
 // #/youtube for someone signed in: the same link box as the public page, inside the workspace.

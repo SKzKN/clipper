@@ -33,6 +33,8 @@ python3 serve.py        # http://localhost:5178
 
 No build step and no dependencies. Projects and media are saved in IndexedDB.
 
+`index.html` names every module the app starts with, so that they all load at once. After adding or removing an import, run `python3 tools/preloads.py` (`--check` only looks).
+
 ## AI
 
 - Built-in engine (offline, rule-based): understands common editing requests and writes template scripts.
