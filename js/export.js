@@ -2,7 +2,7 @@
 import { themeFonts } from './captions.js';
 import { drawnReady } from './drawn.js';
 import { canvasSize, clipsOn, end, timelineDuration, mediaOf, roleTrack } from './store.js';
-import { slug, download, tc } from './util.js';
+import { slug, download, tc, bus } from './util.js';
 import { renderMusicWav } from './music.js';
 import { keepAwake, onWoke } from './awake.js';
 
@@ -226,7 +226,7 @@ export const FORMATS = {
 
 export function exportTimeline(p, kind) {
   const f = FORMATS[kind];
-  download(`${slug(p.name)}.${f.ext}`, f.fn(p), 'application/xml');
+  download(`${slug(p.name)}.${f.ext}`, f.fn(p), 'application/xml'); bus.emit('exported', p);
 }
 export async function exportMusic(p) {
   const mc = p.clips.find(c => c.type === 'music');
@@ -265,7 +265,7 @@ export function renderVideo(engine, { scale = 1, bitrate = 12e6, onProgress, onA
     let rec, chunks, cancelled = false, run = 0; const release = keepAwake();
     const off = engine.onTime(t => onProgress?.(t / Math.max(0.01, engine.duration())));
     const finish = ok => { off(); offWoke(); release(); engine.onEnded = null; engine.resize(prevScale); engine.draw(); if (!ok) reject(new Error('cancelled')); };
-    const stopped = async () => { finish(true); resolve({ blob: await appleLabel(new Blob(chunks, { type: mimeType.split(';')[0] })), ext: mimeType.includes('mp4') ? 'mp4' : 'webm' }); };
+    const stopped = async () => { finish(true); resolve({ blob: await appleLabel(new Blob(chunks, { type: mimeType.split(';')[0] })), ext: mimeType.includes('mp4') ? 'mp4' : 'webm' }); bus.emit('exported', p); };
     const drop = () => { engine.onEnded = null; engine.pause(); rec.onstop = rec.ondataavailable = null; try { rec.stop(); } catch {} };
     cancel = () => { if (cancelled) return; cancelled = true; drop(); finish(false); };
     const offWoke = onWoke(() => { drop(); onAgain?.(); start(); });

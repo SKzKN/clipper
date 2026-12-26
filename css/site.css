@@ -63,8 +63,6 @@ html[data-in=app], html[data-in=chat] { color-scheme: dark; } /* scroll bars and
 .z-app .zsel > select { color: #eee; background: #1c1c1e; }
 .zsel .ar { flex: none; border: 2px solid currentColor; border-radius: 4px; width: 9px; height: 16px; margin-inline: 3px; }
 .zsel .icon, .z-tool .icon { width: 18px; height: 18px; }
-.zsel.own-btn.on { background: var(--ink); color: var(--page); }
-.zsel.own-btn.on .icon { color: var(--z-pink); }
 .zround { display: grid; place-items: center; flex: none; width: 46px; height: 46px; border: 0; border-radius: 50%; background: var(--panel); color: inherit; cursor: pointer; }
 .zchip { height: 44px; padding: 0 17px; border: 0; border-radius: 22px; background: var(--panel); color: var(--ink); font: 650 16px/1 var(--z-font); white-space: nowrap; cursor: pointer; }
 .zchip:hover { background: var(--line); }
@@ -774,7 +772,6 @@ html[data-in=app], html[data-in=chat] { color-scheme: dark; } /* scroll bars and
 .cp-row { container-type: inline-size; display: flex; align-items: center; gap: 2px; height: 46px; margin: 4px 0 0 -10px; }
 .cp-row .z-tool { padding: 0 11px; font-size: 15.5px; }
 .cp-row [data-attach] { flex: none; }
-.cp .own-btn[aria-pressed=true] svg { color: var(--z-pink); }
 .engine-tag { min-width: 0; margin-left: auto; }
 .engine-tag b { flex: none; font-weight: inherit; }
 .engine-tag i { font-style: normal; }
@@ -786,7 +783,6 @@ html[data-in=app], html[data-in=chat] { color-scheme: dark; } /* scroll bars and
 .cp-send:disabled { opacity: .35; cursor: default; }
 .cp-send:not(:disabled):hover { transform: scale(1.06); }
 @container (max-width: 470px) { .engine-tag i, .engine-tag .long { display: none; } .engine-tag .short { display: inline; } } /* "Max 1,000": both fit beside the buttons */
-@container (max-width: 335px) { .cp-row .own-btn span { display: none; } }
 .cp-about { display: flex; flex-wrap: wrap; gap: 8px; }
 .cp-about:has(.attach) { margin: -3px 0 12px -8px; }
 .cp-about :is(.attach-list, #selpill) { display: contents; }
@@ -1038,6 +1034,13 @@ html[data-in=app], html[data-in=chat] { color-scheme: dark; } /* scroll bars and
 :where(html:not([data-in=studio])) .modal .btn.primary:hover { background: #fff; }
 :where(html:not([data-in=studio])) .modal .btn:disabled { opacity: .45; cursor: default; }
 :where(html:not([data-in=studio])) .modal .row { flex-wrap: wrap; gap: 0 12px; }
+.taste-row { display: flex; align-items: flex-start; gap: 10px; font-size: 14px; line-height: 1.4; }
+.taste-row span { flex: none; width: 82px; color: var(--muted); font-weight: 500; }
+.taste-row b { flex: 1; min-width: 0; color: var(--text); font-weight: 500; overflow-wrap: anywhere; }
+.taste-row .tbtn { flex: none; width: 32px; height: 32px; margin: -6px 0; border-radius: 50%; }
+.taste-row .icon { width: 14px; height: 14px; }
+#taste .btn { align-self: flex-start; }
+#taste .tiny { margin: 0 0 4px; font-weight: 400; }
 :where(html:not([data-in=studio])) .modal .row:has(> .btn) { gap: 10px; }
 :where(html:not([data-in=studio])) .modal .row > .field { flex-basis: 180px !important; min-width: 0; }
 :where(html:not([data-in=studio])) .modal :is(.field, .ho-field) { gap: 7px; margin-bottom: 16px; color: var(--muted); font-size: 15px; font-weight: 600; }

@@ -40,7 +40,7 @@ export const publicHomeHTML = box => `<section class="z-hero z-on"><div class="z
   </section>
 
   <section class="z-cut"><div class="z-wrap">
-    <div class="z-cut-top"><h2>You bring the take.<br>Zhorts does the edit.</h2><div><p>It listens to what you say, cuts the pauses and the retakes, then adds captions and graphics.</p>
+    <div class="z-cut-top"><h2>You bring the take.<br>Zhorts does the edit.</h2><div><p>It listens to what you say, then adds captions and graphics. It cuts the pauses and the retakes when you ask.</p>
       <div class="z-seg" role="group" aria-label="Before and after"><button type="button" data-cut="0" aria-pressed="true">Your take <span>0:18</span></button><button type="button" data-cut="1" aria-pressed="false">The cut <span>0:10</span></button></div></div></div>
     <div class="z-cut-body"><div class="z-cut-l">
       <div class="z-tape">${TAKE.map(p => `<i class="${p.k}" style="${long(p)}${p.k === 'keep' ? ';' + from(p) : ''}"></i>`).join('')}<em>8 seconds shorter</em><b class="z-head" aria-hidden="true"></b></div>

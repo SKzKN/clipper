@@ -2,13 +2,13 @@
 // Also #/youtube and #/templates for someone signed in.
 import { esc, toast, $, bus } from './util.js';
 import { newProject, saveProjectNow, listProjects, importFile, ASPECTS, STYLES, useBrand } from './store.js';
-import { I, modelMenu, warnOwn } from './ui.js';
+import { I, modelMenu } from './ui.js';
 import { onCredits } from './cloud.js';
 import { LIBRARY, libraryKit } from './style-library.js';
 import { Engine } from './engine.js';
 import { loadFonts } from './graphics.js';
 import { tr, lang } from './i18n.js';
-import { localPlan, applyOps, claudeMode, aiName, zhortsModel } from './ai.js';
+import { localPlan, applyOps, claudeMode, aiName, chosenLook } from './ai.js';
 import { headerHTML, bindHeader, footerHTML, pickHTML, aspectHTML, bindPicks, bindAspect, isLoggedIn, IMPORT_IC, ytBoxHTML, bindYtBox, youtubeId, YT_LINK, notStarted } from './marketing.js';
 import { publicHomeHTML, bindPublicHome } from './home.js';
 import { IC, zArt } from './site.js';
@@ -81,7 +81,6 @@ const styleHTML = () => {
   const mine = Object.entries(STYLES).filter(([, s]) => s.kit && !s.kit.library && !s.kit.brand && s.kit.way !== 'drawn');
   return pickHTML('style', 'Style', `<option value="">Auto style</option>${mine.length ? `<optgroup label="Client styles">${mine.map(([k, s]) => `<option value="${k}">${s.name}</option>`).join('')}</optgroup>` : ''}<optgroup label="Style library">${LIBRARY.map(k => `<option value="${k.id}">${k.name}</option>`).join('')}</optgroup>`, IC.look);
 };
-const ownHTML = () => `<button class="zsel own-btn" type="button" id="own" aria-pressed="false">${IC.pen}<span>Own style</span></button>`;
 // Visitors get a calm one: clips, shape and the button, with the looks behind one more. In the app the looks are out in the open.
 const boxHTML = signedIn => `<div class="z-box" id="pb">
       <div class="attach-list" id="atts"></div>
@@ -92,7 +91,7 @@ const boxHTML = signedIn => `<div class="z-box" id="pb">
         ${signedIn ? styleHTML() : `<button class="z-tool z-looks" type="button" title="Style and brand look" aria-label="Style and brand look" aria-expanded="false" aria-controls="z-more" data-looks>${IC.sliders}</button>`}
         <button class="zb primary z-make" type="button" id="go">${signedIn ? '<span>Make it</span>' : '<span class="w">Make my Short</span><span class="n">Make it</span>'}${IC.right}</button>
       </div>
-      ${signedIn ? '' : `<div class="z-more" id="z-more" hidden>${styleHTML()}${ownHTML()}${brandPillHTML()}</div>`}
+      ${signedIn ? '' : `<div class="z-more" id="z-more" hidden>${styleHTML()}${brandPillHTML()}</div>`}
       <input type="file" id="file" multiple accept="video/*,image/*,audio/*" hidden>
     </div>`;
 // → { ta, pick(template), off() }
@@ -115,17 +114,12 @@ function bindBox(root, { open }) {
   const addFiles = list => { for (const f of list) if (/^(video|image|audio)\//.test(f.type)) files.push(f); renderAtts(); };
   $('[data-attach]', root).onclick = () => $('#file', root).click();
   $('#file', root).onchange = e => { addFiles(e.target.files); e.target.value = ''; };
-  // a style designed for this one video (ownStyle in js/ai.js) instead of one from the list
-  const ownBtn = $('#own', root), styleSel = $('#style', root), choose = (sel, v) => { sel.value = v; sel.dispatchEvent(new Event('change')); };
-  const isOwn = () => ownBtn.getAttribute('aria-pressed') === 'true';
-  const modelBtn = $('#model', root), renderModel = () => { if (modelBtn) modelBtn.firstElementChild.textContent = aiName(); ownBtn.title = `Have this video drawn from scratch, from what is said in it. Takes about ${zhortsModel().per10} credits for every 10 seconds.`; };
-  if (modelBtn) modelBtn.onclick = () => modelMenu(modelBtn, () => ta.focus(), isOwn());
+  const styleSel = $('#style', root), choose = (sel, v) => { sel.value = v; sel.dispatchEvent(new Event('change')); };
+  const modelBtn = $('#model', root), renderModel = () => { if (modelBtn) modelBtn.firstElementChild.textContent = aiName(); };
+  if (modelBtn) modelBtn.onclick = () => modelMenu(modelBtn, () => ta.focus());
   renderModel(); const offs = [bus.on('model', renderModel), onCredits(renderModel)];
-  const setOwn = on => { ownBtn.classList.toggle('on', on); ownBtn.setAttribute('aria-pressed', on); if (on) { choose(styleSel, ''); if (picked) pick(null); } };
-  ownBtn.onclick = () => { setOwn(!isOwn()); if (isOwn()) warnOwn(); ta.focus(); };
-  styleSel.addEventListener('change', () => { if (styleSel.value) setOwn(false); });
   const pick = t => {
-    picked = t || null; if (picked) setOwn(false);
+    picked = t || null;
     if (picked) { choose($('#aspect', root), picked.aspect); if ([...styleSel.options].some(o => o.value === picked.style)) choose(styleSel, picked.style); }
     ta.placeholder = picked ? 'What should this one be about? Or send it as it is.' : 'Ask Zhorts to create a short about…';
     renderAtts();
@@ -147,14 +141,14 @@ function bindBox(root, { open }) {
     const st = styleSel.value;
     if (st) p.settings.style = st;
     useBrand(p, pickedBrand(), st);
-    if (isOwn() && !st) p.own = { on: true };
+    p.own = { on: !st && !picked && !chosenLook(p) }; // a style of its own (js/ai.js), unless a ready-made look was chosen
     go.disabled = true;
     if (picked && files.some(f => f.type.startsWith('video/'))) p.settings.template = picked.title;
     const ids = [];
     for (const f of files) { try { ids.push((await importFile(p, f)).id); } catch (e) { toast(e.message, 'error'); } }
     // With a template attached: its own brief when nothing is typed, otherwise the user's idea built on the template.
     const clips = files.some(f => f.type.startsWith('video/')); // with clips attached a template is a look, never a script that replaces them
-    let prompt = picked && clips ? `${text || tr('Make an engaging short from my clip.')}\n\n${tr(`My clip is the video: keep me on screen and cut it. I picked the “${picked.title}” template for its look, and the project is already set to it (current_style): keep that style, and make moving infographics and b-roll about what I say in it.`)}` : picked ? (text ? `${text}\n\n${tr(`Build it on the “${picked.title}” template: same look, format and structure as “${picked.prompt}”.`)}` : tr(picked.prompt)) : text || tr('Make a short from my clips');
+    let prompt = picked && clips ? `${text || tr('Make an engaging short from my clip.')}\n\n${tr(`My clip is the video: keep me on screen. I picked the “${picked.title}” template for its look, and the project is already set to it (current_style): keep that style, and make moving infographics and b-roll about what I say in it.`)}` : picked ? (text ? `${text}\n\n${tr(`Build it on the “${picked.title}” template: same look, format and structure as “${picked.prompt}”.`)}` : tr(picked.prompt)) : text || tr('Make a short from my clips');
     if (st && !new RegExp(STYLES[st].name, 'i').test(prompt)) prompt += ' ' + tr(`(${STYLES[st].name.toLowerCase()} style)`);
     saveProjectNow(p);
     localStorage.setItem('zhorts.pending.' + p.id, JSON.stringify({ text: prompt, attachments: ids }));
@@ -193,7 +187,7 @@ function mountStart(root, { open }) {
         ${boxHTML(true)}
         <div class="z-under">
           <div class="z-try" role="group" aria-label="Ideas to start from">${SUGGEST.slice(0, 2).map(s => `<button type="button" data-sug="${esc(s)}">${esc(s)}</button>`).join('')}</div>
-          <div class="z-own">${ownHTML()}${brandPillHTML()}${claudeMode() === 'server' ? `<button class="zsel model-btn" type="button" id="model" aria-label="Model"><span></span>${IC.chev}</button>` : ''}</div>
+          <div class="z-own">${brandPillHTML()}${claudeMode() === 'server' ? `<button class="zsel model-btn" type="button" id="model" aria-label="Model"><span></span>${IC.chev}</button>` : ''}</div>
         </div>
       </section>
       <section class="z-row" id="projects"></section>

@@ -2,10 +2,10 @@
 import { esc, fmt, toast, $, $$, bus, clamp, modal } from './util.js';
 import { S, commit, undo, redo, setClipLength, scenes, end, ASPECTS, STYLES, importFile, saveProject, saveState, snapshotOf, restoreSnapshot, mediaOf, canvasSize, saveProjectNow, mediaURL, clipLoad, clipsHere, bringAgain } from './store.js';
 import { engine, collectHits } from './engine.js';
-import { plan, applyOps, HELP, HELP_SHORT, aiSettings, finalize, claudeMode, aiName, zhortsModel, goesBack } from './ai.js';
+import { plan, applyOps, HELP, HELP_SHORT, aiSettings, finalize, claudeMode, aiName, goesBack } from './ai.js';
 import { creditsNow, refreshCredits, onCredits, fmtCredits, user } from './cloud.js';
 import { ensureTranscripts, awaitTranscripts, txStatus, retranscribe, transcribeMedia, askLanguage, unheard, SPEECH_LANGS } from './transcribe.js';
-import { I, openSettings, exportMenu, modelMenu, warnOwn, dropdown, clipLoadCard, clipsLoading } from './ui.js';
+import { I, openSettings, exportMenu, modelMenu, dropdown, clipLoadCard, clipsLoading } from './ui.js';
 import { IC, zMark } from './site.js';
 import { aspectHTML, bindPicks, bindAspect } from './marketing.js';
 import { liveProgress } from './progress.js';
@@ -61,7 +61,6 @@ export function mountVibe(root, { home, studio }) {
         <textarea id="input" rows="2" aria-label="Ask for a change" placeholder="Ask Zhorts…"></textarea>
         <div class="cp-row">
           <button type="button" class="z-tool" data-attach title="Attach clips, photos, audio" aria-label="Attach clips, photos, audio">${IC.plus}</button>
-          <button type="button" class="z-tool own-btn" id="own" aria-label="Own style" aria-pressed="false">${IC.look}<span>Own style</span></button>
           <button type="button" class="z-tool engine-tag" id="engine-tag"></button>
           <button type="button" class="zround cp-send" id="send" aria-label="Send" disabled>${IC.up}</button>
         </div>
@@ -155,7 +154,7 @@ export function mountVibe(root, { home, studio }) {
     renderMsgs(); live = liveProgress(p, { msgs, stage });
     engine.pause();
     const t0 = performance.now();
-    const ctx = { job: { id: job.id, had: job.had, back: !!back }, selected: mk ? mk.scene : back ? back.selected : selected, attachments, markup: mk, ...(pick ? { pick } : {}), ...(sent.length ? { typed, comments: sent.map((c, i) => ({ text: c.text, ...at[i], ...(c.point ? { point: c.point, targets: c.targets, img: c.img } : {}) })) } : {}) };
+    const ctx = { job: { id: job.id, had: job.had, back: !!back, time: job.time }, selected: mk ? mk.scene : back ? back.selected : selected, attachments, markup: mk, ...(pick ? { pick } : {}), ...(sent.length ? { typed, comments: sent.map((c, i) => ({ text: c.text, ...at[i], ...(c.point ? { point: c.point, targets: c.targets, img: c.img } : {}) })) } : {}) };
     // the clips have to be here first
     let away = [];
     if (p.media.some(m => clipLoad(m.id))) {
@@ -267,17 +266,6 @@ export function mountVibe(root, { home, studio }) {
   $('[data-attach]', cp).onclick = () => $('#file', cp).click();
   $('#file', cp).onchange = e => { addFiles([...e.target.files]); e.target.value = ''; };
   $('#atts', cp).onclick = e => { if (e.target.closest('[data-rmmark]')) { markup = null; renderAtts(); renderSel(); return; } const b = e.target.closest('[data-rm]'); if (b) { pendingAtts.splice(pendingAtts.indexOf(b.dataset.rm), 1); renderAtts(); } };
-  // a style of its own for this video, designed from what is said in it (ownStyle in js/ai.js)
-  const ownBtn = $('#own', cp);
-  const renderOwn = () => {
-    const on = !!p.own?.on, takes = zhortsModel().per10; ownBtn.classList.toggle('on', on); ownBtn.setAttribute('aria-pressed', on);
-    ownBtn.title = !on ? `Have this video drawn from scratch, from what is said in it. Takes about ${takes} credits for every 10 seconds.` : p.own.made ? 'This video has its own style. Ask for “a new style” to get another one.' : `On: with your next request this video is also drawn from scratch. That takes about ${takes} credits for every 10 seconds.`;
-  };
-  ownBtn.onclick = () => {
-    p.own = { on: !p.own?.on, ...(p.own?.ways ? { ways: p.own.ways } : {}) }; saveProject(p); renderOwn(); renderSel(); input.focus();
-    if (p.own.on && claudeMode() == null) toast('Log in to have a style designed for this video.'); else if (p.own.on && !p.own.made) warnOwn();
-  };
-  renderOwn();
   const comp = $('#composer', cp);
   for (const e of ['pointerdown', 'keydown', 'input']) comp.addEventListener(e, () => comp.classList.add('touched')); // the field is ready from the start; its ring waits for a person
   comp.addEventListener('dragover', e => { e.preventDefault(); comp.classList.add('drag'); });
@@ -285,7 +273,7 @@ export function mountVibe(root, { home, studio }) {
   comp.addEventListener('drop', e => { e.preventDefault(); comp.classList.remove('drag'); addFiles([...e.dataTransfer.files]); });
   function renderSel() {
     $('#selpill', cp).innerHTML = selected != null && scenes(p)[selected] ? `<span class="attach sel-chip"><b>Scene ${selected + 1}</b><button type="button" data-unsel aria-label="Ask about the whole video">${I.x}</button></span>` : '';
-    input.placeholder = comments().length ? 'Anything else? Or just send your comments.' : markup ? `What should change in the marked ${KIND_LABEL[markup.targets[0]?.kind] || 'area'}? e.g. “make this bigger”` : selected != null ? `Ask for a change to scene ${selected + 1}…` : p.own?.on && !p.own.made ? (p.media.length || p.clips.length ? 'What should I make? I’ll design a new style for it too.' : 'What is the video about? I’ll design a style for it.') : scenes(p).length ? 'Ask for any change…' : 'Ask Zhorts…';
+    input.placeholder = comments().length ? 'Anything else? Or just send your comments.' : markup ? `What should change in the marked ${KIND_LABEL[markup.targets[0]?.kind] || 'area'}? e.g. “make this bigger”` : selected != null ? `Ask for a change to scene ${selected + 1}…` : scenes(p).length ? 'Ask for any change…' : 'Ask Zhorts…';
   }
   // The scene a request is about: chosen with its number on the film, or on the storyboard.
   function choose(i) {
@@ -668,7 +656,7 @@ export function mountVibe(root, { home, studio }) {
   function renderAll() {
     engine.refresh();
     cp.classList.toggle('empty', !p.clips.length); cp.dataset.shape = p.settings.aspect; if (shape.value !== p.settings.aspect) { shape.value = p.settings.aspect; shape.dispatchEvent(new Event('change')); }
-    renderEngineTag(); renderOwn();
+    renderEngineTag();
     if (document.activeElement !== pname) pname.value = p.name;
     renderStrip(); renderBoard(); renderNotes(); onTime(engine.t);
   }
@@ -679,8 +667,8 @@ export function mountVibe(root, { home, studio }) {
     tag.title = c ? `${fmtCredits(c.monthly)} of ${fmtCredits(c.allowance)} monthly credits left${Number(c.extra) ? ` + ${fmtCredits(c.extra)} extra` : ''}. Refills ${dayOf(c.resets_on)}.` : '';
     tag.classList.toggle('low', !!c && Number(c.total) < 5);
   }
-  $('#engine-tag', cp).onclick = e => (claudeMode() === 'server' ? modelMenu(e.currentTarget, () => input.focus(), !!p.own?.on && !p.own.made) : openSettings());
-  const offCredits = onCredits(() => { renderEngineTag(); renderOwn(); }), offModel = bus.on('model', () => { renderEngineTag(); renderOwn(); });
+  $('#engine-tag', cp).onclick = e => (claudeMode() === 'server' ? modelMenu(e.currentTarget, () => input.focus()) : openSettings());
+  const offCredits = onCredits(renderEngineTag), offModel = bus.on('model', renderEngineTag);
 
   // ---------- transcripts of the user's clips ----------
   const mmss = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;

@@ -3,7 +3,8 @@
 import { CAPTION_THEMES } from './captions.js';
 import { serverAIAvailable, invokeAI, abilities, creditsNow, refreshCredits } from './cloud.js';
 import { ensureSpeech, SPEECH_LANGS } from './transcribe.js';
-import { SHORT_MAX, isLong, wantedSeconds, wantsWhole, wantsSearch, wantsList, wantsOwnCut, wholeMoment, pickedShort, tightened, lasts, capRanges, wordTimes, wholeSentences, wholeTake, within, merged as mergeRanges, phrasesIn, findPrompt, findRequest, readShorts } from './shorts.js';
+import { learnSaid, tasteForEditor, tasteInShort, tasteInFull } from './taste.js';
+import { SHORT_MAX, KEEP_WHOLE, isTake, asksCut, forbidsCut, aboutCut, aboutPauses, isLong, wantedSeconds, wantsWhole, wantsSearch, wantsList, wantsOwnCut, wholeMoment, pickedShort, tightened, lasts, capRanges, wordTimes, wholeSentences, wholeTake, within, merged as mergeRanges, phrasesIn, findPrompt, findRequest, readShorts } from './shorts.js';
 import { EDITOR_MODELS, DEFAULT_EDITOR, routeFor, pipelineOf, STRONG, DRAW_MOST, PIPELINES } from './config.js';
 import { canvasSize, STYLES, LOOKS, MOODS, TRANSITIONS, CAPTION_STYLES, ASPECTS, makeClip, scenes, mainTrack, roleTrack, reflowMain, setClipLength, splitClip, end, timelineDuration, clipsOn, mediaOf, mediaURL, listKits, kitById, saveKit, registerKit, adoptStyle, mediaStore, clipPicture } from './store.js';
 import { openPictures } from './pictures.js';
@@ -644,6 +645,7 @@ function ownFrame(p, made) {
   const ways = [kitOf(p)?.way, ...(p.own?.ways || [])].filter((w, i, all) => made && w && all.indexOf(w) === i).slice(0, 8), had = ways.length ? { ways } : p.own?.ways ? { ways: p.own.ways } : {}; // how it was told so far: next time another way
   if (made) { p.own = { on: true, made, ...had }; p.settings.frame = 'full'; }
   else if (p.own?.made) { if (p.settings.frame === 'full') delete p.settings.frame; p.own = { on: false, ...had }; }
+  else if (p.own?.on) p.own = { ...p.own, on: false }; // a ready-made look was put on before any was made
 }
 const wordRe = w => new RegExp(`(^|[^\\p{L}\\p{N}])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[^\\p{L}\\p{N}])`, 'giu');
 export function applyOps(p, ops, ctx = {}) {
@@ -1021,7 +1023,7 @@ const OPS_DOC = `Operations (each item: {"op": name, "args_json": "<JSON object 
 - add_title {text, position: top|center|bottom|lower, index? (scene to sit over), start?, duration?} · remove_titles {}
 - color {index or "all", exposure? (-1..1 delta), contrast? (0.5–1.6), saturation? (0–2), temp? (-1..1)}
 - use_media {ids:[media ids], seconds?, topic?} — put the user's uploaded clips on the timeline (from their start)
-- clip_ranges {ranges:[{id: media id, start: seconds, end: seconds}], topic?, tighten?: false} — cut the user's own footage: put exactly these source time ranges on the timeline, in this order, replacing the current clips of those media. Use the transcript timestamps to pick the strongest moments, drop filler, retakes and long pauses, and keep sentences whole. Prefer this over generate when the user's clips contain speech.
+- clip_ranges {ranges:[{id: media id, start: seconds, end: seconds}], topic?, tighten?: false} — cut the user's own footage: put exactly these source time ranges on the timeline, in this order, replacing the current clips of those media. Use the transcript timestamps to pick the strongest moments, drop filler, retakes and long pauses, and keep sentences whole. A clip under 2 minutes goes in whole, from 0 to its end with tighten:false, unless the request asks for a cut (see B). tighten (default true) takes the pauses out. Prefer this over generate when the user's clips contain speech.
 - graphics {items:[…], keep?: bool} — motion graphics layered OVER the user's footage (on the titles track; replaces earlier graphics unless keep:true). Each item:
   · WHEN: {id: media id, src: seconds in that source clip where the point is said} (preferred: survives re-cuts; use the transcript times) or {at: timeline seconds}; duration 2.5–6 s. End cards: {kind:"cta"} go after the last clip automatically.
   · kind: page = paper page with a window showing footage (media_id of a b-roll clip + media_start) or a drawn visual (stat/data/points), ONE take line in headline, one mono source/date label in meta · statement = one big serif claim ≤6 words · points = numbered key points (2–5 points, each ≤8 words) under a headline · cards = 2–4 numbered cards · stat = one big number (stat:"$2.4T", label: what it measures) · chart = bars (data:[{label,value}], unit, unitPrefix) · quote = a line said by someone (quote, name, role) · article = a news/article card (headline, dek, meta "OUTLET · 17 NOV 2026", media_id optional photo) · chapter = chapter card (number, headline) · lower = name lower-third (name, role) · cta = end card (kicker, headline, dek, url like "pioneerlands.org/join" or button).
@@ -1032,6 +1034,7 @@ const OPS_DOC = `Operations (each item: {"op": name, "args_json": "<JSON object 
   · layout (not for page/cta/lower): full = page slides over the speaker · split = the speaker keeps the top 42% (left third in 16:9), the slide fills the rest · overlay = framed card over the lower half. For an infographic, full works as b-roll: the picture fills the frame for 2–5 s while the voice carries on.
   · text: kicker = short mono label in caps ("THE BRIEF", "HIS READ", "NVIDIA · Q3"), headline with ONE *accent* word, dek = one short grey line, source/meta = where a number comes from and its date.
 - remove_graphics {kind?}
+- taste {like?: ["…"], avoid?: ["…"], at?: seconds, forget?: ["…"]} — remember what this client likes, for all their later videos. Use it whenever they say what they like or can't stand about the look, the animations, the letters, the colours, the subtitles or the pace ("I love how the letters fold in", "see paberi efekt on äge", "too flashy for me", "that kind of thing, always"). Write each as one short general sentence in the language of their message that a designer who never saw this video understands: name the thing itself (graphics[].shows tells you what is on screen), never "this" or "that". at: the second in the video of the one they mean, if they mean one. An order for this video alone ("make it blue", "remove the title") is not taste. forget: the exact words of something noted before that no longer holds. When they only praise, this is the only operation and nothing else changes.
 - bring_back {version (number from "versions")} — the pictures of an earlier version of this video (its graphics, titles and style) over the video as it is cut now. For "the graphics like in the first one", "the same graphics as before"; never make them anew then. Not for undoing everything: that is what Restore in the chat does
 - headlines {items: [{id, src, l1, l2}]} — vertical videos of someone speaking sit on a stage: a two-line headline on top, the speaker in a frame, captions, and the graphics in a panel under them or as a picture while the speaker shrinks to the corner. This sets the headlines (l1 = subject, l2 = punch on the coloured bar; ≤20 characters each; id + src = media id and source second it starts). Send all of them.
 - frame {mode: stage|full} — full = the speaker fills the screen instead of the stage, only when the user asks for that.
@@ -1051,9 +1054,9 @@ const OPS_DOC = `Operations (each item: {"op": name, "args_json": "<JSON object 
 // The editing playbook: what the user's own edits taught (Pioneerlands shorts and long-form, client samples, reviews).
 const PLAYBOOK = `EDITING PLAYBOOK — learned from this user's own approved edits. Follow it unless the user asks otherwise.
 
-A. Talking-head footage is the show. When the user's clip has speech, KEEP THE PERSON ON SCREEN and build around them. Never replace their footage with generated slides: a template or style named in the request is only the LOOK for the graphics, never a script or a number of pages to copy. "No person in sight" or "where am I" is a complaint that the footage is missing. "Infographic/animated/explainer video on that", "make it look good", "edit this" with a speech clip all mean: cut the clip with clip_ranges, then layer graphics over it with graphics, set_style brief (or a look that matches the creator), and fix_caption for misheard names. Use generate only when there is no footage, or when they explicitly ask for a version without the person.
+A. Talking-head footage is the show. When the user's clip has speech, KEEP THE PERSON ON SCREEN and build around them. Never replace their footage with generated slides: a template or style named in the request is only the LOOK for the graphics, never a script or a number of pages to copy. "No person in sight" or "where am I" is a complaint that the footage is missing. "Infographic/animated/explainer video on that", "make it look good", "edit this" with a speech clip all mean: place the clip with clip_ranges, then layer graphics over it with graphics, set_style brief (or a look that matches the creator), and fix_caption for misheard names. Use generate only when there is no footage, or when they explicitly ask for a version without the person.
 
-B. Cutting (clip_ranges). One clear claim or story per short; hook, setup, payoff. Open on the strongest line (a big number, a contrarian claim, a surprising fact), moved up from later if needed; then keep the rest in source order. Start exactly on the first word of a meaningful sentence (no lead-ins like "so, for me the question is"), end on the last word of a full sentence, ending the short on the punchline. Drop fillers, false starts, retakes, repeats, tangents, reading chat/viewer names, and lines that only work while looking at a screen ("look at this chart here"). Never join words so the meaning changes; anyone referred to later ("he", "these three") must be introduced first. Ranges are whole sentences from the transcript times; leave ~0.1 s air at both ends. Length: 30–60 s for a short (≈20 s for a quick showcase), never over 60 s unless the request names a longer length or asks to keep the full length. A clip that is already under ~75 s is the user's take: keep ~80–95% of it and only remove fillers, retakes and dead air — never drop whole sentences of substance (the user once had to ask "put that sentence back"). Don't rebuild cuts the user already approved; fix only what they point at.
+B. Cutting (clip_ranges). A clip shorter than 2 minutes is the client's finished take: do NOT cut into it. Put all of it in, one range from 0 to its end with tighten:false, pauses and all, however long that makes the video. Cut it only when they ask for that (a shorter length, "cut the pauses", "only the best part", "without the bit about…"), and then take out only what they mean. "Make a short", "edit this" and "make it look good" are not such a request. In later edits too: never shorten what is on the timeline unasked, and leave the pauses in (tighten:false) unless they speak of pauses or pace. What follows is for longer clips, and for cuts they ask for. One clear claim or story per short; hook, setup, payoff. Open on the strongest line (a big number, a contrarian claim, a surprising fact), moved up from later if needed; then keep the rest in source order. Start exactly on the first word of a meaningful sentence (no lead-ins like "so, for me the question is"), end on the last word of a full sentence, ending the short on the punchline. Drop fillers, false starts, retakes, repeats, tangents, reading chat/viewer names, and lines that only work while looking at a screen ("look at this chart here"). Never join words so the meaning changes; anyone referred to later ("he", "these three") must be introduced first. Ranges are whole sentences from the transcript times; leave ~0.1 s air at both ends. Length: 30–60 s for a short (≈20 s for a quick showcase), never over 60 s unless the request names a longer length or asks to keep the full length. Asked in general terms to tighten a clip under 2 minutes, keep ~80–95% of it and only remove fillers, retakes and dead air — never drop whole sentences of substance (the user once had to ask "put that sentence back"). Don't rebuild cuts the user already approved; fix only what they point at.
 
 C. Graphics rhythm. About half the time stays on the face. 3–5 graphics in a 60 s short (≤3 in a 20 s clip), 2.5–5 s each, at least ~4 s apart. Nothing for the first 2.5 s (the face carries the hook) and nothing over the final punchline. Put each graphic on the words where the point is said (src = that line's start in the source clip). Less text, more picture: one idea per graphic; show only the phrase that carries the point — connecting words stay in the captions. Never a graphic and a b-roll page at the same moment.
 
@@ -1476,7 +1479,7 @@ async function drawStory(p, ops, text, ctx, keep = null) {
   const { brandText } = (await import('./look-ai.js')).PROMPTS, before = p.clips.filter(isDrawn).sort((a, b) => a.start - b.start)[0]?.graphic.draw, lately = drewLately(), size = canvasSize(q);
   const r = await D.drawVideo({
     words, secs, w: size.w, h: size.h, designers, request: [ctx.short?.request, ctx.short ? `a short called “${ctx.short.title}”` : text].filter(Boolean).join(' / '), language: spokenLang(p),
-    seen: p.media.map(m => m.vision?.text).filter(Boolean).join(' ').slice(0, 600), palette: [...new Set(p.media.flatMap(m => m.palette || []))].slice(0, 6), brand: p.brand || null, brandText: p.brand ? brandText(p.brand) : '',
+    seen: p.media.map(m => m.vision?.text).filter(Boolean).join(' ').slice(0, 600), palette: [...new Set(p.media.flatMap(m => m.palette || []))].slice(0, 6), brand: p.brand || null, brandText: p.brand ? brandText(p.brand) : '', taste: tasteInShort(p, ctx.job?.time), liked: keep ? '' : tasteInFull(p, ctx.job?.time),
     had: keep ? [] : lately.had || [], keep: keep && before ? { name: kitOf(p)?.name || '', code: before.code } : null, ask: askToDraw, shotsOf: (times, w, h) => shotsOf(q, times, w, h), sheetOf, note: stepNote,
   });
   if (p.brand && !keep) r.kit.brand = p.brand.id;
@@ -1576,7 +1579,7 @@ export async function tellStory(p, ops, text, ctx, keep = null) {
   const q = cutCopy(p, ops), words = heardWords(q), secs = mainEnd(q); if (words.length < 6 || secs < 6) return null;
   const S = await import('./story.js'), { brandText } = (await import('./look-ai.js')).PROMPTS, ar = ASPECTS[p.settings.aspect] || { w: 9, h: 16 }, before = ['story', 'scenes', 'look_over'].reduce((n, k) => n + spentOn(k), 0), spent = () => ['story', 'scenes', 'look_over'].reduce((n, k) => n + spentOn(k), 0) - before;
   const language = spokenLang(p), n = Math.min(12, Math.max(6, Math.round(secs / 3))), fw = ar.w > ar.h ? 300 : 190, shots = await shotsOf(q, Array.from({ length: n }, (_, i) => (i + 0.5) / n * secs), fw, Math.round(fw * ar.h / ar.w));
-  const story = await S.findIdea({ words, secs, sheet: sheetOf(shots.map(s => ({ canvas: s.canvas, label: `${s.t.toFixed(1)} s` })), fw, Math.ceil(n / (ar.w > ar.h ? 3 : 2))), request: [ctx.short?.request, ctx.short ? `a short called “${ctx.short.title}”` : text].filter(Boolean).join(' / '), language,
+  const story = await S.findIdea({ words, secs, sheet: sheetOf(shots.map(s => ({ canvas: s.canvas, label: `${s.t.toFixed(1)} s` })), fw, Math.ceil(n / (ar.w > ar.h ? 3 : 2))), request: [[ctx.short?.request, ctx.short ? `a short called “${ctx.short.title}”` : text].filter(Boolean).join(' / '), tasteInShort(p, ctx.job?.time)].filter(Boolean).join('\n'), language,
     seen: p.media.map(m => m.vision?.text).filter(Boolean).join(' ').slice(0, 600), palette: [...new Set(p.media.flatMap(m => m.palette || []))].slice(0, 6), brand: p.brand || null, brandText: p.brand ? brandText(p.brand) : '', shape: ar.w / ar.h, used: usedWays(p), had: keep ? [] : [kitOf(p), ...listKits()].filter(k => k?.way).slice(0, 5).map(k => `${k.name} (ground ${k.colors.bg}, accent ${k.colors.accent})`), keep });
   const { faceBox } = await import('./face.js'); story.face = faceBox(shots.map(s => s.canvas), story.face); // measured, not guessed
   story.flip = chance() < 0.5; if (p.brand && !keep) story.kit.brand = p.brand.id; stepNote('story', `${S.WAYS[story.way].name}: ${story.moments.length} moments. ${story.about}`.slice(0, 200));
@@ -1721,7 +1724,7 @@ async function qaCut(p, ops, text, max) {
   const ci = ops.findIndex(o => o.op === 'clip_ranges'); if (ci < 0) return ops;
   const cut = ops[ci], kept = rs => rs.reduce((n, x) => n + (x.end - x.start), 0), rec = {};
   const media = p.media.filter(m => m.transcript?.segments?.length); if (!media.length) return ops;
-  const d = await qaStage('cut', 'qa_cut', QA_CUT, { request: text, media: media.map(m => ({ id: m.id, duration: +(m.duration || 0).toFixed(1), ...transcriptOf(m) })), ranges: cut.ranges, kept_seconds: +kept(cut.ranges).toFixed(1), ...(max ? { max_seconds: max } : {}) }, rec);
+  const d = await qaStage('cut', 'qa_cut', QA_CUT, { request: text, media: media.map(m => ({ id: m.id, duration: +(m.duration || 0).toFixed(1), ...transcriptOf(m) })), ranges: cut.ranges, kept_seconds: +kept(cut.ranges).toFixed(1), ...(max ? { max_seconds: max } : {}), ...(cut.ranges.every(r => isTake(mediaOf(p, r.id))) ? { note: 'The clip is shorter than 2 minutes: the client wants all of it except what the request takes out. Never cut more than was asked, whatever rules 4 and 5 say.' } : {}) }, rec);
   const nr = d?.fixes?.ranges; let out = ops;
   if (Array.isArray(nr) && nr.length) {
     const clean = nr.map(x => ({ ...x, id: x.id ?? cut.ranges[0].id, start: +x.start, end: +x.end }));
@@ -1941,20 +1944,73 @@ function soundCut(p, ops, text, ctx) {
   return ops.map((o, k) => (k === i ? { ...o, ranges } : o));
 }
 const spoken = m => m?.transcript?.status === 'done' && m.transcript.segments?.length > 0;
+// ---- A clip under two minutes is the user's own take. It goes in whole, pauses too, until they ask for a cut; and what is
+// on the timeline of it is never made shorter unasked. Whatever the editor answered: this is a promise, not advice.
+// 'cut', 'whole' or '' (they said nothing). Before anything is on the timeline, what they wrote earlier still counts.
+function saysOnCut(p, text, ctx, secs) {
+  const now = [text, ...(ctx.comments || []).map(c => c.text)].join('\n'), before = scenes(p).length ? [] : (p.chat || []).filter(m => m.role === 'user' && m.text !== text).map(m => m.text || '').reverse();
+  for (const t of [now, ...before]) { if (asksCut(t, secs)) return 'cut'; if (forbidsCut(t, secs)) return 'whole'; }
+  return '';
+}
+const KEPT_WHOLE = 'I keep clips shorter than 2 minutes whole. If you want this video shorter, tell me how long it should be or what to leave out.';
+// → { ops, whole: nothing is left to cut or to check, held: the editor had cut into a clip that stays whole }
+function keepTakes(p, ops, text, ctx) {
+  const as = { ops, whole: false, held: false }, of = mediaIn(p), sum = rs => rs.reduce((n, r) => n + (r.end - r.start), 0); if (ctx.short || ops.some(o => o.op === 'generate')) return as;
+  const lone = p.media.filter(m => m.type === 'video' && m.duration > 0).length === 1, take = m => isTake(m) && (spoken(m) || lone), now = id => scenes(p).filter(c => c.mediaId === id).map(c => ({ id, start: c.in || 0, end: (c.in || 0) + c.duration * (c.speed || 1) }));
+  const i = ops.findIndex(o => o.op === 'clip_ranges' && Array.isArray(o.ranges)), cut = ops[i], rs = (cut?.ranges || []).map(r => ({ ...r, start: +r.start, end: +r.end })).filter(r => of(r.id) && r.end > r.start), tight = cut?.tighten !== false;
+  const placed = [...new Set(ops.filter(o => o.op === 'use_media').flatMap(o => o.ids || []))].filter(id => take(of(id)) && !now(id).length && !rs.some(r => r.id === id)), ids = [...new Set([...rs.map(r => r.id), ...placed])], takes = ids.filter(id => take(of(id))); if (!takes.length) return as;
+  const total = ids.reduce((n, id) => n + (of(id).duration || 0), 0), says = saysOnCut(p, text, ctx, total), all = id => [{ id, start: 0, end: of(id).duration }], keep = new Map(); let held = false;
+  for (const id of takes) {
+    const has = now(id), own = rs.filter(r => r.id === id), next = lasts(own, of, tight);
+    if (says === 'whole' || !has.length && says !== 'cut') { keep.set(id, all(id)); held ||= says !== 'whole' && own.length > 0 && sum(own) < of(id).duration * 0.9; }
+    else if (has.length && next < sum(has) - 0.5 && !aboutCut([text, ...(ctx.comments || []).map(c => c.text)].join('\n'), total)) { keep.set(id, has); held ||= sum(own) < sum(has) * 0.9; }
+  }
+  // the pauses that are in the video now stay in a cut they ask for, unless it is about them
+  const slow = id => { const has = now(id); return has.length > 0 && isTake(of(id)) && lasts(has, of) < sum(has) - 0.8 && !aboutPauses(text); };
+  if (!keep.size) return tight && takes.some(slow) ? { ...as, ops: ops.map((o, k) => (k === i ? { ...o, ranges: rs.flatMap(r => (slow(r.id) ? [r] : tightened(r, of(r.id).speech))), tighten: false } : o)) } : as;
+  const untouched = !placed.length && ids.every(id => keep.has(id) && now(id).length && says !== 'whole'); held &&= takes.some(id => keep.has(id) && !now(id).length); // only said when a clip has just come in
+  if (untouched && !ctx.own?.story && versionsOf(p).length) return { ops: ops.filter((o, k) => k !== i && o.op !== 'set_duration'), whole: true, held }; // nothing changes in the cut
+  // longer clips beside it are cut as always; the takes stand where the editor first used them
+  const free = rs.filter(r => !keep.has(r.id) && spoken(of(r.id)) && !takes.includes(r.id)), max = free.length && says !== 'whole' ? Math.max(SHORT_MAX, wantedSeconds(text) || 0) : 0, cutFree = !free.length ? [] : (max ? capRanges(wholeSentences(free, of, max), max, of, tight) : free);
+  const out = [], done = new Set(), add = list => out.push(...list), loose = r => (tight && !slow(r.id) ? tightened(r, of(r.id).speech) : [r]);
+  for (const r of [...rs, ...placed.map(id => ({ id }))]) {
+    if (keep.has(r.id)) { if (!done.has(r.id)) { done.add(r.id); add(keep.get(r.id)); } }
+    else if (free.includes(r)) { if (!done.has('free')) { done.add('free'); add(cutFree.flatMap(loose)); } }
+    else if (r.end) add(loose(r));
+  }
+  const op = { ...(cut || { op: 'clip_ranges', topic: ops.find(o => o.op === 'use_media')?.topic }), ranges: out, tighten: false }, first = i >= 0 ? i : ops.findIndex(o => o.op === 'use_media');
+  const left = ops.map((o, k) => (k === first && i >= 0 ? op : o.op === 'use_media' ? { ...o, ids: (o.ids || []).filter(id => !placed.includes(id)) } : o)).flatMap((o, k) => [...(k === first && i < 0 ? [op] : []), ...(o.op === 'use_media' && !o.ids.length ? [] : [o])]);
+  return { ops: left.filter(o => o.op !== 'set_duration' && !(o.op === 'cut_range' && !ctx.comments?.length && says !== 'cut' && takes.every(id => !now(id).length))), whole: true, held };
+}
+// what the editor is told about it beforehand, so its words fit what happens
+function takeNote(p, text, ctx) {
+  if (ctx.short) return ''; const vids = p.media.filter(m => m.type === 'video' && m.duration > 0), takes = vids.filter(m => isTake(m) && (spoken(m) || vids.length === 1)); if (!takes.length) return '';
+  const says = saysOnCut(p, text, ctx, takes.reduce((n, m) => n + m.duration, 0)), on = takes.some(m => scenes(p).some(c => c.mediaId === m.id)); if (says === 'cut') return '';
+  return on && says !== 'whole' ? '' : `\n\n${takes.length > 1 ? 'These clips are' : 'This clip is'} shorter than 2 minutes and nobody asked for a cut, so each one you use goes in whole, from 0 to its end with tighten:false: ${takes.slice(0, 8).map(m => `${m.id} (${m.duration.toFixed(1)} s)`).join(', ')}. In your reply never say that you cut or shortened anything.`;
+}
 // The most seconds a cut may last, or 0 for no limit.
 function maxOf(p, text, ctx) {
   if (ctx.short) return wantedSeconds(text.replace(ctx.short.title, ' ')) || Math.max(SHORT_MAX, mediaOf(p, ctx.short.media)?.shorts?.max || 0);
   if (ctx.whole || wantsWhole(text)) return 0;
   const talk = p.media.filter(m => m.type === 'video' && m.transcript?.segments?.length), total = talk.reduce((n, m) => n + m.duration, 0);
-  if (total <= 75) return 0; // a clip that short is the user's own take
+  if (total < KEEP_WHOLE) return 0; // a clip that short is the user's own take
   return Math.max(SHORT_MAX, wantedSeconds(text) || 0, scenes(p).reduce((n, c) => n + c.duration, 0)); // never cut down what they already have
 }
 // ---------------------------------------------------------------- a style of its own for this video (js/look-ai.js)
-// p.own = { on, made }: the button next to the chat box. While it is on and nothing was made yet, the next edit starts
-// with a style designed from what is said; `made` is that style, and later edits keep it until a new one is asked for.
+// Every video gets one, there is no button for it. p.own = { on, made }: `on` is false when a ready-made look was chosen for this
+// video; `made` is the style it got, and later edits keep it until a new one is asked for.
 const NEW_STYLE = /\b(new|another|different|other|fresh)\s+(\w+\s+)?(style|template|design|look|version|variant|approach|idea|take|way)\b|\bre-?design\b|\b(from scratch|start over|differently)\b|(^|\s)(uus|uue|uut|teine|teise|teist|teistsugu\w*)\s+(\w+\s+)?(stiil|kujundus|mall|disain|versioon|variant|idee|lähenemi|lahendus)\w*|(^|\s)(teistmoodi|nullist)(?=$|[\s.,!?])/i;
 export const goesBack = text => /^\s*(undo|redo)\b|^\s*(võta (see |viimane )?tagasi(?=$|[\s.!])|tühista( (see|viimane|muudatus|viimane muudatus))?[\s.!]*$)/i.test(text);
-export const wantsOwnStyle = (p, text) => !!p.own?.on && (!p.own.made || NEW_STYLE.test(text));
+const FROM_SCRATCH = /\b(new|another|different|other|fresh|own|unique)\s+(\w+\s+)?(style|template|design|look)\b|\bre-?design\b|\bfrom scratch\b|(^|\s)(uus|uue|uut|teine|teise|teist|teistsugu\w*|oma)\s+(\w+\s+)?(stiil|kujundus|mall|disain)\w*|(^|\s)nullist(?=$|[\s.,!?])/i; // where a ready-made look was chosen it takes plainer words
+const TALK = /^\s*(hi|hello|hey|thanks|thank you|tere|tsau|aitäh|tänan)(?![\p{L}])|\?\s*$/iu;
+const MAKES = /\b(make|create|turn|build|design|edit|produce)\b.*\b(video|short|reel|promo|ad|advert|trailer|teaser|tiktok|story)\b|(^|\s)(tee|loo|koosta|kujunda|valmista|monteeri|meisterda)(?=\s).*(video|reklaam|klip|reel|promo|short)/i; // footage without words: only for a request for a video, not for “add music”
+const noLook = p => !p.clips.some(c => ['graphic', 'title', 'scene'].includes(c.type)); // nothing was designed for it yet
+export const chosenLook = p => (p.own ? !p.own.on : !!(aiSettings.get().template || p.settings.template || p.brand?.style || p.settings.style !== 'lib_clean_slate'));
+// "in the Arcade style": they named one that is there already
+const namesLook = text => { const low = String(text).toLowerCase(); return !!styleNamed(low) || SAVED_STYLE.test(low) && [...LIBRARY, ...listKits()].some(k => String(k.name || '').length > 3 && wordRe(k.name.toLowerCase()).test(low)); };
+// The first edit that gives a video a look has one made for it.
+export const wantsOwnStyle = (p, text) => !namesLook(text) && ((chosenLook(p) ? FROM_SCRATCH : NEW_STYLE).test(text)
+  || !chosenLook(p) && !p.own?.made && noLook(p) && claudeMode() === 'server' && (speaks(p) || (p.media.some(m => m.type !== 'audio') ? !scenes(p).length && MAKES.test(text) : !TALK.test(text))));
 const isStyleOp = o => ['use_style', 'design_style', 'set_style'].includes(o.op);
 // what is said in the part this edit is about; of a long talk phrases from all over it, so it fits
 function talkOf(p, ctx) {
@@ -1970,7 +2026,7 @@ async function ownStyle(p, text, ctx) {
     const { designFromTalk } = await import('./look-ai.js');
     const talk = talkOf(p, ctx), request = [ctx.short?.request, ctx.short ? `a short called “${ctx.short.title}”` : text].filter(Boolean).join(' / ');
     const d = await designFromTalk({
-      talk: talk || `Nothing is said yet. The video will be about: ${request}`, request, brand: p.brand || null,
+      talk: talk || `Nothing is said yet. The video will be about: ${request}`, request, taste: [tasteInShort(p, ctx.job?.time), tasteInFull(p, ctx.job?.time)].filter(Boolean).join('\n'), brand: p.brand || null,
       language: langs.length === 1 && langs[0] !== 'auto' ? SPEECH_LANGS[langs[0]] : '',
       seen: p.media.map(m => m.vision?.text).filter(Boolean).join(' ').slice(0, 600), palette: [...new Set(p.media.flatMap(m => m.palette || []))].slice(0, 6),
       had: [kitOf(p), ...listKits()].filter(k => k?.design).slice(0, 6).map(k => `${k.name}${k.mood ? ` (${k.mood})` : ''}`),
@@ -1978,10 +2034,10 @@ async function ownStyle(p, text, ctx) {
     d.kit.id = 'own_' + chance().toString(36).slice(2, 9); if (p.brand) d.kit.brand = p.brand.id;
     registerKit(d.kit);
     return { ...d, charged: RUN ? spentOn('looks') - before : d.charged };
-  } catch (e) { console.warn('designing a style failed', e.message); return { failed: e.message, code: e.code, kept: !!p.own.made, charged: RUN ? spentOn('looks') - before : 0 }; }
+  } catch (e) { console.warn('designing a style failed', e.message); return { failed: e.message, code: e.code, kept: !!p.own?.made, charged: RUN ? spentOn('looks') - before : 0 }; }
 }
 // the project as it will look, for the steps that write for the style
-const tells = (p, text) => p.own?.on && speaks(p) && !asksForPages(text) && !goesBack(text);
+const tells = (p, text) => speaks(p) && !asksForPages(text) && !goesBack(text);
 const BARE = { id: 'own_story', name: 'Own style', colors: { bg: '#2A2024', ink: '#FFF4E4', accent: '#F5C26B' }, fonts: { head: 'DM Sans', body: 'DM Sans', label: 'DM Sans' }, caption: { shape: 'block', y: 0.78 }, frame: false, texture: 'plain', design: { footage: { x: 0, y: 0, w: 100, h: 100, r: 0, border: 0 }, layers: [], pages: {} } }; // until the story brings its own
 const dressed = (p, kit) => { const { template, board, ...settings } = p.settings; return { ...p, kit, settings: { ...settings, style: kit.id, frame: 'full' } }; };
 function wear(r, own) {
@@ -1991,7 +2047,7 @@ function wear(r, own) {
   if (own.blind) r.warning = [r.warning, 'Your footage was not loaded yet, so I put the video together from ready-made pieces this time. When you can see it in the player, ask for “a new style” and I will draw it from scratch.'].filter(Boolean).join('\n');
   if (own.poor) r.warning = [r.warning, `Drawing this video from scratch takes about ${own.poor.need} credits and you have ${own.poor.have}, so I put it together from ready-made pieces this time.`].filter(Boolean).join('\n');
   if (own.long) r.warning = [r.warning, `I draw a video from scratch when it is at most ${DRAW_MOST} seconds long. This one is ${own.long}, so I put it together from ready-made pieces.`].filter(Boolean).join('\n');
-  if (own.failed || !own.kit) { r.warning = [r.warning, `I couldn’t design a style this time${own.code === 'no_credits' ? ` (${own.failed})` : ''}, so ${own.kept ? 'I kept the one you have. Ask for “a new style” to try again.' : 'this edit uses an ordinary one. While “Own style” is on, your next request tries again.'}`].filter(Boolean).join('\n'); return r; }
+  if (own.failed || !own.kit) { r.warning = [r.warning, `I couldn’t design a style this time${own.code === 'no_credits' ? ` (${own.failed})` : ''}, so ${own.kept ? 'I kept the one you have. Ask for “a new style” to try again.' : 'this edit uses an ordinary one. Ask for “a new style” to try again.'}`].filter(Boolean).join('\n'); return r; }
   r.ops = [{ op: 'design_style', own: true, kit: own.kit }, ...(r.ops || []).filter(o => !isStyleOp(o) && o.op !== 'frame')];
   r.reply = [own.say, r.reply].filter(Boolean).join('\n\n');
   return r;
@@ -2003,6 +2059,7 @@ export async function claudePlan(p, text, ctx = {}) {
   try { return await planEdit(p, text, ctx); } finally { FOCUS = null; ROOM = 9000; WORDS = ''; }
 }
 async function planEdit(p, text, ctx) {
+  const asked = ctx.own?.bare || p; // as it was before it was dressed in a style
   const cfg = aiSettings.get();
   for (const m of p.media) if (m.type === 'video' && mediaURL[m.id] && (!m.thumb || m.palette === null)) m.thumb = await clipPicture(mediaURL[m.id], () => mediaStore.get(m.id), m.duration) || m.thumb; // no pictures could be had of it when it came in
   for (const m of p.media) if (!m.palette && (m.type === 'video' || m.type === 'image')) { try { m.palette = await paletteOf(m); } catch {} }
@@ -2018,10 +2075,10 @@ async function planEdit(p, text, ctx) {
   for (const m of history) { if (merged.length && merged[merged.length - 1].role === m.role) merged[merged.length - 1].content += '\n' + m.content; else merged.push({ ...m }); }
   const shortNote = ctx.short ? `${ctx.short.request && ctx.short.request !== text ? `\n\nWhat they first asked for with this clip (it still counts for the look, captions and graphics): ${ctx.short.request}` : ''}\n\nThe user chose this moment of a long clip for a new short: “${ctx.short.title}”. Make a complete edit of it: clip_ranges with ${wantsOwnCut(text, ctx.short.title) ? 'only parts inside' : 'the whole of'} ${JSON.stringify(ctx.short.ranges)}${wantsOwnCut(text, ctx.short.title) ? '' : ', in this order. It was chosen as one complete thought, so keep its beginning and its end: what comes later leans on them. Leave out only a repeat, a false start or an aside inside it, a few seconds at most (the app removes the pauses itself)'}, at most ${maxOf(p, text, ctx)} seconds in total, then captions, a style and graphics.`
     : ctx.whole ? '\n\nThey want the full length: do not cut the clip down. Use clip_ranges with the whole clip and tighten:false, and add what they asked for.' : '';
-  const ownNote = ctx.own?.story ? '\n\nThe look, the pictures, the drawings and the title of this video are made in a later step from the cut you choose, so leave them out: never use graphics, add_title, use_style, design_style, set_style, adjust_style, frame or zoom. Your job is the cut (clip_ranges: whole thoughts, in an order that holds), captions and what else they ask for. Keep a moment where the footage itself shows something. In your reply say nothing about the look.' : ctx.own?.kit ? `\n\nA style was just designed for this video from what is said in it, and it is already on (current_style): “${ctx.own.name}”. ${ctx.own.idea} It has its own page layouts, so write for it: short headlines that fit big type, a kicker only when it says something. It replaces J: never use use_style, design_style, set_style, adjust_style or frame. The client is told about the style separately, so leave it out of your reply.` : '';
+  const ownNote = ctx.own?.story ? '\n\nThe look, the pictures, the drawings and the title of this video are made in a later step from the cut you choose, so leave them out: never use graphics, add_title, use_style, design_style, set_style, adjust_style, frame or zoom. Your job is what is seen of the footage (clip_ranges: a clip under 2 minutes whole; of longer ones whole thoughts, in an order that holds), captions and what else they ask for. Keep a moment where the footage itself shows something. In your reply say nothing about the look. One exception: when they ask for one or two plain things only (subtitles, a cut, music, zooms, another format, a colour grade) and for nothing that would be designed or drawn, do just that and add the op plain {}: then nothing is drawn. A request for a video, a short or an edit is never plain.' : ctx.own?.kit ? `\n\nA style was just designed for this video from what is said in it, and it is already on (current_style): “${ctx.own.name}”. ${ctx.own.idea} It has its own page layouts, so write for it: short headlines that fit big type, a kicker only when it says something. It replaces J: never use use_style, design_style, set_style, adjust_style or frame. The client is told about the style separately, so leave it out of your reply.` : '';
   const look = !ctx.own && !ctx.short ? drawnLook(p) : null, drawnNow = p.clips.some(isDrawn);
   const drawnNote = look ? `\n\nThe pictures of this video are drawn from scratch by a designer ${drawnNow ? '(graphics with "drawn": true). They stay on the video whatever the cut: they follow it by themselves, and footage that a longer cut adds gets its drawing in the same look. So for a change to the cut only the cut is needed' : `, but they are not on it now: version ${look.n} has them. When the client wants the pictures of before, the first ones, or the same ones again, use bring_back with the version they mean`}. To change anything in them (a word, a colour, a size, the place of something, another idea at one moment) use the op redraw {"ask": "what to change, in one or two plain sentences", "from": seconds, "to": seconds}; leave out from and to only when it is about the whole video. To have a stretch drawn that has no drawing yet use draw_more {"ask": "what they want there", "from": seconds, "to": seconds}, without from and to for everything that is still plain. Never use graphics, add_title, headlines, adjust_style, design_style or use_style here, unless they ask for a saved style by its name; remove_graphics only when they want no pictures at all. A photo or clip of theirs goes in with cutaways. In your reply tell only what your operations do; never describe the pictures.` : '';
-  const userMsg = `Current project:\n${projectSummary(p, ctx)}\n\nRequest: ${text}${shortNote}${ownNote}${drawnNote}${WORDS}`;
+  const userMsg = `Current project:\n${projectSummary(p, ctx)}\n\nRequest: ${text}${shortNote}${takeNote(p, text, ctx)}${ownNote}${drawnNote}${tasteForEditor(p, ctx.job?.time)}${WORDS}`;
   if (merged.length && merged[merged.length - 1].role === 'user') merged[merged.length - 1].content += '\n\n' + userMsg; else merged.push({ role: 'user', content: userMsg });
   if (ctx.markup?.img) {
     const last = merged[merged.length - 1];
@@ -2055,15 +2112,17 @@ Reply with: "reply" — one or two friendly sentences to the user describing wha
     type: 'object', additionalProperties: false, required: ['reply', 'ops'],
     properties: {
       reply: { type: 'string' },
-      ops: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['op', 'args_json'], properties: { op: { type: 'string', enum: ['generate', 'set_style', 'set_aspect', 'update_scene', 'add_scene', 'remove_scene', 'duplicate_scene', 'move_scene', 'pacing', 'set_duration', 'captions', 'music', 'look', 'transitions', 'add_title', 'remove_titles', 'color', 'use_media', 'clip_ranges', 'rename', 'graphics', 'remove_graphics', 'bring_back', 'fix_caption', 'brand', 'design_style', 'use_style', 'edit_title', 'adjust_style', 'cutaways', 'remove_cutaways', 'headlines', 'frame', 'keywords', 'watermark', 'zoom', 'cut_range', 'music_range'] }, args_json: { type: 'string' } } } },
+      ops: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['op', 'args_json'], properties: { op: { type: 'string', enum: ['generate', 'set_style', 'set_aspect', 'update_scene', 'add_scene', 'remove_scene', 'duplicate_scene', 'move_scene', 'pacing', 'set_duration', 'captions', 'music', 'look', 'transitions', 'add_title', 'remove_titles', 'color', 'use_media', 'clip_ranges', 'rename', 'graphics', 'remove_graphics', 'bring_back', 'fix_caption', 'brand', 'design_style', 'use_style', 'edit_title', 'adjust_style', 'cutaways', 'remove_cutaways', 'headlines', 'frame', 'keywords', 'watermark', 'zoom', 'cut_range', 'music_range', 'taste'] }, args_json: { type: 'string' } } } },
     },
   };
   if (mode === 'server') {
     // the server picks the provider and model, enforces limits and returns {reply, ops}
     const r = await routed('edit', { system, messages: merged, effort: cfg.effort || 'medium' }, r => `ops: ${(r.ops || []).map(o => o.op).join(', ') || 'none'}`);
-    let ops = safeFixes(keepBrand(p, r.ops || []), text, ctx), reply = r.reply;
+    const heard = list => { learnSaid(p, list); return (list || []).filter(o => o.op !== 'taste'); }; // what they like is for later videos
+    let ops = safeFixes(keepBrand(p, heard(r.ops)), text, ctx), reply = r.reply;
     const picked = ctx.own?.kit || p.settings.template && (ctx.short || (p.chat || []).filter(m => m.role === 'user').length <= 1), inLook = list => (picked ? list.filter(o => !['use_style', 'design_style', 'set_style'].includes(o.op)) : list); // the first edit keeps the template the user picked
     ops = inLook(ops);
+    const plain = ctx.own?.story && ops.some(o => o.op === 'plain'); ops = ops.filter(o => o.op !== 'plain'); if (plain) { p = asked; Object.assign(ctx.own, { story: false, kit: null, asked: true }); } // only subtitles, only a cut: nothing is designed
     // music only when they ask for it, whatever the editor thinks would suit
     if (!p.settings.music?.on && !MUSIC_WORDS.test([text, ctx.short?.request, (p.chat || []).filter(m => m.role !== 'user').pop()?.text].join(' '))) ops = ops.filter(o => o.op !== 'music' || o.on === false);
     if (ctx.short) ops = fitCut(p, ops, text, ctx);
@@ -2076,14 +2135,15 @@ Reply with: "reply" — one or two friendly sentences to the user describing wha
     if (ops.some(o => o.op === 'generate') && speaks(p) && !asksForPages(text)) {
       // it was about to replace the user's footage with pages: once more, with that ruled out unless the topic is another one
       const again = await routed('edit', { system, messages: [...merged.slice(0, -1), { role: 'user', content: [].concat(merged[merged.length - 1].content).map(b => (typeof b === 'string' ? b : b.text || '')).join('\n') + '\n\nYour first answer used generate, which throws the user\'s own footage away and leaves a slideshow. Edit the footage instead: clip_ranges from the transcript (keep the person on screen), then graphics about what is said, in the chosen look. Only if the request is about a subject that has nothing to do with what is said in the clip may you use generate.' }], effort: cfg.effort || 'medium' }, r2 => `ops: ${(r2.ops || []).map(o => o.op).join(', ') || 'none'}`).catch(e => { console.warn('second edit failed', e.message); return null; });
-      if (again?.ops?.length) { extra += again.credits?.charged || 0; ops = inLook(safeFixes(keepBrand(p, again.ops), text, ctx)); reply = again.reply || reply; }
+      if (again?.ops?.length) { extra += again.credits?.charged || 0; ops = inLook(safeFixes(keepBrand(p, heard(again.ops).filter(o => o.op !== 'plain')), text, ctx)); reply = again.reply || reply; }
     }
-    let missing = leftOut(p, ops, text), whole = !!long;
+    let missing = leftOut(p, ops, text), whole = !!long, warn = '';
+    if (missing.length === 1 && isTake(missing[0]) && saysOnCut(p, text, ctx, missing[0].duration) !== 'cut') { ops = placeWhole(missing, ops); missing = []; whole = true; stepNote('edit', 'left the clip out; placed whole'); } // it goes in whole anyway: no need to ask again
     if (missing.length) {
       // captions and graphics, but the clip itself was never placed: once more, and if it is still missing the whole clip goes in
       const again = await routed('edit', { system, messages: [...merged.slice(0, -1), { role: 'user', content: [].concat(merged[merged.length - 1].content).map(b => (typeof b === 'string' ? b : b.text || '')).join('\n') + '\n\nYour first answer never put the user\'s clip on the timeline, which is empty, so there would be nothing to watch. Answer again and include clip_ranges: the parts that fit the request, or the whole clip (tighten:false) if they only asked for captions, graphics or other additions.' }], effort: cfg.effort || 'medium' }, r2 => `ops: ${(r2.ops || []).map(o => o.op).join(', ') || 'none'}`).catch(e => { console.warn('second edit failed', e.message); return null; });
       extra += again?.credits?.charged || 0;
-      if (again?.ops?.some(o => o.op === 'clip_ranges' || o.op === 'use_media')) { ops = inLook(safeFixes(keepBrand(p, again.ops), text, ctx)); reply = again.reply || reply; }
+      if (again?.ops?.some(o => o.op === 'clip_ranges' || o.op === 'use_media')) { ops = inLook(safeFixes(keepBrand(p, heard(again.ops).filter(o => o.op !== 'plain')), text, ctx)); reply = again.reply || reply; }
       missing = leftOut(p, ops, text);
       if (missing.length) { ops = placeWhole(missing, ops); whole = true; stepNote('edit', 'left the clip out; placed whole'); }
     }
@@ -2091,6 +2151,7 @@ Reply with: "reply" — one or two friendly sentences to the user describing wha
     const tpl = !ctx.own?.kit && !p.brand?.style && cfg.template && (STYLES[cfg.template] || libraryKit(cfg.template)) ? cfg.template : null;
     if (tpl && ops.some(o => o.op === 'clip_ranges' || o.op === 'generate' || o.op === 'use_style' || o.op === 'design_style' || o.op === 'set_style'))
       ops = [{ op: 'use_style', id: tpl }, ...ops.filter(o => !['use_style', 'design_style', 'set_style'].includes(o.op))];
+    if (!whole) { const kept = keepTakes(p, ops, text, ctx); if (kept.whole) stepNote('edit', 'a clip under 2 minutes stays whole'); ops = kept.ops; whole = kept.whole; if (kept.held) warn = KEPT_WHOLE; }
     // quality control on the cut, before anything is built on it; and never longer than a short, unless they asked
     if (!whole) ops = fitCut(p, ops, text, ctx);
     if (qaOn() && !whole && ops.some(o => o.op === 'clip_ranges')) { try { ops = fitCut(p, await qaCut(p, ops, text, maxOf(p, text, ctx)), text, ctx); } catch (e) { console.warn('cut QA failed', e.message); } }
@@ -2103,7 +2164,7 @@ Reply with: "reply" — one or two friendly sentences to the user describing wha
     const footage = sid ? !!(libraryKit(sid) || STYLES[sid]?.kit)?.cutaways : !styled && !!kitOf(p)?.cutaways;
     // "Own style": the video is told in a way of its own. If that fails, a style is designed and the usual graphics are made.
     const cutOp = ops.find(o => o.op === 'clip_ranges'), drawn = p.clips.filter(isTold).length, lost = !stays && cutOp && (drawn ? losesScenes(p, cutOp) : !p.clips.some(c => c.type === 'graphic')); // the scenes follow a later cut by themselves; only when nearly none is left are new ones made
-    const keep = !ctx.own && !stays && p.own?.made && kitOf(p)?.way && tells(p, text) && !styled && (ops.some(o => o.op === 'graphics') || lost) ? { way: kitOf(p).way, kit: kitOf(p) } : null; let told = false, warn = '';
+    const keep = !ctx.own && !stays && p.own?.made && kitOf(p)?.way && tells(p, text) && !styled && (ops.some(o => o.op === 'graphics') || lost) ? { way: kitOf(p).way, kit: kitOf(p) } : null; let told = false;
     if (ctx.own?.story && !ops.length) { ctx.own.kit = null; ctx.own.asked = true; } // it asked something back: nothing to design yet
     else if (ctx.own?.story || keep) {
       let t = null;
@@ -2111,9 +2172,9 @@ Reply with: "reply" — one or two friendly sentences to the user describing wha
         const before = drawSpent();
         try { t = await drawStory(p, ops, text, ctx, keep); } catch (e) { console.warn('drawing from scratch failed', e.message); stepNote('draw', `failed: ${e.message}`); if (e.code === 'no_credits') throw e; if (e.code === 'no_footage' && ctx.own) ctx.own.blind = true; } finally { extra += drawSpent() - before; }
         if (!t && keep?.way !== 'drawn') t = await tellStory(p, ops, text, ctx, keep);
-        if (t) { told = true; extra += t.charged || 0; ops = [...ops.filter(o => !['graphics', 'add_title', 'zoom', 'frame', 'headlines'].includes(o.op)), t.op]; if (t.missing) warn = t.missing === 1 ? 'One part of the drawing did not work out, so your footage is shown plain there.' : 'Some parts of the drawing did not work out, so your footage is shown plain there.'; if (ctx.own) Object.assign(ctx.own, { kit: t.kit, say: t.say }); else if (t.say) reply = t.say; }
+        if (t) { told = true; extra += t.charged || 0; ops = [...ops.filter(o => !['graphics', 'add_title', 'zoom', 'frame', 'headlines'].includes(o.op)), t.op]; if (t.missing) warn = [warn, t.missing === 1 ? 'One part of the drawing did not work out, so your footage is shown plain there.' : 'Some parts of the drawing did not work out, so your footage is shown plain there.'].filter(Boolean).join('\n'); if (ctx.own) Object.assign(ctx.own, { kit: t.kit, say: t.say }); else if (t.say) reply = t.say; }
       } catch (e) { console.warn('telling the story failed', e.message); if (e.code === 'no_credits') throw e; stepNote('story', `failed: ${e.message}`); }
-      if (!told && ctx.own) { const o = await ownStyle(p, text, ctx); Object.assign(ctx.own, { kit: null, ...(o || {}), story: false }); if (o?.charged) { extra += o.charged; ctx.own.charged = 0; } if (o?.kit) p = dressed(p, o.kit); }
+      if (!told && ctx.own) { const o = await ownStyle(asked, text, ctx); Object.assign(ctx.own, { kit: null, ...(o || {}), story: false }); if (o?.charged) { extra += o.charged; ctx.own.charged = 0; } if (o?.kit) p = dressed(p, o.kit); }
     }
     if (!stays) ops = ops.filter(o => o.op !== 'redraw' && o.op !== 'draw_more');
     else {
@@ -2121,12 +2182,12 @@ Reply with: "reply" — one or two friendly sentences to the user describing wha
       const there = o => o.from == null || !isFinite(+o.from) || p.clips.some(c => isDrawn(c) && c.start < (+o.to > +o.from ? +o.to : +o.from + 0.1) && end(c) > +o.from); ops = ops.map(o => (o.op === 'redraw' && p.clips.some(isDrawn) && !there(o) ? { ...o, op: 'draw_more' } : o));
       if (!ops.some(o => o.op === 'bring_back') && ops.some(o => o.op === 'redraw')) {
         const d = await redraw(p, ops, text); ops = d.ops; extra += d.charged || 0; if (d.say) reply = d.say;
-        if (d.failed) { const sorry = d.poor ? poorNote(d.poor) : FAILED; if (ops.length) warn = sorry; else reply = sorry; }
+        if (d.failed) { const sorry = d.poor ? poorNote(d.poor) : FAILED; if (ops.length) warn = [warn, sorry].filter(Boolean).join('\n'); else reply = sorry; }
       }
       const m = await drawnToo(p, ops, text, look); ops = m.ops; extra += m.charged || 0; if (m.say) reply = m.say;
       if (m.warn) { if (ops.length) warn = [warn, m.warn].filter(Boolean).join('\n'); else reply = m.warn; }
     }
-    if (!told && !stays && !footage && !(drawn && !lost && !styled && !ops.some(o => o.op === 'graphics')) && cfg.director !== 'off' && ops.some(o => o.op === 'clip_ranges' || o.op === 'graphics')) {
+    if (!told && !stays && !plain && !footage && !(drawn && !lost && !styled && !ops.some(o => o.op === 'graphics')) && cfg.director !== 'off' && ops.some(o => o.op === 'clip_ranges' || o.op === 'graphics')) {
       try {
         const d = await directGraphics(p, ops, cfg);
         if (d) extra += d.charged;
@@ -2146,16 +2207,17 @@ Reply with: "reply" — one or two friendly sentences to the user describing wha
   const res = await askClaude(cfg, { system, messages: merged, schema });
   const txt = res.content.filter(b => b.type === 'text').map(b => b.text).join('');
   const parsed = JSON.parse(txt);
-  const ops = parsed.ops.map(o => { let a = {}; try { a = JSON.parse(o.args_json || '{}'); } catch {} return { ...a, op: o.op }; });
+  const all = parsed.ops.map(o => { let a = {}; try { a = JSON.parse(o.args_json || '{}'); } catch {} return { ...a, op: o.op }; }), ops = all.filter(o => o.op !== 'taste'); learnSaid(p, all);
   bus.emit('ai', { step: 'edit', state: 'done', result: { ops } });
-  return { reply: parsed.reply, ops: fitCut(p, safeFixes(keepBrand(p, ops), text, ctx), text, ctx) };
+  const kept = keepTakes(p, safeFixes(keepBrand(p, ops), text, ctx), text, ctx);
+  return { reply: parsed.reply, ops: kept.whole ? kept.ops : fitCut(p, kept.ops, text, ctx) };
 }
 
 export async function plan(p, text, ctx) {
   const local = () => {
     if (ctx.short) return { ops: [...shortOps(p, ctx.short), { op: 'captions', on: true }], reply: `I cut the short “${ctx.short.title}” and put captions on it.` };
     const r = ctx.comments?.length ? commentsPlan(p, ctx.comments, ctx.typed) : localPlan(p, text, ctx); if (p.clips.some(isDrawn)) r.ops = r.ops.filter(o => !['generate', 'graphics', 'headlines'].includes(o.op)); const missing = leftOut(p, r.ops, text);
-    return missing.length ? { ...r, ops: placeWhole(missing, r.ops) } : r;
+    return { ...r, ops: missing.length ? placeWhole(missing, r.ops) : keepTakes(p, r.ops, text, ctx).ops };
   };
   if (claudeMode()) {
     if (claudeMode() === 'server' && !creditsNow()) await refreshCredits(); // the plan decides which models there are
@@ -2177,7 +2239,7 @@ export async function plan(p, text, ctx) {
     try {
       const offer = await chooseShort(p, text, ctx); if (!offer) own = wantsOwnStyle(p, text) && tells(p, text) && claudeMode() === 'server' ? { story: true, kit: normalizeKit(BARE), charged: 0 } : await ownStyle(p, text, ctx);
       if (own?.story) registerKit(own.kit);
-      const r = offer || wear(await claudePlan(own?.kit ? dressed(p, own.kit) : p, text, own?.kit ? { ...ctx, own } : ctx), own); if (RUN?.gone) throw RUN.gone; r.engine = 'claude'; r.engineName = aiName();
+      const r = offer || wear(await claudePlan(own?.kit ? dressed(p, own.kit) : p, text, own?.kit ? { ...ctx, own: Object.assign(own, { bare: p }) } : ctx), own); if (RUN?.gone) throw RUN.gone; r.engine = 'claude'; r.engineName = aiName();
       if (under) { // it is said when another model than the chosen one did the design
         const lite = pipelineOf().name; if (under === 'off') r.engineName = lite;
         r.warning = [r.warning, under === 'off' ? `${aiName()} isn’t available right now, so ${lite} made this.` : under === 'failed' ? `${aiName()} had trouble this time, so another model did part of the design.` : `There weren’t enough credits for ${aiName()}, so ${lite} did part of the design.`].filter(Boolean).join('\n');
@@ -2194,7 +2256,7 @@ export async function plan(p, text, ctx) {
     }
   }
   const r = local(); r.ops = keepBrand(p, r.ops); r.engine = 'local';
-  if (wantsOwnStyle(p, text)) r.warning = 'Log in to have a style designed for this video.';
+  if (FROM_SCRATCH.test(text)) r.warning = 'Log in to have a style designed for this video.';
   return r;
 }
 
