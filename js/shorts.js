@@ -15,16 +15,63 @@ export function wantedSeconds(text) {
   const re = /(\d+(?:[.,]\d+)?)[\s-]*(seconds?|secs?|sekundi(?!ga)\w*|s|minutes?|mins?|minuti(?!ga)\w*)(?![\p{L}])/giu;
   for (const x of String(text).matchAll(re)) {
     const before = text.slice(Math.max(0, x.index - 24), x.index).toLowerCase(), after = text.slice(x.index + x[0].length, x.index + x[0].length + 24).toLowerCase();
-    if (/\b(my|this|our|the|from|of|first|last|minu|meie|selle\w*)\s+(\w+\s+)?$/.test(before) || /^[\s-]*(long\s+)?(podcast|interview|talk|recording|clip|footage|webinar|lecture|stream|episode|klip\w*|salvestus\w*)/.test(after)) continue;
+    if (/\b(my|this|our|the|from|of|first|last|minu|meie|selle(?!st)\w*)\s+(\w+\s+)?$/.test(before) || /^[\s-]*(long\s+)?(podcast|interview|talk|recording|clip|footage|webinar|lecture|stream|episode|klip\w*|salvestus\w*)/.test(after)) continue;
     const n = parseFloat(x[1].replace(',', '.')) * (/^m/i.test(x[2]) ? 60 : 1);
     if (n >= 5 && n <= 1200) return n;
   }
   return null;
 }
-export const wantsWhole = text => /\b(full|whole|entire|original|complete)[\s-]+(length|video|clip|thing|recording|talk|podcast|interview|episode|footage)\b|\bfull[\s-]?length\b|\b(don.?t|do not|without) (cut|shorten|trim)|\bkeep (it all|all of it|everything|it long)\b|\b(kogu|terve) (video|klip|pikkus|salvestus)|täispik|(^|\s)ära (lõika|lühenda|kärbi)/i.test(text)
+export const wantsWhole = text => /\b(full|whole|entire|original|complete)[\s-]+(length|video|clip|thing|recording|talk|podcast|interview|episode|footage)\b|\bfull[\s-]?length\b|\b(don.?t|do not|without) (cut|shorten|trim)|\bkeep (it all|all of it|everything|it long)\b|\b(kogu|terve|tervet) (video|klip|pikkus|salvestus)|täispik|(^|\s)ära (lõika|lühenda|kärbi)/i.test(text)
   && !/\b(from|of|out of|through) (the |my |this )?(full|whole|entire|complete)\b/i.test(text) && (!/\bshorts?\b|lühivideo/i.test(text) || /\b(keep|full[\s-]?length|don.?t|do not|kogu pikkus\w*)\b/i.test(text));
 export const wantsSearch = text => /\b(find|search|look for|suggest|pick)\b[^.]*\b(short|moment|part|clip|idea|highlight|one)s?\b|\bnew (shorts|moments|ideas)\b|(^|\s)(leia|otsi|paku|soovita)\s[^.]*(lühivideo|hetk|hetki|koht|kohti|lõik|klip|mõtte)/i.test(text);
 export const wantsList = text => wantsSearch(text) || /\b(another|other|more|next|different|second)\s+(\w+\s+)?(shorts?|moments?)\b|\b(show|list)\b[^.]*\b(shorts|moments)\b|\ball (of )?(them|the shorts|five|5)\b|(^|\s)(teine|teist|järgmi\w*|muu|muud|veel|näita|kõik)\s+([\p{L}]+\s+)?(lühivideo|hetk|hetki)/iu.test(text);
+
+// ---- a clip shorter than this is the user's own take: all of it stays in, pauses too, until they ask for a cut
+export const KEEP_WHOLE = 120;
+export const isTake = m => m?.type === 'video' && m.duration > 0 && m.duration < KEEP_WHOLE;
+const L = '[\\p{L}]*', NOT_FOOTAGE = `(?:graphic|text|title|caption|subtitle|anim|motion|transition|zoom|music|beat|logo|graafik|tekst|pealkir|subtiit|animats|üleminek|muusik)`;
+// "don't cut", "no jump cuts", "ära hakka lõikama", "ilma lõigeteta": taken out before the text is read for a cut that is asked for
+const NO_CUT = new RegExp([
+  `(?<![\\p{L}])(?:don.?t|do not|(?<!did )not|never|no|without(?: any)?|zero|avoid)\\s+(?:[\\p{L}]+\\s+){0,2}?(?:cut|trim|short(?:en|er)|tight|crop out|remov(?:e|ing) (?:any|a) )${L}`,
+  `(?<![\\p{L}])ära(?:ge)?\\s+(?:[\\p{L}]+\\s+){0,3}?(?:lõi[kg]|kärbi|kärpi|lühenda|lühemaks|eemalda|jäta (?:midagi|mitte midagi) välja)${L}`,
+  `(?<![\\p{L}])ilma\\s+(?:[\\p{L}]+\\s+)?(?:lõi[kg]|cut|kärpi|lühenda)${L}`, `(?<![\\p{L}])(?:lõigeteta|lõikamata|kärpimata|lühendamata|mitte\\s+(?:lõi[kg]|kärpi|lühenda)${L})`,
+].join('|'), 'giu');
+const CUT = new RegExp([
+  `(?<![\\p{L}])(?:cut(?!e)|trim|shorten|tighten|condens)${L}`, `(?<!${NOT_FOOTAGE}[\\p{L}]*\\s+(?:[\\p{L}]+\\s+)?)(?<![\\p{L}])(?:shorter|tighter)(?![\\p{L}]|\\s+${NOT_FOOTAGE})`, `(?<![\\p{L}])jump.?cuts?(?![\\p{L}])`, `(?<!${NOT_FOOTAGE}[\\p{L}]*\\s+(?:[\\p{L}]+\\s+)?)(?<![\\p{L}])(?:faster|quicker|snappier|punchier)(?![\\p{L}]|\\s+${NOT_FOOTAGE})`,
+  `(?<![\\p{L}])(?:too (?:long|slow)|drags|fast.?paced|(?:better|faster|quicker) pac|(?:up|pick up) the pace)`,
+  `(?<![\\p{L}])(?:remove|delete|take out|drop|skip|leave out|get rid of|lose|without|clean up|clean out)(?![\\p{L}])[^.!?\\n]{0,40}?(?<![\\p{L}])(?:parts?|bits?|sections?|sentences?|lines?|pauses?|silences?|gaps?|fillers?|u[mh]+s?|mistakes?|retakes?|repeats?|repetitions?|stumbles?|beginning|start|end|ending|dead air|breaths?|seconds?|(?:where|when) (?:i|we|he|she|they))(?![\\p{L}])`,
+  `(?<![\\p{L}])clean (?:it|this|(?:the|my) (?:video|clip|take|footage|talk|speech)) up|clean up (?:the |my )?(?:video|clip|take|footage|talk|speech)`,
+  `(?<![\\p{L}])(?:only|just)(?![\\p{L}])[^.!?\\n]{0,30}?(?<![\\p{L}])(?:parts?|bits?|sections?|moments?|sentences?|where|about|best|first|last)(?![\\p{L}])`,
+  `(?<![\\p{L}])(?:highlights|highlight reel|teaser|trailer|montage|(?:best|key|strongest|funniest) (?:parts?|bits?|moments?|lines?|of (?:it|this))|summari[sz]e (?:it|this|the))(?![\\p{L}])`,
+  `(?<![\\p{L}])(?:start|begin|open)s? (?:at|from|when|where|with the (?:part|line|sentence|moment)|with (?:where|when|["“]))`, `(?<![\\p{L}])(?:end|stop|finish)s? (?:it )?(?:at|when|after|where)(?![\\p{L}])`,
+  `(?<![\\p{L}])(?:re-?order|re-?arrange|(?:different|another) order)`, `(?<![\\p{L}])(?:put|move|bring)(?![\\p{L}])[^.!?\\n]{0,30}?(?:part|line|sentence|moment|bit|hook)[^.!?\\n]{0,20}?(?:first|start|beginning|front|end)(?![\\p{L}])`,
+  `(?<![\\p{L}])(?:\\d+|two|three|four|five|several|some) (?:shorts|clips|parts|videos)(?![\\p{L}])|(?<![\\p{L}])shorts (?:out of|from)(?![\\p{L}])`,
+  `(?<![\\p{L}])(?:välja|ära|maha|lahti|kokku)?(?:lõik[aei]|lõiga|lõiget|kärbi|kärpi|lühenda|tihenda)${L}`, `(?<!${NOT_FOOTAGE}[\\p{L}]*\\s+(?:[\\p{L}]+\\s+)?)(?<![\\p{L}])lühem${L}(?![\\p{L}]|\\s+${NOT_FOOTAGE})`, `(?<!${NOT_FOOTAGE}[\\p{L}]*\\s+(?:[\\p{L}]+\\s+)?)(?<![\\p{L}])(?:kiirem(?:a|aks|ini)?|tempokam${L}|rohkem tempot)(?![\\p{L}]|\\s+${NOT_FOOTAGE})`,
+  `(?<![\\p{L}])(?:liiga (?:pikk|aeglane|veniv)|veni[bv])`, `(?<![\\p{L}])jät(?:a|ke)(?![\\p{L}])(?![^.!?\\n]{0,40}${NOT_FOOTAGE})[^.!?\\n]{0,50}?välja`,
+  `(?<![\\p{L}])(?:eemalda|kustuta|võta|viska|ilma)(?:ge)?(?![\\p{L}])[^.!?\\n]{0,40}?(?<![\\p{L}])(?:paus|vaiku|osa(?:d|de|deta|ta)?(?![\\p{L}])|lõi[gk]|koh[at]|laus|algus|lõpp|lõpu|kordus|korduse|apsak|vääratus|täitesõna|mõttepaus|sekundi)`, `(?<![\\p{L}])(?:paus(?:e|i)deta|pausid (?:välja|ära|maha))`,
+  `(?<![\\p{L}])(?:parima[dt]?|parimatest|olulisema[dt]?|tähtsama[dt]?)\\s+(?:hetk|koh|osa|lõi[gk]|pala)`, `(?<![\\p{L}])(?:tipphet|treiler|tiiser)`,
+  `(?<![\\p{L}])(?:ainult|vaid|üksnes)(?![\\p{L}])[^.!?\\n]{0,30}?(?<![\\p{L}])(?:osa|koh[at]|lõi[gk]|hetk|het[ki]|laus|algus|lõpp|lõpu|parim|esime|viima)`,
+  `(?<![\\p{L}])(?:alusta|alga|lõpeta)${L}(?![\\p{L}])[^.!?\\n]{0,25}?(?:koha|lause|sekundi|seal|hetke)`, `(?<![\\p{L}])(?:teise järjekor|järjekorda|järjesta)`,
+].join('|'), 'iu');
+// the length of the video they ask for, in words too ("under a minute", "pool minutit"). "Show it at 10 seconds" is no length.
+function lengthIn(text) {
+  const t = String(text), n = wantedSeconds(t);
+  if (n != null && !/(?<![\p{L}])(?:at|after|every|until|till|from|between|for the (?:first|last)|pärast|iga|alates|kuni)\s+(?:the\s+)?\d+(?:[.,]\d+)?[\s-]*(?:s|sec|min)/iu.test(t.replace(/(?<![\p{L}])kuni\s+\d+[\s-]*(?:sekundi|minuti)(?:ni|line|lise|t)?(?![\p{L}])/giu, x => x.slice(4))) && !/\d\s*(?:sekundil|minutil|sekundist|minutist)(?![\p{L}])/iu.test(t)) return n;
+  if (/(?<![\p{L}])(?:half a minute|half.?minute|pool(?:e)? minuti)/iu.test(t)) return 30;
+  if (/(?<![\p{L}])(?:a|one) minute and a half|(?<![\p{L}])poolteist minutit/iu.test(t)) return 90;
+  if (/(?<![\p{L}])(?:(?:under|below|less than|at most|max(?:imum)?|within|in) (?:a|one) minute|(?:a|one)[\s-]minute[\s-](?:long |short |vertical )?(?:video|short|clip|version|edit|reel)|minutiline|minutilise|(?:alla|kuni|alla ühe|kuni ühe|ühe) minuti(?:ni|line|lise)?)(?![\p{L}])/iu.test(t)) return 60;
+  return null;
+}
+// Do they ask for a cut into a clip of `secs` seconds? A plain "make a short" or "edit this" is no such thing.
+export function asksCut(text, secs = KEEP_WHOLE) {
+  const t = String(text || ''), rest = t.replace(NO_CUT, ' '), n = lengthIn(t);
+  return n != null && n < secs * 0.92 || CUT.test(rest);
+}
+// …or say that nothing may be cut? ("ära lõika", "keep the full video")
+export const forbidsCut = (text, secs = KEEP_WHOLE) => (new RegExp(NO_CUT.source, 'iu').test(String(text || '')) || wantsWhole(String(text || ''))) && !asksCut(text, secs);
+// A later message that has to do with what is kept of the footage, loosely read: then the editor's new cut may be shorter.
+export const aboutCut = (text, secs = KEEP_WHOLE) => asksCut(text, secs) || !forbidsCut(text, secs) && (wantsOwnCut(text) || /(?<![\p{L}])(?:sentence|section|part|bit|order|footage|laus|lõi[gk]|osa|järjekor|videolõi)/iu.test(text));
+export const aboutPauses = text => /(?<![\p{L}])(?:paus|silen|gap|dead air|breath|tight|fast|quick|snapp|punch|pace|pacing|filler|u[mh]+s?(?![\p{L}])|short|clean|vaiku|tempo|kiire|lühe|tihenda|veni)/iu.test(String(text || '').replace(NO_CUT, ' '));
 
 // Which of the offered shorts a message means. placed: a short is already being edited, so only a plain choice counts
 // ("make short 2"), not a change that happens to hold a number ("scene 2 is too long").

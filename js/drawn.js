@@ -303,10 +303,12 @@ export function drawCodeGraphic(ctx, W, H, g, lt, d, T, o = {}) {
   const q = g.draw, now = lt + (o.from || 0), r = o.playing ? warm(q, now, Math.min(1.6, d - lt)) : reelOf(q), i = slot(q, now), under = o.under; r.at = i; const fr = near(r, i, o.playing ? 12 : 1e9);
   o.hit?.(0, 0, W, H); if (!fr) return {};
   const S = put(0, W, H, fr, q, under), wide = W > H, ease = x => (x < 0.5 ? 4 * x ** 3 : 1 - (-2 * x + 2) ** 3 / 2), PUSH = 0.5;
-  // Parts are meant to meet on the plain footage. Where they do not, one pushes the other out of the frame.
+  // Parts are meant to meet on the plain footage. Where they do not, what is drawn fades when the footage fills the frame on
+  // both sides, so the speaker stays put; otherwise one pushes the other out of the frame.
   const push = (out, into, e) => { const at = (v, c) => (wide ? ctx.drawImage(c, Math.round(v * W), 0, W, H) : ctx.drawImage(c, 0, Math.round(v * H), W, H)); at(-e, out); at(1 - e, into); };
-  if (lt < PUSH && !o.from && !o.first && (q.soft & 1 || o.prev?.draw.soft & 2)) { const b = o.prev, f = b && near(reelOf(b.draw), slot(b.draw, b.at), 6), out = f ? put(1, W, H, f, b.draw, under) : under; if (out) push(out, S, ease(lt / PUSH)); else ctx.drawImage(S, 0, 0); }
-  else if (d - lt < PUSH && q.soft & 2 && under && !o.next && !o.goesOn && !o.last) push(S, under, ease(1 - (d - lt) / PUSH));
+  const meetAt = (out, into, e, still) => { if (!still) return push(out, into, e); ctx.save(); ctx.drawImage(out, 0, 0, W, H); ctx.globalAlpha *= e; ctx.drawImage(into, 0, 0, W, H); ctx.restore(); };
+  if (lt < PUSH && !o.from && !o.first && (q.soft & 1 || o.prev?.draw.soft & 2)) { const b = o.prev, f = b && near(reelOf(b.draw), slot(b.draw, b.at), 6), out = f ? put(1, W, H, f, b.draw, under) : under; if (out) meetAt(out, S, ease(lt / PUSH), inPlace(fr, q) && (!f || inPlace(f, b.draw))); else ctx.drawImage(S, 0, 0); }
+  else if (d - lt < PUSH && q.soft & 2 && under && !o.next && !o.goesOn && !o.last) meetAt(S, under, ease(1 - (d - lt) / PUSH), inPlace(fr, q));
   else ctx.drawImage(S, 0, 0);
   if (!o.capsOn) return {}; let ground = null; for (const [at, col] of q.strip || []) if (drawnAt(q, now) >= at - 1e-3) ground = col; const s = Math.min(W / q.w, H / q.h);
   return { capY: ((H - q.h * s) / 2 + stripOf(q).mid * s) / H, ...(ground ? { ground, on: ground } : {}) };
@@ -321,7 +323,7 @@ export function normalizeCode(d) {
   const pairs = (list, k, m) => (Array.isArray(list) ? list : []).filter(x => Array.isArray(x) && x.slice(0, k).every(v => typeof v === 'number' && isFinite(v))).slice(0, m);
   const out = { type: 'code', code: d.code, w: Math.round(n(d.w, 1080, 200, 4000)), h: Math.round(n(d.h, 1920, 200, 4000)), secs: n(d.secs, 10, 0.2, 180), words: (Array.isArray(d.words) ? d.words : []).filter(x => Array.isArray(x) && isFinite(x[1])).slice(0, 900).map(x => [str(x[0], 60), +x[1], isFinite(x[2]) ? +x[2] : +x[1] + 0.3]) };
   if (d.say && typeof d.say === 'object') { const say = Object.entries(d.say).filter(([k, v]) => typeof v === 'string').slice(0, 60).map(([k, v]) => [str(k, 200), str(v, 200)]); if (say.length) out.say = Object.fromEntries(say); }
-  const warp = pairs(d.warp, 2, 80); if (warp.length) out.warp = warp.map(x => [x[0], x[1], n(x[2], 1, 0.1, 10)]);
+  const warp = pairs(d.warp, 2, 80); if (warp.length) out.warp = warp.map(x => [x[0], x[1], n(x[2], 1, 0, 10)]); // speed 0: it stands still
   const strip = pairs(d.strip, 1, 200).filter(x => /^#[0-9a-f]{6}$/i.test(x[1])); if (strip.length) out.strip = strip.map(x => [x[0], x[1]]);
   for (const k of ['by', 'idea']) if (d[k]) out[k] = str(d[k], k === 'by' ? 60 : 400); for (const k of ['part', 'of']) if (isFinite(d[k])) out[k] = n(+d[k], 1, 1, 60); if ([1, 2, 3].includes(d.soft)) out.soft = d.soft;
   const texts = (Array.isArray(d.texts) ? d.texts : []).filter(x => Array.isArray(x) && x[0] && isFinite(x[1])).slice(0, 40).map(x => [str(x[0], 200), +x[1]]); if (texts.length) out.texts = texts;
@@ -332,6 +334,7 @@ export function normalizeCode(d) {
 const WRITE = [DO.indexOf('fillText'), DO.indexOf('strokeText')], FILM = DO.indexOf('film');
 export function textsIn(f) { const out = []; for (let i = 0; i < f.n.length; i += 2 + f.n[i + 1]) if (WRITE.includes(f.n[i])) { const s = f.s[f.n[i + 2]]; if (/[\p{L}\p{N}]/u.test(s || '')) out.push(s); } return out; }
 // Where a picture puts the footage (as asked, before anything turns or moves it), and how many strokes it takes
+export const inPlace = (f, q) => { const { film } = filmIn(f); return film.some(b => b.a > 0.95 && b.blur < 1 && b.zoom < 1.03 && Math.abs(b.x) < q.w * 0.015 && Math.abs(b.y) < q.h * 0.015 && Math.abs(b.w - q.w) < q.w * 0.03 && Math.abs(b.h - q.h) < q.h * 0.03); }; // the footage fills the frame, as it does without a drawing
 export function filmIn(f) { const out = []; let strokes = 0; for (let i = 0; i < f.n.length; i += 2 + f.n[i + 1]) { strokes++; if (f.n[i] === FILM) { const a = f.n.subarray(i + 2, i + 14); out.push({ x: a[0], y: a[1], w: a[2], h: a[3], zoom: Math.max(1, a[5] || 1), cx: a[6], cy: a[7], blur: a[9], a: a[11] }); } } return { film: out, strokes }; }
 // The words of a drawing that can be changed by hand → [[as the code writes it, as it is shown], …]
 export const drawnWords = q => [...new Set([...(q?.texts || []).map(([t]) => t), ...Object.keys(q?.say || {})])].map(t => [t, q.say?.[t] ?? t]);

@@ -735,8 +735,9 @@ export class Engine {
     if (this._board && modeOf(c)) return drawBoardGraphic(ctx, W, H, g, lt, c.duration, this._board.T, this._board, { media, hit: (x, y, w, h) => hit('title', c, x, y, w, h, String(g.headline || g.quote || g.stat || g.name || '').replace(/\*/g, '')) });
     const place = q => (q.graphic.draw?.type === 'scene' ? q.graphic.draw.place + (q.graphic.draw.low ? ' low' : '') : q.atEnd || q.graphic.kind === 'endcard' || q.graphic.kind === 'cta' ? 'end' : (q.graphic.layout || (q.graphic.kind === 'infographic' ? 'split' : 'full')) === 'full' ? 'full' : 'beside');
     const near = p.clips.filter(x => x !== c && x.type === 'graphic' && !x.disabled && x.graphic && x.graphic.kind !== 'lower' && x.trackId === c.trackId), here = g.kind !== 'lower' && place(c) !== 'end'; // the ones right before and after it
+    const prior = here ? near.find(x => Math.abs(end(x) - c.start) < 0.12 && place(x) === place(c)) : null;
     const r = drawGraphic(ctx, W, H, g, lt, c.duration, themeFor(p, st), {
-      under, media, ...(isDrawn(c) ? this.besides(c) : {}), after: here && near.some(x => Math.abs(end(x) - c.start) < 0.12 && place(x) === place(c)), before: here && near.some(x => Math.abs(x.start - end(c)) < 0.12 && (place(x) === place(c) || place(x) === 'end')) || (g.draw?.type === 'scene' && end(c) > timelineDuration(p) - 0.1), capsOn: p.settings.captions?.on,
+      under, media, prior: prior?.graphic, ...(isDrawn(c) ? this.besides(c) : {}), after: !!prior, before: here && near.some(x => Math.abs(x.start - end(c)) < 0.12 && (place(x) === place(c) || place(x) === 'end')) || (g.draw?.type === 'scene' && end(c) > timelineDuration(p) - 0.1), capsOn: p.settings.captions?.on,
       hit: (x, y, w, h) => hit('title', c, x, y, w, h, String(g.headline || g.quote || g.stat || g.name || '').replace(/\*/g, '')),
     });
     if (r && this._frame) Object.assign(this._frame.cap, r);

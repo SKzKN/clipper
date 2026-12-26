@@ -2,6 +2,7 @@
 import { langHTML } from './i18n.js';
 import { modal, toast, download, slug, esc, bus } from './util.js';
 import { aiSettings, zhortsModel, zhortsModels, setModel } from './ai.js';
+import { listTaste, forgetTaste } from './taste.js';
 import { EDITOR_MODELS, DEFAULT_EDITOR, PIPELINES, pipelineOf } from './config.js';
 import { LIBRARY } from './style-library.js';
 import { serverAIAvailable, creditsNow, fmtCredits } from './cloud.js';
@@ -57,11 +58,11 @@ export const I = {
   diamond: `<svg viewBox="0 0 10 10"><path d="M5 0l5 5-5 5-5-5z" fill="currentColor"/></svg>`,
 };
 
-const aboutModel = id => { const m = PIPELINES.find(x => x.id === id) || (EDITOR_MODELS.some(x => x.id === id) ? null : pipelineOf()); return m ? `${m.name}: ${m.about} About ${m.short} credits for a short.` : 'This model plans the edit; Zhorts Lite does the rest.'; };
+const aboutModel = id => { const m = PIPELINES.find(x => x.id === id) || (EDITOR_MODELS.some(x => x.id === id) ? null : pipelineOf()); return m ? `${m.name}: ${m.about} About ${m.per10} credits for every 10 seconds.` : 'This model plans the edit; Zhorts Lite does the rest.'; };
 // Said before Zhorts Max is switched on: it takes many times what the others do. yes / no: what happens after the answer
 function warnOfCost(m, yes, no) {
   const c = creditsNow(); let sure = false;
-  modal(`<h3>${m.name} uses a lot of credits</h3><p>An ordinary short takes about ${m.short} credits.</p><p>With Own style it takes about ${m.per10} credits for every 10 seconds, so a 30-second video takes about ${m.per10 * 3}.</p>${c ? `<p>You have ${fmtCredits(c.total)} credits left.</p>` : ''}
+  modal(`<h3>${m.name} uses a lot of credits</h3><p>It takes about ${m.per10} credits for every 10 seconds of video, so a 30-second video takes about ${m.per10 * 3}.</p>${c ? `<p>You have ${fmtCredits(c.total)} credits left.</p>` : ''}
     <div class="row" style="margin-top:14px"><div class="spacer"></div><button class="btn" data-close>Cancel</button><button class="btn primary" id="sure">Use ${m.name}</button></div>`, {
     width: 420,
     onMount(box, close) {
@@ -70,8 +71,8 @@ function warnOfCost(m, yes, no) {
     },
   });
 }
-// Own style switched on while a dear model is chosen
-export function warnOwn() { const m = zhortsModel(); if (serverAIAvailable() && m.paid) toast(`With ${m.name}, Own style takes about ${m.per10} credits for every 10 seconds.`, 'info', 6000); }
+// What Zhorts has learned about this person's taste (js/taste.js); every line can be taken out.
+const tasteHTML = () => { const l = listTaste(); return `<div class="field">Your taste<p class="tiny">${l.length ? 'Learned from the videos you export and from what you say you like. New videos lean this way.' : 'Nothing learned yet. Export a video, or say in the chat what you like, and new videos will lean that way.'}</p>${l.map(x => `<div class="taste-row"><span>${x.kind === 'look' ? 'Exported' : x.like ? 'Likes' : 'Avoids'}</span><b translate="no">${esc(x.kind === 'look' ? x.name : x.text)}</b><button type="button" class="tbtn" data-forget="${esc(x.id)}" title="Forget this" aria-label="Forget this">${I.x}</button></div>`).join('')}${l.length > 1 ? '<button type="button" class="btn sm" data-forget="">Forget all</button>' : ''}</div>`; };
 export function openSettings() {
   const s = aiSettings.get();
   modal(`
@@ -84,6 +85,7 @@ export function openSettings() {
     </div>
     <div class="row"><div class="field" style="flex:1;min-width:0">Template<select id="tp" style="width:100%;min-width:0"><option value="">Auto (the AI picks or designs one)</option><optgroup label="Style library">${LIBRARY.map(k => `<option value="${k.id}" ${k.id === s.template ? 'selected' : ''}>${k.name}</option>`).join('')}</optgroup></select></div></div>
     <p class="tiny"><span id="ed-about">${aboutModel(EDITOR_MODELS.some(m => !m.pipeline && m.id === s.editor) ? s.editor : zhortsModel().id)}</span> <span>Edits run on the Zhorts server and use your credits. The fields below are only for using your own Claude key instead.</span></p>` : ''}
+    <div id="taste">${tasteHTML()}</div>
     <p>Zhorts runs a built-in editing engine offline. Connect Claude for open-ended prompts and real, topic-specific scripts. Your key is stored only in this browser and sent straight to Anthropic.</p>
     <div class="field">Anthropic API key<input id="k" type="password" placeholder="sk-ant-…" value="${esc(s.key || '')}" autocomplete="off"></div>
     <div class="row">
@@ -101,6 +103,7 @@ export function openSettings() {
       m.querySelector('#save').onclick = () => { aiSettings.set({ ...s, key: m.querySelector('#k').value.trim(), model: m.querySelector('#m').value, effort: m.querySelector('#e').value, ...(m.querySelector('#ed') ? { editor: m.querySelector('#ed').value } : {}), ...(m.querySelector('#tp') ? { template: m.querySelector('#tp').value } : {}), ...(m.querySelector('#vi') ? { vision: m.querySelector('#vi').value === '1' } : {}), ...(m.querySelector('#qa') ? { qa: m.querySelector('#qa').value } : {}) }); bus.emit('model'); toast('Settings saved'); close(); };
       const ed = m.querySelector('#ed'); let had = ed?.value; const told = () => { had = ed.value; m.querySelector('#ed-about').textContent = aboutModel(had); };
       if (ed) ed.onchange = () => { const to = zhortsModels().find(x => x.id === ed.value); if (to?.paid) warnOfCost(to, told, () => { ed.value = had; }); else told(); };
+      const box = m.querySelector('#taste'); box.onclick = e => { const b = e.target.closest('[data-forget]'); if (!b) return; forgetTaste(b.dataset.forget ? [b.dataset.forget] : listTaste().map(x => x.id)); box.innerHTML = tasteHTML(); };
       const c = m.querySelector('#clr'); if (c) c.onclick = () => { aiSettings.set({ ...s, key: '' }); toast('Claude disconnected'); close(); };
     },
   });
@@ -119,10 +122,10 @@ export function dropdown(anchor, html, { align = 'right', onMount } = {}) {
   return d;
 }
 
-// Zhorts Lite, Pro or Max, and what a short takes with each. drawn: the next video is drawn from scratch, which takes more
-export function modelMenu(anchor, done, drawn = false) {
+// Zhorts Lite, Pro or Max, and what a video takes with each
+export function modelMenu(anchor, done) {
   const cur = zhortsModel().id, single = EDITOR_MODELS.find(m => !m.pipeline && m.id === aiSettings.get().editor);
-  dropdown(anchor, `<div class="lbl">Model</div>${zhortsModels().map(m => `<div class="it model-it${!single && m.id === cur ? ' on' : ''}" role="button" tabindex="0" data-model="${m.id}"><i aria-hidden="true">${!single && m.id === cur ? I.check : ''}</i><div>${m.name}<small>${m.about}</small><small>${drawn ? `Own style: about ${m.per10} credits for every 10 seconds` : `About ${m.short} credits for a short`}</small></div></div>`).join('')}`, {
+  dropdown(anchor, `<div class="lbl">Model</div>${zhortsModels().map(m => `<div class="it model-it${!single && m.id === cur ? ' on' : ''}" role="button" tabindex="0" data-model="${m.id}"><i aria-hidden="true">${!single && m.id === cur ? I.check : ''}</i><div>${m.name}<small>${m.about}</small><small>About ${m.per10} credits for every 10 seconds</small></div></div>`).join('')}`, {
     align: 'left',
     onMount(d, close) {
       const take = e => { const it = e.target.closest('[data-model]'); if (!it) return; const to = zhortsModels().find(m => m.id === it.dataset.model), use = () => { setModel(to.id); done?.(); }; close(); if (to.paid && (single || to.id !== cur)) warnOfCost(to, use, done); else use(); };

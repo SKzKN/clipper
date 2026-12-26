@@ -235,7 +235,7 @@ async function upload(p, uid, tries = 0) {
     : 'Couldn’t save to your account just now. Your changes are saved on this device.');
 }
 
-const BRANDS_FILE = 'brands.json';
+const BRANDS_FILE = 'brands.json', TASTE_FILE = 'taste.json';
 const mediaPath = (owner, id) => `${owner}/${id}`;
 // Logging in and saving: a connection that did not survive the sleep of a phone is cut, or everything after it would wait for ever.
 function cutOnWake(url, o = {}) {
@@ -279,26 +279,27 @@ function installHooks() {
     if (error) return syncError('delete', error, 'Couldn’t delete that project from your account, so it may come back. Try again in a moment.');
     if (mediaIds.length) await sb.storage.from('media').remove(mediaIds.map(m => mediaPath(uid, m)));
   };
-  // Brand looks are one small private file next to this person's clips.
-  cloudHooks.brandsFile = {
+  // Brand looks, and what this person likes, are small private files next to their clips.
+  const ownFile = (name, what) => ({
     async read() {
       const uid = user()?.id; if (!sb || !uid) throw new Error('Not signed in');
-      const { data: have, error: le } = await sb.storage.from('media').list(uid, { search: BRANDS_FILE, limit: 10 });
+      const { data: have, error: le } = await sb.storage.from('media').list(uid, { search: name, limit: 10 });
       if (le) throw le; // not the same as "no file yet": never overwrite what could not be read
-      if (!have?.some(o => o.name === BRANDS_FILE)) return null;
+      if (!have?.some(o => o.name === name)) return null;
       // a plain download can be an older copy from the storage cache; a link made just now never is
-      const { data, error } = await sb.storage.from('media').createSignedUrl(mediaPath(uid, BRANDS_FILE), 60);
+      const { data, error } = await sb.storage.from('media').createSignedUrl(mediaPath(uid, name), 60);
       if (error) throw error;
       const r = await fetch(`${data.signedUrl}&t=${Date.now()}`, { cache: 'no-store' });
-      if (!r.ok) throw new Error(`Brand looks could not be read (${r.status})`);
+      if (!r.ok) throw new Error(`${what} could not be read (${r.status})`);
       return r.json();
     },
     async write(file) {
       const uid = user()?.id; if (!sb || !uid) throw new Error('Not signed in');
-      const { error } = await sb.storage.from('media').upload(mediaPath(uid, BRANDS_FILE), new Blob([JSON.stringify(file)], { type: 'application/json' }), { upsert: true, contentType: 'application/json', cacheControl: '0' });
+      const { error } = await sb.storage.from('media').upload(mediaPath(uid, name), new Blob([JSON.stringify(file)], { type: 'application/json' }), { upsert: true, contentType: 'application/json', cacheControl: '0' });
       if (error) throw error;
     },
-  };
+  });
+  cloudHooks.brandsFile = ownFile(BRANDS_FILE, 'Brand looks'); cloudHooks.tasteFile = ownFile(TASTE_FILE, 'Taste');
   cloudHooks.fetchMedia = async (p, m, onLoaded) => {
     const uid = user()?.id; if (!sb || !uid) return null;
     return downloadMedia(mediaPath(p.owner || uid, m.id), uid, onLoaded);

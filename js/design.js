@@ -5,7 +5,7 @@
 // The AI only proposes. What makes it safe is here: every value is clamped, text is sized to fit its box, boxes are moved
 // off the captions, the logo and each other, and text colours are checked against the pixels really behind them.
 import { clamp, easeOut, easeInOut, lerp, bus } from './util.js';
-import { FONTS, contrast, mix, hexOf, readable, rr, cover, content, scaleToFit, paper } from './graphics.js';
+import { FONTS, contrast, mix, hexOf, readable, rr, cover, content, scaleToFit, paper, stripFor } from './graphics.js';
 
 export const PAGES = ['hook', 'point', 'list', 'stat', 'quote', 'photo', 'end'];
 const SHAPES = ['rect', 'circle', 'ring', 'line', 'triangle', 'polygon', 'arc', 'stripes', 'grid', 'dots', 'wave', 'text', 'frame', 'noise'];
@@ -492,7 +492,7 @@ export function drawDesignGraphic(ctx, W, H, g, lt, d, T, o) {
     if (D.panel.border) { ctx.strokeStyle = col(D.panel.color, T); ctx.lineWidth = D.panel.border / 100 * W; rr(ctx, P.x, y, P.w, h, r); ctx.stroke(); }
     if (D.panel.side !== 'none') { ctx.save(); rr(ctx, P.x, y, P.w, h, r); ctx.clip(); ctx.fillStyle = T.accent; const q = 14 * u; D.panel.side === 'left' ? ctx.fillRect(P.x, y, q, h) : ctx.fillRect(P.x, D.panel.side === 'top' ? y : y + h - q, P.w, q); ctx.restore(); }
     const n = Math.max(1, g.points?.length || g.data?.length || 1), st = clamp((d - 1.4) / (n + 2), 0.2, 0.9);
-    content(ctx, g, { ...box, y: y + pad }, TT, u, s, i => clamp((lt - 0.2 - (i <= 2 ? i * 0.12 : i >= 9 ? 0.5 + n * st * 0.6 : 0.36 + (i - 2) * st)) / 0.35, 0, 1), true);
+    content(ctx, g, { ...box, y: y + pad }, TT, u, s, i => clamp((lt - 0.2 - (i <= 2 ? i * 0.12 : i >= 9 ? 0.5 + n * st * 0.6 : !g.kicker && !g.headline ? (i - 3) * st : 0.36 + (i - 2) * st)) / 0.35, 0, 1), true);
     o.hit?.(P.x, y, P.w, h); ctx.restore(); if (up != null && kc > 0.3) pageState.over = 'split'; return above ? {} : tall ? { capY: up } : { capX: 0.27, capW: 0.46 };
   }
   if (layout === 'split') {
@@ -506,7 +506,7 @@ export function drawDesignGraphic(ctx, W, H, g, lt, d, T, o) {
     const R = tall ? { x: 0, y: H * 0.42, w: W, h: H * 0.58 } : { x: W * 0.36, y: 0, w: W * 0.64, h: H };
     ctx.translate(tall ? 0 : (1 - k) * R.w, tall ? (1 - k) * R.h : 0);
     const sp = tall ? { x: 0, y: -(1 - k) * R.h, w: W, h: H * 0.42 + (1 - k) * R.h } : { x: -(1 - k) * R.w, y: 0, w: W * 0.36 + (1 - k) * R.w, h: H };
-    cover(ctx, speaker(o.under, D, W, H), sp.x, sp.y, sp.w, sp.h, 0.4); let top = 1e9; drawDesignPage(ctx, R, g, lt - 0.15, d, T, { ...o, part: true, hit: (x, y, w, h, n) => { top = Math.min(top, y); o.hit?.(x, y, w, h, n); } });
+    const film = speaker(o.under, D, W, H), [fx, fy] = stripFor(g, film, lt, tall, o.prior); cover(ctx, film, sp.x, sp.y, sp.w, sp.h, tall ? fy : 0.4, undefined, fx); let top = 1e9; drawDesignPage(ctx, R, g, lt - 0.15, d, T, { ...o, part: true, hit: (x, y, w, h, n) => { top = Math.min(top, y); o.hit?.(x, y, w, h, n); } });
     ctx.restore(); if (k > 0.3) pageState.over = 'split';
     if (!tall) return { capX: 0.18, capW: 0.32 };
     // spoken words go just under the strip, off the mouth, when the page leaves that line free and they can be read there

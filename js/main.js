@@ -3,6 +3,7 @@ import { S, openProjects, loadProject, hydrateMedia, flushProject, saveBeforeLea
 import { engine } from './engine.js';
 import { mountLanding, mountTemplates, mountYouTube } from './landing.js';
 import { syncBrands } from './brand-ui.js';
+import { syncTaste } from './taste.js';
 import { mountCreators, mountEditors, mountPricing, isLoggedIn } from './marketing.js';
 import { mountGallery } from './gallery.js';
 import { mountLegal } from './legal.js';
@@ -138,11 +139,11 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveB
 onAuthChange(u => {
   const h = location.hash.replace(/^#/, '') || '/';
   if (!u && S.project) S.project = null;
-  if (u) syncBrands();
+  if (u) { syncBrands(); syncTaste(); }
   if (/^\/(p|studio)\//.test(h) && u) return; // keep editing undisturbed
   route();
 });
-Promise.all([langReady, openProjects().then(initCloud)]).finally(() => { route(); syncBrands(); });
+Promise.all([langReady, openProjects().then(initCloud)]).finally(() => { route(); syncBrands(); syncTaste(); });
 // The texts change by themselves (js/i18n.js); a page with pictures drawn in the old language is put up again, unless something was started on it.
 bus.on('lang', () => {
   if (/^#\/(p|studio|login|import|claim)\b/.test(location.hash)) return;

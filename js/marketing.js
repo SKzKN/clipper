@@ -5,6 +5,7 @@ import { Live, DONE, LOUD, THREE, calm, takeVideo } from './take.js';
 import { newProject, saveProjectNow, importFile, ASPECTS, STYLES, useBrand } from './store.js';
 import { brandPillHTML, bindBrandPill, pickedBrand } from './brand-ui.js';
 import { I, dropdown } from './ui.js';
+import { chosenLook } from './ai.js';
 import { cloudEnabled, user, signOut, creditsNow, refreshCredits, fmtCredits, billingEnabled, billing } from './cloud.js';
 import { PIPELINES } from './config.js';
 import { tr, lang, langHTML, dayOf } from './i18n.js';
@@ -126,7 +127,7 @@ const rowsHTML = items => `<div class="z-rows">${items.map(([h, p, x = '']) => `
 async function startProject({ name, prompt, files = [], aspect = '9:16', style = '', source = null }) {
   const p = newProject(name || tr('Untitled short'));
   p.settings.aspect = aspect; if (style) p.settings.style = style;
-  useBrand(p, pickedBrand(), style);
+  useBrand(p, pickedBrand(), style); p.own = { on: !style && !chosenLook(p) };
   if (source) p.source = source;
   const ids = [];
   for (const f of files) { try { ids.push((await importFile(p, f)).id); } catch (e) { toast(e.message, 'error'); } }
@@ -466,7 +467,7 @@ export function mountPricing(root) {
 
     <section class="z-wrap z-sec"><h2>Every plan includes</h2><ul class="z-inc">${INCLUDED.map(f => `<li>${IC.check}<span>${f}</span></li>`).join('')}</ul></section>
     ${faqHTML('Billing questions', [
-      ['What are AI credits?', 'Every time the AI edits your video it uses a few credits, depending on how much it reads and writes. With Zhorts Lite, a typical edit costs 3–9 credits and a whole new Short about 15. Zhorts Pro and Zhorts Max use stronger AI for the design, so they take more. Zhorts Max comes with the paid plans. You can see the cost under each reply. The built-in editor (no AI) is always free.'],
+      ['What are AI credits?', 'Every time the AI edits your video it uses a few credits, depending on how much it reads and writes. A video where someone talks is drawn from scratch, so a longer one takes more. With Zhorts Lite, a new Short of 40 seconds takes about 40 credits and a small change 3–9. Zhorts Pro and Zhorts Max use stronger AI for the design, so they take more. Zhorts Max comes with the paid plans. You can see the cost under each reply. The built-in editor (no AI) is always free.'],
       ['What happens when I run out of credits?', 'Editing keeps working with the built-in engine, and you can still change anything by hand in Studio. Your monthly credits refill on the 1st.'],
       [WHEN, 'Paid plans aren’t open yet. Everyone is on Free for now. We’ll show the prices here when they open.'],
       ['Can I use my own Claude API key?', 'Yes. Add it under Settings in the editor. Your key is stored only in your browser and sent straight to Anthropic.'],
@@ -511,7 +512,7 @@ export function mountPricing(root) {
   const count = () => {
     const n = +many.value, m = PIPELINES[model], c = n * m.short, plan = PLANS.find(p => c <= p.credits && !(m.paid && p.key === 'free')), num = new Intl.NumberFormat(lang() === 'en' ? 'en-US' : lang()).format(c);
     many.style.setProperty('--v', (n - 1) / 119 * 100 + '%'); $('#much', root).textContent = n;
-    says.firstElementChild.textContent = n > 1 ? `${n} Shorts with ${m.name} take about ${num} credits.` : `One Short with ${m.name} takes about ${num} credits.`;
+    says.firstElementChild.textContent = n > 1 ? `${n} Shorts of 40 seconds with ${m.name} take about ${num} credits.` : `One Short of 40 seconds with ${m.name} takes about ${num} credits.`;
     says.lastElementChild.textContent = plan.key === 'team' ? 'That is more than one plan holds in a month.' : plan.key === 'free' ? 'Free covers it.' : `${plan.name} covers it.`;
     if (plan.key !== fits) { fits = plan.key; root.querySelectorAll('[data-key]').forEach(a => a.classList.toggle('fits', a.dataset.key === fits)); }
   };

@@ -53,3 +53,20 @@ export function faceBox(frames, hint) {
   if (w * h < hw * hh * 0.8) { x0 = Math.min(x0, hx); y0 = Math.min(y0, hy); x1 = Math.max(x1, hx + hw); y1 = Math.max(y1, hy + hh); } // half a face in the light: keep the AI's box as well
   return box(x0, y0, x1, y1);
 }
+
+// One frame nobody has looked at → the box of the face in it, hair included, or null. It is looked for in several places,
+// and the box that most of them lead to is the face. A wall or a wooden table can have the colour of skin, but it is even:
+// a face has eyes, a mouth and shadows.
+export function findFace(canvas) {
+  const tall = canvas.height > canvas.width, places = tall ? [[24, 14, 52, 40], [10, 14, 46, 38], [44, 14, 46, 38], [30, 8, 40, 28]] : [[38, 12, 24, 50], [50, 12, 24, 50], [26, 12, 24, 50], [62, 12, 24, 50], [14, 12, 24, 50], [44, 8, 14, 30]];
+  const W = 80, H = Math.max(20, Math.round(W * canvas.height / canvas.width)), s = document.createElement('canvas'); s.width = W; s.height = H; const g = s.getContext('2d', { willReadFrequently: true }); g.drawImage(canvas, 0, 0, W, H);
+  let d; try { d = g.getImageData(0, 0, W, H).data; } catch { return null; }
+  const relief = ([x, y, w, h]) => { let n = 0, a = 0, q = 0; for (let j = Math.floor((y + h * 0.2) / 100 * H); j < (y + h * 0.8) / 100 * H && j < H; j++) for (let i = Math.floor((x + w * 0.2) / 100 * W); i < (x + w * 0.8) / 100 * W && i < W; i++) { const k = (j * W + i) * 4, v = 0.3 * d[k] + 0.59 * d[k + 1] + 0.11 * d[k + 2]; n++; a += v; q += v * v; } return n ? Math.sqrt(Math.max(0, q / n - (a / n) ** 2)) : 0; };
+  const got = []; for (const at of places) {
+    const b = skinIn(canvas, at); if (!b) continue; const [x, y, w, h] = b, long = h * canvas.height / (w * canvas.width), big = w * h / 1e4;
+    if (long > 0.85 && long < 2.4 && big > 0.012 && big < 0.4 && y < 45 && y + h > 20) got.push(b);
+  }
+  const near = (a, b) => Math.abs(a[0] + a[2] / 2 - b[0] - b[2] / 2) < Math.max(a[2], b[2]) * 0.35 && Math.abs(a[1] + a[3] / 2 - b[1] - b[3] / 2) < Math.max(a[3], b[3]) * 0.35, votes = b => got.filter(c => near(b, c)).length;
+  const worth = b => votes(b) * Math.min(1, relief(b) / 22) * (b[3] > 75 ? 0.75 : 1), best = got.reduce((m, b) => (m && worth(m) >= worth(b) ? m : b), null); if (!best) return null;
+  const [x, y, w, h] = best, a = Math.max(0, x - w * 0.1), t = Math.max(0, y - h * 0.15); return [a, t, Math.min(100, x + w * 1.1) - a, Math.min(100, y + h) - t];
+}
