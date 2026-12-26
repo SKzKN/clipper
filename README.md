@@ -100,10 +100,10 @@ Before deleting a subscriber's account, cancel their subscription in Stripe.
 The AI keeps a speaker's footage on screen and layers motion graphics over it instead of replacing it with slides
 (`js/graphics.js`, op `graphics`): footage pages (window + one serif take + mono source/date label), statements,
 key points, cards, big numbers, bar charts, quotes, article cards, chapter cards, lower thirds and CTA end cards,
-as a full page, a split with the speaker, or a card over the speaker. The **Brief** style is the pioneerlands.org
+as a full page, a split with the speaker, or a card over the speaker. The **Brief** style is an editorial
 paper look (dotted paper #FBFAF6, ink #161614, red #C9281D, Source Serif 4 + IBM Plex) with white-on-black
 "Ink block" captions and no music bed. The playbook in `js/ai.js` (`PLAYBOOK`) holds the cutting, pacing,
-accuracy and look rules learned from earlier Pioneerlands and client edits; `fix_caption` fixes misheard names and
+accuracy and look rules learned from earlier client edits; `fix_caption` fixes misheard names and
 `brand` sets a creator's accent colour. The server passes any well-formed op name through, so new ops need no redeploy.
 
 ### A style per client
@@ -111,7 +111,7 @@ The first time a client brings a video, the AI designs a house style for them (o
 body and label font (from the list in `js/graphics.js` `FONTS`), corners, paper texture, caption shape and an optional
 progress bar with an icon. It works from the client's name/brand in the transcript, the colours sampled from their
 footage or an attached logo, and their niche. Styles are saved per account (`listKits` in `js/store.js`) and reused for
-that client's next videos (`use_style`); Pioneerlands' own look is the built-in "brief" style.
+that client's next videos (`use_style`). The built-in "brief" style belongs to no client: it is used when someone asks for it.
 
 ### Transcription
 

@@ -16,7 +16,7 @@ export const ASPECTS = {
 };
 
 export const STYLES = {
-  // Editorial "paper" look: pioneerlands.org paper, ink, one red accent, Source Serif + IBM Plex. Graphics sit with the speaker.
+  // Editorial "paper" look: dotted paper, ink, one red accent, Source Serif + IBM Plex. Graphics sit with the speaker.
   brief: {
     name: 'Brief', font: '"Source Serif 4", Georgia, serif', weight: 800, upper: false,
     palettes: [['#FBFAF6', '#F3F0E9', '#C9281D']],
