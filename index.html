@@ -6,16 +6,78 @@
   <title>Zhorts — Vibe edit your next video</title>
   <script>/* the right ground from the first moment: white for visitors, black in the app (js/main.js keeps it right after that) */
     try { document.documentElement.dataset.in = /^#\/studio\//.test(location.hash) ? 'studio' : /^#\/(p|projects|templates|import|claim)\b/.test(location.hash) || (!/^#\/(login|editors|pricing|privacy|terms)\b/.test(location.hash) && 'zhorts.auth' in localStorage) ? 'app' : 'public'; } catch { /* storage is blocked */ }
+    /* the words of the visitor's language come with everything else; which language that is: wanted() in js/i18n.js */
+    try { if ((localStorage.getItem('zhorts.lang') || (navigator.languages || [])[0] || navigator.language || '').slice(0, 2).toLowerCase() === 'et') document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: 'js/lang/et.js' })); } catch { /* it comes later */ }
   </script>
   <link rel="icon" type="image/svg+xml" href="assets/zhorts-icon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;600&family=Playfair+Display:wght@600;700;900&family=Source+Serif+4:opsz,wght@8..60,500;8..60,700;8..60,800&family=IBM+Plex+Sans:wght@500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet" />
+  <link rel="preconnect" href="https://gsdejqmtepgogwxddsyl.supabase.co" crossorigin />
+  <!-- the letters: nothing waits for them (pageLetters in js/util.js) -->
+  <link data-letters media="print" onload="this.media='all'" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@400;600&family=Playfair+Display:wght@600;700;900&family=Source+Serif+4:opsz,wght@8..60,500;8..60,700;8..60,800&family=IBM+Plex+Sans:wght@500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="css/app.css" />
   <link rel="stylesheet" href="css/site.css" />
+  <!-- the modules, all at once: tools/preloads.py -->
+  <link rel="modulepreload" href="js/main.js" />
+  <link rel="modulepreload" href="js/store.js" />
+  <link rel="modulepreload" href="js/engine.js" />
+  <link rel="modulepreload" href="js/landing.js" />
+  <link rel="modulepreload" href="js/brand-ui.js" />
+  <link rel="modulepreload" href="js/taste.js" />
+  <link rel="modulepreload" href="js/marketing.js" />
+  <link rel="modulepreload" href="js/gallery.js" />
+  <link rel="modulepreload" href="js/legal.js" />
+  <link rel="modulepreload" href="js/vibe.js" />
+  <link rel="modulepreload" href="js/studio.js" />
+  <link rel="modulepreload" href="js/util.js" />
+  <link rel="modulepreload" href="js/ui.js" />
+  <link rel="modulepreload" href="js/cloud.js" />
+  <link rel="modulepreload" href="js/login.js" />
+  <link rel="modulepreload" href="js/handoff.js" />
+  <link rel="modulepreload" href="js/dashboard.js" />
+  <link rel="modulepreload" href="js/i18n.js" />
+  <link rel="modulepreload" href="js/awake.js" />
+  <link rel="modulepreload" href="js/project-db.js" />
+  <link rel="modulepreload" href="js/pictures.js" />
+  <link rel="modulepreload" href="js/graphics.js" />
+  <link rel="modulepreload" href="js/captions.js" />
+  <link rel="modulepreload" href="js/style-library.js" />
+  <link rel="modulepreload" href="js/brand.js" />
+  <link rel="modulepreload" href="js/music.js" />
+  <link rel="modulepreload" href="js/board.js" />
+  <link rel="modulepreload" href="js/design.js" />
+  <link rel="modulepreload" href="js/drawn.js" />
+  <link rel="modulepreload" href="js/ai.js" />
+  <link rel="modulepreload" href="js/home.js" />
+  <link rel="modulepreload" href="js/site.js" />
+  <link rel="modulepreload" href="js/take.js" />
+  <link rel="modulepreload" href="js/look-ai.js" />
+  <link rel="modulepreload" href="js/config.js" />
+  <link rel="modulepreload" href="js/transcribe.js" />
+  <link rel="modulepreload" href="js/progress.js" />
+  <link rel="modulepreload" href="js/caption-ui.js" />
+  <link rel="modulepreload" href="js/timeline.js" />
+  <link rel="modulepreload" href="js/export.js" />
+  <link rel="modulepreload" href="js/sound.js" />
+  <link rel="modulepreload" href="js/infographic.js" />
+  <link rel="modulepreload" href="js/scene.js" />
+  <link rel="modulepreload" href="js/face.js" />
+  <link rel="modulepreload" href="js/look-library.js" />
+  <link rel="modulepreload" href="js/shorts.js" />
+  <link rel="modulepreload" href="js/speech-check.js" />
+  <link rel="modulepreload" href="js/sketch.js" />
+  <link rel="modulepreload" href="js/props.js" />
+  <!-- /modules -->
+  <link rel="preload" as="script" href="js/vendor/supabase-2.120.0.js" fetchpriority="low" />
+  <style>/* what stands there until the first page does; only a slow start gets to see it */
+    .z-boot { position: fixed; inset: 0; display: grid; place-items: center; }
+    .z-boot img { width: 56px; height: 56px; opacity: 0; animation: z-boot 1.6s .35s ease-in-out infinite; }
+    @keyframes z-boot { 0%, 100% { opacity: .25; } 50% { opacity: 1; } }
+    @media (prefers-reduced-motion: reduce) { .z-boot img { opacity: .7; animation: none; } }
+  </style>
 </head>
 <body>
-  <div id="app"></div>
+  <div id="app"><div class="z-boot"><img src="assets/zhorts-icon.svg" alt="Zhorts" /></div></div>
   <div id="toasts"></div>
   <div id="modal-root"></div>
   <script type="module" src="js/main.js"></script>

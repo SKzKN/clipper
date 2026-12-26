@@ -2,7 +2,7 @@
 import { esc, toast, $, $$, bus } from './util.js';
 import { IC, zMark, span, vidHTML, closingHTML, fitHeadlines, menuOver } from './site.js';
 import { Live, DONE, LOUD, THREE, calm, takeVideo } from './take.js';
-import { newProject, saveProjectNow, importFile, ASPECTS, STYLES, useBrand } from './store.js';
+import { newProject, saveProjectNow, importFile, ASPECTS, useBrand } from './store.js';
 import { brandPillHTML, bindBrandPill, pickedBrand } from './brand-ui.js';
 import { I, dropdown } from './ui.js';
 import { chosenLook } from './ai.js';
@@ -124,10 +124,10 @@ const rowsHTML = items => `<div class="z-rows">${items.map(([h, p, x = '']) => `
 
 // ------------------------------------------------------------------ live previews (real engine)
 // ------------------------------------------------------------------ project creation helper
-async function startProject({ name, prompt, files = [], aspect = '9:16', style = '', source = null }) {
+async function startProject({ name, prompt, files = [], aspect = '9:16', source = null }) {
   const p = newProject(name || tr('Untitled short'));
-  p.settings.aspect = aspect; if (style) p.settings.style = style;
-  useBrand(p, pickedBrand(), style); p.own = { on: !style && !chosenLook(p) };
+  p.settings.aspect = aspect;
+  useBrand(p, pickedBrand()); p.own = { on: !chosenLook(p) };
   if (source) p.source = source;
   const ids = [];
   for (const f of files) { try { ids.push((await importFile(p, f)).id); } catch (e) { toast(e.message, 'error'); } }
@@ -176,7 +176,7 @@ export const YT_LINK = 'zhorts.yt'; // a link (and what was asked) typed into th
 // → { input, off() }
 export function bindYtBox(root) {
   const input = $('#yt', root), go = $('#yt-go', root), prev = $('#ytprev', root), step = $('#ytstep', root), fileIn = $('#ytfile', root), box = $('#ytbox', root);
-  let vid = null, info = null, len = 30, style = '', infoReq = 0, ask = '';
+  let vid = null, info = null, len = 30, infoReq = 0, ask = '';
   const shake = () => { box.classList.remove('shake'); void box.offsetWidth; box.classList.add('shake'); };
   for (const e of ['pointerdown', 'keydown', 'input']) $('.z-link', box).addEventListener(e, () => $('.z-link', box).classList.add('touched'));
 
@@ -188,9 +188,7 @@ export function bindYtBox(root) {
     const req = ++infoReq;
     prev.hidden = false;
     prev.innerHTML = `<img src="https://i.ytimg.com/vi/${id}/hqdefault.jpg" alt=""><div class="yt-meta"><b class="sk">Loading video…</b><small></small>
-      <div class="yt-opts"><span class="lbl">Length</span>${[15, 30, 60].map(s => `<button class="zchip ${s === len ? 'on' : ''}" type="button" data-len="${s}">${s}s</button>`).join('')}
-      ${pickHTML('ytstyle', 'Style', `<option value="">Auto style</option>${Object.entries(STYLES).filter(([, s]) => s.kit && !s.kit.brand).map(([k, s]) => `<option value="${k}" ${k === style ? 'selected' : ''}>${s.name}</option>`).join('')}`, IC.look)}</div></div>`;
-    bindPicks(prev);
+      <div class="yt-opts"><span class="lbl">Length</span>${[15, 30, 60].map(s => `<button class="zchip ${s === len ? 'on' : ''}" type="button" data-len="${s}">${s}s</button>`).join('')}</div></div>`;
     const i = await youtubeInfo(id);
     if (req !== infoReq) return;
     info = i;
@@ -205,7 +203,6 @@ export function bindYtBox(root) {
     const b = e.target.closest('[data-len]'); if (!b) return;
     len = +b.dataset.len; prev.querySelectorAll('[data-len]').forEach(x => x.classList.toggle('on', x === b));
   });
-  prev.addEventListener('change', e => { if (e.target.id === 'ytstyle') style = e.target.value; });
   go.onclick = () => {
     if (!vid) { shake(); toast('Paste a YouTube link, like youtube.com/watch?v=… or youtu.be/…', 'error', 3200); input.focus(); return; }
     step.hidden = false;
@@ -215,7 +212,7 @@ export function bindYtBox(root) {
   async function fromFile(f) {
     if (!f) return;
     if (!f.type.startsWith('video/')) return toast('That isn\'t a video file', 'error');
-    await startProject({ name: info?.title || f.name.replace(/\.\w+$/, ''), prompt: tr(`Make a ${len} second short from my clips${vid ? ` about "${title()}"` : ''}`) + (ask ? `. ${ask}` : ''), files: [f], style, source: vid ? source() : null }).catch(notStarted);
+    await startProject({ name: info?.title || f.name.replace(/\.\w+$/, ''), prompt: tr(`Make a ${len} second short from my clips${vid ? ` about "${title()}"` : ''}`) + (ask ? `. ${ask}` : ''), files: [f], source: vid ? source() : null }).catch(notStarted);
   }
   $('#ytpick', root).onclick = () => fileIn.click();
   fileIn.onchange = e => fromFile(e.target.files[0]);
@@ -223,7 +220,7 @@ export function bindYtBox(root) {
   drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
   drop.addEventListener('dragleave', () => drop.classList.remove('over'));
   drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); fromFile(e.dataTransfer.files[0]); });
-  $('#ytdraft', root).onclick = e => { e.preventDefault(); startProject({ name: info?.title || tr('YouTube short'), prompt: tr(`Make a ${len} second short about ${title()}`) + (ask ? `. ${ask}` : ''), style, source: source() }); };
+  $('#ytdraft', root).onclick = e => { e.preventDefault(); startProject({ name: info?.title || tr('YouTube short'), prompt: tr(`Make a ${len} second short about ${title()}`) + (ask ? `. ${ask}` : ''), source: source() }); };
   $('#upl', root).onclick = () => { vid = null; fileIn.click(); };
   const came = sessionStorage.getItem(YT_LINK);
   if (came) { sessionStorage.removeItem(YT_LINK); try { const c = JSON.parse(came); ask = c.ask || ''; input.value = c.url; onLink(); go.click(); } catch {} }

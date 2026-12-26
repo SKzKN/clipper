@@ -7,7 +7,7 @@
 // A graphic: { kind, layout: 'full'|'split'|'overlay', kicker, headline, dek, points:[..], stat, label, source,
 //              quote, name, role, data:[{label,value,hi?}], unit, unitPrefix, meta, number, url, button }
 // "*word*" (or "*two words*") in headline/quote/points marks the accent.
-import { clamp, easeOut, easeInOut, lerp } from './util.js';
+import { clamp, easeOut, easeInOut, lerp, pageLetters } from './util.js';
 import { normalizeDesign, drawDesignGraphic, speaker, pageState, makeRoom, pageMove, inOut, inRoom } from './design.js';
 import { drawPicture } from './infographic.js';
 import { drawSceneGraphic } from './scene.js';
@@ -170,7 +170,7 @@ export function kitStyle(k) {
 
 // load the web fonts before the first frames are drawn with them
 export const fontsReady = typeof document !== 'undefined' && document.fonts
-  ? Promise.all(['800 40px "Source Serif 4"', '700 40px "Source Serif 4"', '600 20px "IBM Plex Sans"', '700 20px "IBM Plex Sans"', '500 20px "IBM Plex Sans"', '600 20px "IBM Plex Mono"', '500 20px "IBM Plex Mono"'].map(f => document.fonts.load(f).catch(() => {})))
+  ? pageLetters.then(() => Promise.all(['800 40px "Source Serif 4"', '700 40px "Source Serif 4"', '600 20px "IBM Plex Sans"', '700 20px "IBM Plex Sans"', '500 20px "IBM Plex Sans"', '600 20px "IBM Plex Mono"', '500 20px "IBM Plex Mono"'].map(f => document.fonts.load(f).catch(() => {}))))
   : Promise.resolve();
 
 // ---------------------------------------------------------------- text helpers

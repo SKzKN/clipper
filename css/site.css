@@ -637,9 +637,6 @@ html[data-in=app], html[data-in=chat] { color-scheme: dark; } /* scroll bars and
   .z-start .z-box { padding: 16px 10px 10px 18px; }
   .z-under { gap: 6px; }
   .z-own .br-pill { order: 2; }
-  .z-start .zsel:has(#style) { justify-content: center; width: 44px; padding: 0; }
-  .z-start .zsel:has(#style) > b, .z-start .zsel:has(#style)::after { display: none; }
-  .z-start .zsel.set:has(#style) { background: #0b0b0d; color: #fff; }
   .z-try { flex-wrap: nowrap; margin-right: -18px; overflow-x: auto; scrollbar-width: none; white-space: nowrap; }
   .z-row > header .zb:is(.line, .text) { justify-content: center; width: 44px; padding: 0; }
   .z-row > header .zb:is(.line, .text) span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }

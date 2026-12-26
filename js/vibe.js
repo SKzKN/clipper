@@ -1,5 +1,5 @@
 // The chat editor: the talk on the left, the video beside it, and every scene as a strip of film below.
-import { esc, fmt, toast, $, $$, bus, clamp, modal } from './util.js';
+import { esc, fmt, toast, $, $$, bus, clamp, modal, pageLetters } from './util.js';
 import { S, commit, undo, redo, setClipLength, scenes, end, ASPECTS, STYLES, importFile, saveProject, saveState, snapshotOf, restoreSnapshot, mediaOf, canvasSize, saveProjectNow, mediaURL, clipLoad, clipsHere, bringAgain } from './store.js';
 import { engine, collectHits } from './engine.js';
 import { plan, applyOps, HELP, HELP_SHORT, aiSettings, finalize, claudeMode, aiName, goesBack } from './ai.js';
@@ -738,7 +738,7 @@ export function mountVibe(root, { home, studio }) {
   addEventListener('keydown', onKey);
 
   renderMsgs(); renderAll(); setView('preview'); for (const el of [scrub, stage, engine.canvas]) sized.observe(el);
-  (document.fonts?.ready || Promise.resolve()).then(() => { engine.draw(); renderStrip(); });
+  pageLetters.then(() => document.fonts?.ready).then(() => { engine.draw(); renderStrip(); });
 
   // a prompt handed over from the landing page
   const pend = localStorage.getItem('zhorts.pending.' + p.id);

@@ -41,7 +41,7 @@ export function syncBrands() {
       const before = JSON.stringify(read(who)), all = mergeBrands(read(who), cloud || empty());
       if (JSON.stringify(all) !== before) { write(who, all); bus.emit('brands'); }
       if ((all.looks.length || Object.keys(all.gone).length) && JSON.stringify(all) !== JSON.stringify(cloud)) await cloudHooks.brandsFile.write(all);
-    } catch (e) { console.warn('brand looks not synced', e); toast('Your brand looks are saved on this device, but could not reach your account yet.', 'error', 5000); }
+    } catch (e) { console.warn('brand looks not synced', e); if (me() === who) toast('Your brand looks are saved on this device, but could not reach your account yet.', 'error', 5000); }
   });
   return syncing;
 }

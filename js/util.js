@@ -69,6 +69,14 @@ export function slug(s) {
   return String(s || 'untitled').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'untitled';
 }
 
+// The page's own letters (data-letters in index.html) come in their own time, so that no page waits for them.
+// Over when the browser knows them, or when they are not going to come.
+export const pageLetters = new Promise(ok => {
+  const l = typeof document === 'undefined' ? null : document.querySelector('link[data-letters]'); if (!l) return ok();
+  const here = () => { l.media = 'all'; ok(); };
+  if (l.sheet) here(); else { l.addEventListener('load', here); l.addEventListener('error', ok); }
+});
+
 // Simple event bus
 const handlers = {};
 export const bus = {

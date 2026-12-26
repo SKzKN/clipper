@@ -9,26 +9,30 @@ import { mountGallery } from './gallery.js';
 import { mountLegal } from './legal.js';
 import { mountVibe } from './vibe.js';
 import { mountStudio } from './studio.js';
-import { toast, bus } from './util.js';
+import { toast, bus, pageLetters } from './util.js';
 import { notYet } from './ui.js';
-import { initCloud, cloudEnabled, user, onAuthChange, rememberAfterLogin, passwordResetPending } from './cloud.js';
+import { initCloud, cloudEnabled, user, onAuthChange, rememberAfterLogin, passwordResetPending, projectHere } from './cloud.js';
 import { mountLogin } from './login.js';
 import { mountImport, mountClaim } from './handoff.js';
-import { mountDashboard } from './dashboard.js';
+import { mountDashboard, fillSide } from './dashboard.js';
 import { langReady } from './i18n.js';
 import { onWoke } from './awake.js';
 
 const app = document.getElementById('app');
+const waiting = app.innerHTML; // the sign that something is coming (index.html)
 let dispose = null, current = 0, shown = null, routed = null;
 
 // Puts a page on screen. Going from one page to another cross-fades (css/site.css, "between pages"); the bar and the side rail stay put.
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 // What lies around a page (the ground behind it, scroll bars, windows on top) follows where we are: the white public pages, the black app, the chat editor or Studio.
 const placeOf = page => /^#\/studio\//.test(page) ? 'studio' : /^#\/p\//.test(page) ? 'chat' : /^#\/(projects|templates|import|claim)\b/.test(page) || (isLoggedIn() && !/^#\/(login|editors|pricing|privacy|terms)\b/.test(page)) ? 'app' : 'public';
-// Safari may get here before the styles do, and uses none of them until the last one (the letters) is there. Pages measure
-// themselves as they are put up, so the first one waits for them all; nothing can be seen before that anyway.
+// Safari may get here before the styles do. Pages measure themselves as they are put up, so the first one waits for them,
+// and a moment for the letters, which mostly are there already: then nothing changes shape in front of the visitor.
 let styled = false;
-const styles = new Promise(r => { if (document.readyState === 'complete' || [...document.querySelectorAll('link[rel=stylesheet]')].every(l => l.sheet)) r(); else addEventListener('load', r); }).then(() => { styled = true; });
+const styles = Promise.all([
+  new Promise(r => { if (document.readyState === 'complete' || [...document.querySelectorAll('link[rel=stylesheet]:not([data-letters])')].every(l => l.sheet)) r(); else addEventListener('load', r); }),
+  Promise.race([pageLetters, new Promise(r => setTimeout(r, 500))]),
+]).then(() => { styled = true; });
 function show(turn, mount) {
   if (!styled) return styles.then(() => show(turn, mount));
   const page = location.hash.split('?')[0], moved = shown !== null && shown !== page;
@@ -43,6 +47,8 @@ function show(turn, mount) {
 async function openProject(id, turn) {
   if (S.project?.id === id) return S.project;
   if (S.project) flushProject(S.project);
+  const slow = setTimeout(() => { if (turn === current && !app.querySelector('.z-boot')) app.innerHTML = waiting; }, 400);
+  await projectHere(id); clearTimeout(slow); if (turn !== current) return null;
   const p = await loadProject(id);
   if (turn !== current) return null; // the visitor has already gone on
   if (!p || (p.owner && p.owner !== user()?.id)) return null; // someone else's project on a shared computer
@@ -143,7 +149,9 @@ onAuthChange(u => {
   if (/^\/(p|studio)\//.test(h) && u) return; // keep editing undisturbed
   route();
 });
-Promise.all([langReady, openProjects().then(initCloud)]).finally(() => { route(); syncBrands(); syncTaste(); });
+bus.on('projects', () => fillSide(app));
+// The first screen is made of what is on this device; the account is asked behind it (js/cloud.js).
+Promise.all([langReady, openProjects(), initCloud()]).finally(() => { route(); syncBrands(); syncTaste(); });
 // The texts change by themselves (js/i18n.js); a page with pictures drawn in the old language is put up again, unless something was started on it.
 bus.on('lang', () => {
   if (/^#\/(p|studio|login|import|claim)\b/.test(location.hash)) return;
