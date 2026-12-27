@@ -6,6 +6,7 @@ import { S, cloudHooks, openProjects, allLocalProjects, loadProject, putLocalPro
 import { toast, numberFor, bus } from './util.js';
 import { overSleep, onWoke, online } from './awake.js';
 import { lang } from './i18n.js';
+import { note, crumb, journalTo, endJournal } from './journal.js';
 
 export const cloudEnabled = !!(SUPABASE_URL && SUPABASE_ANON_KEY);
 const AFTER_LOGIN = 'zhorts.afterLogin', AUTH = 'zhorts.auth';
@@ -77,10 +78,18 @@ export async function initCloud() {
   const params = new URLSearchParams(location.search), urlError = params.get('error_description') || params.get('error'), cameBack = params.has('code');
   const kept = savedLogin(), wait = cameBack || !!urlError || !!(kept && localStorage.getItem(AFTER_LOGIN));
   if (!wait) session = kept;
-  installHooks();
+  installHooks(); journalTo(keepLog, () => user()?.id || null);
   ready = connect(urlError, cameBack);
   const synced = ready.then(() => { if (session) { refreshCredits(); return afterSignIn(); } });
   if (wait) await synced;
+}
+// The technical log (js/journal.js) → true: taken, false: not now, null: this server does not keep one
+async function keepLog(events) {
+  if (!await account()) return false;
+  const { error, status } = await sb.rpc('log_events', { p_events: events });
+  if (!error) return true;
+  if (error.code === 'PGRST202' || status === 404) return null;
+  return status >= 400 && status < 500 && ![401, 403, 429].includes(status); // never going to be taken: it is let go
 }
 async function connect(urlError, cameBack) {
   const early = session;
@@ -149,7 +158,7 @@ export async function signOut() {
   if (S.project && (!S.project.owner || S.project.owner === uid)) flushProject(S.project); // an edit still waiting to be saved
   await ready;
   const safe = uid && sb ? await inAccount(uid) : null; // asked before the session ends: afterwards the account can't be read
-  await sb?.auth.signOut();
+  await endJournal(); await sb?.auth.signOut();
   session = null;
   credits = null; emitCredits(); begun.clear();
   // Don't leave someone's projects behind on a shared computer: they live in the cloud. But what never reached the
@@ -304,8 +313,8 @@ function cutOnWake(url, o = {}) {
 }
 async function uploadMedia(p, id, file) {
   const uid = user()?.id; if (!uid) return;
-  let error;
-  for (let tries = 0; tries < 4; tries++) { // a phone that sleeps cuts the upload off
+  let error, tries = 0; const t0 = Date.now(), about = () => ({ id, mb: +(file.size / 1e6).toFixed(1), secs: Math.round((Date.now() - t0) / 1000), tries: tries + 1 });
+  for (; tries < 4; tries++) { // a phone that sleeps cuts the upload off
     if (tries) { await new Promise(r => setTimeout(r, 2000 * tries)); await online(); }
     ({ error } = await account() !== uid ? NO_LINE : await sb.storage.from('media').upload(mediaPath(uid, id), file, { upsert: true, contentType: file.type || 'application/octet-stream' }));
     if (!error || error.status || error.statusCode) break;
@@ -313,9 +322,10 @@ async function uploadMedia(p, id, file) {
   if (error) {
     const big = /size|large|exceed/i.test(error.message || '');
     toast(big ? `“${file.name}” is too big for cloud storage, so it's kept on this device only.` : `Couldn't upload “${file.name}”; it's kept on this device.`, 'error', 5000);
-    console.warn('media upload failed', error);
+    console.warn('media upload failed', error); note('upload', { ...about(), error: big ? 'too big' : 'failed' }, big ? 'warn' : 'error', { p: p.id });
     return false;
   }
+  note('upload', about(), 'info', { p: p.id });
   return true;
 }
 async function uploadStoredMedia(p, id) {
@@ -485,13 +495,15 @@ export function abilities() {
 }
 // Every request has a number of its own. When the connection is lost on the way, or the phone slept, the same request is sent
 // again: a server that knows the number gives back the answer it has already made, and charges for it once.
-export async function invokeAI(body, number = crypto.randomUUID?.()) {
+// project: only for the log on the server.
+export async function invokeAI(body, number = crypto.randomUUID?.(), project = undefined) {
   let request = number, anew = false; keeps();
   for (let lost = 0, hidden = 0; ;) {
-    const ask = signal => callAI({ body: { ...body, wait: true, request }, signal });
+    const ask = signal => callAI({ body: { ...body, wait: true, request, project }, signal });
     try { return await (request && kept !== false ? overSleep(ask) : ask()); }
     catch (e) {
       if (e.lost && request && lost < 8 && hidden < 40) {
+        crumb('ai connection lost');
         await online();
         if (await keeps()) { if (document.hidden) hidden++; else lost++; await new Promise(r => setTimeout(r, 1000 * Math.min(1 + lost, 5))); continue; }
       } else if (!anew && request && e.message === GONE) { anew = true; request = await numberFor(request + ' again'); continue; }

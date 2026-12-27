@@ -11,6 +11,7 @@ import { checkSpeech, maybeEstonian, readsEstonian } from './speech-check.js';
 import { openSound, hasSound } from './sound.js';
 import { S, mediaStore, mediaOf, commit, saveProject, clipLoad, clipsHere } from './store.js';
 import { bus } from './util.js';
+import { note, doing, clean } from './journal.js';
 import { overSleep, online } from './awake.js';
 
 export const SPEECH_LANGS = {
@@ -91,6 +92,8 @@ export function transcribeMedia(p, m, lang = p.settings.speechLang || 'auto', su
   if (live.has(m.id)) return live.get(m.id).promise;
   const st = { phase: 'decode', engine: null, done: 0, total: 0 };
   live.set(m.id, st); emit(m.id);
+  const over = doing('transcribe'), since = Date.now(), about = { p: p.id };
+  const facts = t => ({ id: m.id, engine: st.engine, asked: lang, clip: Math.round(m.duration || 0), took: Math.round((Date.now() - since) / 1000), parts: `${st.done}/${st.total}`, credits: +(st.charged || 0).toFixed(2), ...t });
   st.promise = (async () => {
     try {
       await clipsHere({ media: [m] });
@@ -132,7 +135,7 @@ export function transcribeMedia(p, m, lang = p.settings.speechLang || 'auto', su
         if (!early) { await pool(segs.filter(s => !first.includes(s)), 5, hear); judge(); }
         if (!(maybeEstonian(c) && await asEstonian()) && early) {
           const t = { status: 'ask', lang, engine: 'deepseek', guess: c.guess, segments: [], text: '', credits: +(st.charged || 0).toFixed(2), ...(tried ? { tried } : {}), at: Date.now() };
-          apply(p, m.id, t);
+          apply(p, m.id, t); note('heard', facts({ how: 'language unclear' }), 'warn', about);
           return t;
         }
       } else if (st.engine === 'taltech' && await estonian(audio, segs, out, st, m.id, heardBefore(m.id, 'et'))) { /* done */ }
@@ -149,16 +152,17 @@ export function transcribeMedia(p, m, lang = p.settings.speechLang || 'auto', su
       }
       out.sort((a, b) => a.start - b.start);
       const t = { status: 'done', lang, engine: st.engine, segments: out, text: out.map(s => s.text).join(' '), seconds: +seconds.toFixed(1), credits: st.charged ? +st.charged.toFixed(2) : 0, ...(st.note ? { note: st.note } : {}), ...(sure ? { sure } : {}), ...(tried ? { tried } : {}), at: Date.now() };
-      apply(p, m.id, t);
+      apply(p, m.id, t); note('heard', facts({ how: 'done', phrases: out.length, speech: Math.round(seconds), ...(st.note ? { note: st.note } : {}) }), out.length ? 'info' : 'warn', about);
       return t;
     } catch (e) {
       console.warn('transcription failed', e);
       if (e.code === 'missing') return null; // try again once the file has downloaded
       const silent = e.code === 'silent';
+      note('heard', facts({ how: silent ? 'silent' : 'failed', in: st.phase, error: clean(e.message), ...(e.why ? { why: clean(e.why) } : {}), ...(e.code ? { code: e.code } : {}) }), silent ? 'info' : 'error', about);
       apply(p, m.id, { status: silent ? 'none' : 'error', lang, message: e.message, code: e.code, ...(silent ? { checked: true } : {}), ...(e.code === 'sound' ? { by: BY, why: e.why } : {}), at: Date.now() });
       return null;
     } finally {
-      live.delete(m.id); emit(m.id);
+      over(); live.delete(m.id); emit(m.id);
     }
   })();
   return st.promise;

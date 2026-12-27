@@ -3,6 +3,7 @@ import { themeFonts } from './captions.js';
 import { drawnReady } from './drawn.js';
 import { canvasSize, clipsOn, end, timelineDuration, mediaOf, roleTrack } from './store.js';
 import { slug, download, tc, bus } from './util.js';
+import { note, doing } from './journal.js';
 import { renderMusicWav } from './music.js';
 import { keepAwake, onWoke } from './awake.js';
 
@@ -262,12 +263,13 @@ export function renderVideo(engine, { scale = 1, bitrate = 12e6, onProgress, onA
     const stream = engine.canvas.captureStream(fps);
     engine.recordDest.stream.getAudioTracks().forEach(t => stream.addTrack(t));
     const mimeType = pickMime();
-    let rec, chunks, cancelled = false, run = 0; const release = keepAwake();
+    let rec, chunks, cancelled = false, run = 0; const release = keepAwake(), over = doing('export'), since = Date.now();
+    const told = (how, size, level) => { over(); note('export', { how, secs: Math.round(engine.duration()), took: Math.round((Date.now() - since) / 1000), ...(size ? { mb: +(size / 1e6).toFixed(1) } : {}), type: mimeType, scale, ...(run > 1 ? { starts: run } : {}) }, level, { p: p.id }); };
     const off = engine.onTime(t => onProgress?.(t / Math.max(0.01, engine.duration())));
     const finish = ok => { off(); offWoke(); release(); engine.onEnded = null; engine.resize(prevScale); engine.draw(); if (!ok) reject(new Error('cancelled')); };
-    const stopped = async () => { finish(true); resolve({ blob: await appleLabel(new Blob(chunks, { type: mimeType.split(';')[0] })), ext: mimeType.includes('mp4') ? 'mp4' : 'webm' }); bus.emit('exported', p); };
+    const stopped = async () => { const size = chunks.reduce((n, b) => n + b.size, 0); told(size ? 'done' : 'empty', size, size ? 'info' : 'error'); finish(true); resolve({ blob: await appleLabel(new Blob(chunks, { type: mimeType.split(';')[0] })), ext: mimeType.includes('mp4') ? 'mp4' : 'webm' }); bus.emit('exported', p); };
     const drop = () => { engine.onEnded = null; engine.pause(); rec.onstop = rec.ondataavailable = null; try { rec.stop(); } catch {} };
-    cancel = () => { if (cancelled) return; cancelled = true; drop(); finish(false); };
+    cancel = () => { if (cancelled) return; cancelled = true; told('cancelled'); drop(); finish(false); };
     const offWoke = onWoke(() => { drop(); onAgain?.(); start(); });
     // start only once the opening shot is decoded and parked on its frame, so the file never opens on black
     let t0 = 0, faces = false; themeFonts(p.settings.captions?.style).then(() => { faces = true; }); // and with the subtitle's own fonts

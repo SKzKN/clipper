@@ -1,3 +1,4 @@
+import { onPage, onScreen } from './journal.js'; // first, so that it hears of everything that goes wrong
 // Router: #/ landing + projects · footer pages #/youtube #/editors #/pricing · #/p/:id vibe workspace · #/studio/:id[/page] pro editor
 import { S, openProjects, loadProject, hydrateMedia, flushProject, saveBeforeLeaving, hasChanges } from './store.js';
 import { engine } from './engine.js';
@@ -37,7 +38,7 @@ function show(turn, mount) {
   if (!styled) return styles.then(() => show(turn, mount));
   const page = location.hash.split('?')[0], moved = shown !== null && shown !== page;
   let done = false;
-  const put = () => { if (!done && turn === current) { done = true; dispose?.(); document.documentElement.dataset.in = placeOf(page); dispose = mount(); shown = page; } }; // not when the visitor has already gone on
+  const put = () => { if (!done && turn === current) { done = true; dispose?.(); document.documentElement.dataset.in = placeOf(page); dispose = mount(); shown = page; onScreen(); } }; // not when the visitor has already gone on
   if (!moved || still.matches || document.hidden || !document.startViewTransition) return put();
   const t = document.startViewTransition(put);
   for (const x of [t.ready, t.finished]) x.catch(() => {}); // skipped when the next page comes first
@@ -67,7 +68,7 @@ const nav = {
 
 async function route() {
   const h = location.hash.replace(/^#/, '') || '/';
-  const turn = ++current; routed = location.hash;
+  const turn = ++current; routed = location.hash; onPage(routed);
   dispose?.(); dispose = null;
   document.querySelectorAll('.dropdown').forEach(d => d.remove());
   let m;
