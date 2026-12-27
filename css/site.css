@@ -394,6 +394,7 @@ html[data-in=app], html[data-in=chat] { color-scheme: dark; } /* scroll bars and
 .zs-insp { width: 21%; gap: 15px; border-left: 1px solid #0d0d0f; }
 .zs-insp div { display: flex; align-items: center; gap: 10px; }
 .zs-insp div span { width: 70px; }
+html[lang="et"] .zs-insp div span { width: 82px; }
 .zs-insp div i { flex: 1; height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--z-orange) 0 var(--v), #3a3a40 var(--v)); }
 .zs-tl { display: flex; border-top: 1px solid #0d0d0f; font-size: 12px; }
 .zs-tl .names { flex: none; width: 132px; padding-top: 28px; background: #222225; }
@@ -1139,6 +1140,7 @@ html[data-in=app], html[data-in=chat] { color-scheme: dark; } /* scroll bars and
 .br-card .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .br-card.used .n { white-space: normal; }
 .br-card.used .n::after { content: " · in use"; color: var(--muted); font-weight: 450; }
+html[lang="et"] .br-card.used .n::after { content: " · kasutusel"; }
 .br-card.wait { cursor: default; }
 .br-card.wait i { animation: br-wait 1.4s ease-in-out infinite alternate; }
 @keyframes br-wait { to { background: #3a3a42; } }
