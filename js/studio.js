@@ -638,7 +638,7 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
     const msgs = p.chat.filter(m => !m.original).slice(-40);
     aiMsgs.innerHTML = msgs.length ? msgs.map(m => m.role === 'user'
       ? `<div class="ai-u">${esc(m.text)}</div>`
-      : `<div class="ai-a"><p>${esc(m.text)}</p>${m.shorts ? `<ol>${m.shorts.list.map(s => `<li>${esc(s.title)} (${s.secs} s)</li>`).join('')}</ol><p>Write “make short 1” to choose one.</p>` : ''}${m.edits?.length ? `<ul>${m.edits.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>`).join('')
+      : `<div class="ai-a"><p data-free>${esc(m.text)}</p>${m.shorts ? `<ol translate="no">${m.shorts.list.map(s => `<li>${esc(s.title)} (${s.secs} s)</li>`).join('')}</ol><p>Write “make short 1” to choose one.</p>` : ''}${m.edits?.length ? `<ul>${m.edits.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}</div>`).join('')
       : `<div class="ai-empty">Tell Zhorts what to change and it edits this timeline.<div class="ai-sugs">${['Make it faster', 'Teal and orange grade', 'Add karaoke captions', 'Upbeat music'].map(t => `<button class="ai-sug" data-sug="${esc(t)}">${t}</button>`).join('')}</div></div>`;
     if (aiBusy) aiMsgs.insertAdjacentHTML('beforeend', `<div class="ai-a ai-typing shimmer" role="status">${aiLabel}…</div>`);
     aiMsgs.scrollTop = aiMsgs.scrollHeight;

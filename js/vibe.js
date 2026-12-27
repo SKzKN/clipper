@@ -117,8 +117,8 @@ export function mountVibe(root, { home, studio }) {
       return says(`
         ${m.thought ? `<div class="thought">Thought for ${m.thought}s${m.engine === 'claude' ? ' · ' + (m.engineName || 'Claude') : ''}${m.cost != null ? ` · ${fmtCredits(m.cost)} credit${m.cost === 1 ? '' : 's'}` : ''}</div>` : ''}
         ${m.warning ? m.warning.split('\n').map(w => `<p class="warn">${esc(w)}</p>`).join('') : ''}
-        <p>${md(m.text)}</p>
-        ${m.shorts ? m.shorts.list.map(s => `<div class="version found"><span class="vbadge">${s.n}</span><div><b>${esc(s.title)}</b><p>${esc(s.why)}</p><small>${s.secs} s · from ${fmt(s.at)}</small></div><button type="button" class="btn sm primary" data-short="${i}:${s.n}">Make</button></div>`).join('') : ''}
+        <p data-free>${md(m.text)}</p>
+        ${m.shorts ? m.shorts.list.map(s => `<div class="version found"><span class="vbadge">${s.n}</span><div><b translate="no">${esc(s.title)}</b><p translate="no">${esc(s.why)}</p><small>${s.secs} s · from ${fmt(s.at)}</small></div><button type="button" class="btn sm primary" data-short="${i}:${s.n}">Make</button></div>`).join('') : ''}
         ${m.deaf && i === p.chat.length - 1 ? '<button type="button" class="btn sm" data-nowords>Edit without the words</button>' : ''}
         ${m.edits?.length ? `<details class="edits" ${i === p.chat.length - 1 ? 'open' : ''}><summary>${m.edits.length} edit${m.edits.length > 1 ? 's' : ''} ${IC.chev}</summary><ul>${m.edits.map((e, k) => `<li style="animation-delay:${k * 70}ms"><span class="ck">${I.check}</span>${esc(e)}</li>`).join('')}</ul></details>` : ''}
         ${m.version ? `<div class="version"><span class="vbadge">v${v}</span><b${/^(\d+ comments|Restore: )/.test(m.vlabel) ? '' : ' translate="no"'}>${esc(m.vlabel || 'Edit')}</b>${i === lastVersionIdx() ? '<small>Current</small>' : `<button type="button" class="btn sm" data-restore="${i}">Restore</button>`}</div>` : ''}`);
@@ -679,7 +679,7 @@ export function mountVibe(root, { home, studio }) {
       const s = txStatus(m.id), t = m.transcript;
       const name = `<span class="tx-name" title="${esc(m.name)}">${esc(m.name)}</span>`;
       if (s) {
-        const how = s.engine === 'deepseek' ? 'DeepSeek' : s.engine === 'taltech' ? 'Estonian model' : s.engine === 'whisper' ? 'Whisper, in your browser' : '';
+        const how = s.engine === 'deepseek' ? 'DeepSeek' : s.engine === 'whisper' ? 'Whisper, in your browser' : '';
         const what = s.phase === 'download' ? `Loading the speech model${s.size ? ` · ${Math.round(s.loaded / 1e6)} of ${Math.round(s.size / 1e6)} MB` : ''} (first time only)` : s.phase === 'decode' ? 'Reading the audio…' : s.phase === 'warm' ? 'Starting the speech server…' : `Transcribing${s.total ? ` ${Math.round(s.done / s.total * 100)}%` : '…'}`;
         return `<div class="tx-row busy"><span class="tx-ic">${MIC}</span>${name}<span class="tx-what">${what}${how ? ` · ${how}` : ''}</span></div>`;
       }
@@ -701,7 +701,7 @@ export function mountVibe(root, { home, studio }) {
     if (r) { const m = mediaOf(p, r.dataset.txRetry); retranscribe(p, m.id, m.transcript?.lang || p.settings.speechLang || 'auto'); renderTx(); return; }
     const v = e.target.closest('[data-tx-view]'); if (!v) return;
     const m = mediaOf(p, v.dataset.txView);
-    modal(`<h3 style="margin:0 0 4px">${esc(m.name)}</h3><p style="margin:0 0 12px;color:var(--dim);font-size:13px">Transcript · ${SPEECH_LANGS[m.transcript.lang] || 'Auto-detected'} · ${m.transcript.engine === 'deepseek' ? 'DeepSeek' : m.transcript.engine === 'taltech' ? 'TalTech Estonian model' : 'Whisper (in your browser)'}. Ask Zhorts things like “cut it to the best 30 seconds” or “remove the ums”.</p>
+    modal(`<h3 style="margin:0 0 4px">${esc(m.name)}</h3><p style="margin:0 0 12px;color:var(--dim);font-size:13px">Transcript · ${SPEECH_LANGS[m.transcript.lang] || 'Auto-detected'}${m.transcript.engine === 'taltech' ? '' : ` · ${m.transcript.engine === 'deepseek' ? 'DeepSeek' : 'Whisper (in your browser)'}`}. Ask Zhorts things like “cut it to the best 30 seconds” or “remove the ums”.</p>
       <div class="tx-full">${m.transcript.segments.map(s => `<p><span>${mmss(s.start)}</span>${esc(s.text)}</p>`).join('')}</div>
       <div style="display:flex;justify-content:flex-end;margin-top:14px"><button class="btn" data-close>Close</button></div>`, { width: 560 });
   });

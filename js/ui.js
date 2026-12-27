@@ -1,5 +1,5 @@
 // Shared UI bits: icons, settings modal, export menu, render dialog
-import { langHTML } from './i18n.js';
+import { langHTML, translate } from './i18n.js';
 import { modal, toast, download, slug, esc, bus } from './util.js';
 import { aiSettings, zhortsModel, zhortsModels, setModel } from './ai.js';
 import { listTaste, forgetTaste } from './taste.js';
@@ -113,8 +113,8 @@ export function dropdown(anchor, html, { align = 'right', onMount } = {}) {
   document.querySelectorAll('.dropdown').forEach(d => d.remove());
   const d = document.createElement('div'); d.className = 'dropdown'; d.innerHTML = html;
   const r = anchor.getBoundingClientRect(), vw = innerWidth, vh = innerHeight; // measured first: a menu that sticks out makes a phone zoom out
-  d.style.left = d.style.top = '0'; document.body.appendChild(d); const w = d.offsetWidth, h = d.offsetHeight; d.style.left = '';
-  if (align === 'right') d.style.right = Math.max(8, vw - r.right) + 'px'; else if (r.left + w > vw - 8) d.style.right = '8px'; else d.style.left = r.left + 'px';
+  d.style.left = d.style.top = '0'; document.body.appendChild(d); translate(d); const w = d.offsetWidth, h = d.offsetHeight; d.style.left = '';
+  if (align === 'right') d.style.right = Math.max(8, Math.min(vw - r.right, vw - w - 8)) + 'px'; else if (r.left + w > vw - 8) d.style.right = '8px'; else d.style.left = r.left + 'px';
   d.style.top = (r.bottom + 6 + h > vh ? Math.max(8, r.top - h - 6) : r.bottom + 6) + 'px';
   const off = e => { if (!d.contains(e.target) && e.target !== anchor) { d.remove(); removeEventListener('mousedown', off, true); } };
   setTimeout(() => addEventListener('mousedown', off, true));

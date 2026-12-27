@@ -10,7 +10,7 @@ const OWN = '[translate="no"], .msg-user, .ai-u, .cm-row .x, .cm-sent, .tx-name,
 const APP = '.mk-shot, .attach.tpl small, .markup-chip span, .z-folder[data-folder=""] .n, .z-folder[data-folder$="none"] .n, [data-move=""]';
 const RULES = `${OWN}, ${APP}`;
 
-let now = 'en', words = null, patterns = [], inside = [], memo = new Map(), names = new Set(), legal = null, asks = [], writes = null;
+let now = 'en', words = null, patterns = [], inside = [], memo = new Map(), names = new Set(), legal = null, asks = [], writes = null, months = null, steps = {};
 export const lang = () => now;
 const known = k => LANGS.some(([c]) => c === k);
 const wanted = () => {
@@ -23,32 +23,38 @@ const wanted = () => {
 // ---------------------------------------------------------------- finding a translation
 const flat = s => String(s).replace(/\s+/g, ' ').trim();
 const hasWords = s => /\p{L}{2}/u.test(s);
-// "{0} of {1} left" → a pattern. {s} is an English plural ending that may be missing.
-function compile(key) {
-  const src = key.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{s\}/g, 's?').replace(/\{\d\}/g, '(.+?)');
-  return { re: new RegExp(`^${src}$`), need: key.split(/\{\w\}/).reduce((a, b) => (b.length > a.length ? b : a), ''), order: [...key.matchAll(/\{(\d)\}/g)].map(m => +m[1]) };
+// "{0} of {1} left" → a pattern. {s} is an English plural ending that may be missing. What is counted ({0:n|…}, {0:c}) has to be a number.
+function compile(key, out) {
+  const num = new Set([...out.matchAll(/\{(\d):[nc]/g)].map(m => m[1]));
+  const src = key.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{s\}/g, 's?').replace(/\{(\d)\}/g, (_, i) => (num.has(i) ? '(\\d[\\d., ]*?)' : '(.+?)'));
+  const need = key.split(/\{\w\}/).reduce((a, b) => (b.length > a.length ? b : a), '');
+  return { re: new RegExp(`^${src}$`), need, fixed: key.replace(/\{\w\}/g, '').length, long: (need.match(/\p{L}+/gu) || []).length > 2, order: [...key.matchAll(/\{(\d)\}/g)].map(m => +m[1]) };
 }
 const HOW = {
   t: v => find(v) ?? v,                                                    // a word of the app inside the sentence
   l: v => v.split(', ').map(x => find(x) ?? x).join(', '),                 // a list of them
   n: (v, one, many) => `${v} ${v === '1' ? one : many}`,                   // 1 klipp, 2 klippi
   r: v => v.replace(/ to /g, '–'),                                         // 0:01 to 0:04
-  d: v => { const d = new Date(v + ', 2024 12:00'); return isNaN(d) ? v : d.toLocaleDateString(now, { day: 'numeric', month: 'long' }); },   // January 1, as dayOf() writes it
+  d: v => { const d = new Date(v + ', 2024 12:00'); return isNaN(d) ? v : months ? `${d.getDate()}. ${months[d.getMonth()]}` : d.toLocaleDateString(now, { day: 'numeric', month: 'long' }); },   // January 1, as dayOf() writes it
+  c: v => v.replace('.', ','),                                             // 1.5 seconds
+  q: v => v.replace(/“([^“”]*)”/g, '„$1“').replace(/“ and „/g, `“ ${find('and') ?? 'and'} „`), // “this” and “that”
+  s: v => { const k = Object.keys(steps).find(x => (x.endsWith('*') ? v.startsWith(x.slice(0, -1)) : v === x)); return k ? steps[k].replace('*', () => v.slice(k.length - 1)) : find(v) ?? v; }, // what was undone
 };
-const fill = (out, got) => out.replace(/\{(\d)(?::(\w)(?:\|([^|}]*)\|([^}]*))?)?\}/g, (_, i, how, a, b) => (how ? HOW[how](got[i], a, b) : got[i]));
-function find(s) {
+const fill = (out, got) => out.replace(/\{(\d)(?::(\w)(?:\|([^|}]*)\|([^}]*))?)?\}/g, (_, i, how, a, b) => (HOW[how] ? HOW[how](got[i], a, b) : got[i]));
+// free: a place where the AI writes in its own words, maybe in English. There "Edited {0}" would turn half of its sentence into another language, so only long patterns count.
+function find(s, free = false) {
   if (!words) return null;
-  const key = flat(s); if (Object.hasOwn(words, key)) return words[key];
-  if (memo.has(key)) return memo.get(key);
+  const key = flat(s), at = free ? '\n' + key : key; if (Object.hasOwn(words, key)) return words[key];
+  if (memo.has(at)) return memo.get(at);
   let out = null;
   if (hasWords(key)) for (const p of patterns) {
-    if (!key.includes(p.need)) continue;
+    if (free && !p.long || !key.includes(p.need)) continue;
     const m = p.re.exec(key); if (!m) continue;
     const got = []; p.order.forEach((n, i) => { got[n] = m[i + 1]; });
     out = fill(p.out, got); break;
   }
   if (memo.size > 3000) memo.clear();
-  memo.set(key, out); return out;
+  memo.set(at, out); return out;
 }
 // For texts that don't go through the page: words drawn into a picture, a question of the browser, the name of something new.
 export const tr = s => (words && find(s)) ?? s;
@@ -71,7 +77,7 @@ function swap(en, el) {
   if (!words || !hasWords(en)) return en;
   const near = el?.closest?.(RULES), key = flat(en);
   if (near && !near.matches(APP) && !names.has(key)) return en;
-  const out = inside.find(([sel, list]) => Object.hasOwn(list, key) && el?.closest?.(sel))?.[1][key] ?? find(en);
+  const out = inside.find(([sel, list]) => Object.hasOwn(list, key) && el?.closest?.(sel))?.[1][key] ?? find(en, !!el?.closest?.('[data-free]'));
   return out == null ? en : en.match(/^\s*/)[0] + out + en.match(/\s*$/)[0];
 }
 const english = (was, cur) => (was && was.out === cur ? was.en : cur);
@@ -94,6 +100,7 @@ function walk(root) {
   const w = document.createTreeWalker(root, 5, { acceptNode: n => (n.nodeType === 1 && /^svg$/i.test(n.tagName) ? 2 : 1) });
   for (let n = root; n; n = w.nextNode()) if (n.nodeType === 3) text(n); else for (const a of ATTRS) if (n.hasAttribute(a)) attr(n, a);
 }
+export const translate = walk; // at once, for what is measured before the page's own turn comes (a menu that must stay on the screen)
 const watch = new MutationObserver(list => {
   for (const m of list) {
     if (m.type === 'childList') m.addedNodes.forEach(n => n.isConnected && walk(n));
@@ -104,8 +111,8 @@ const watch = new MutationObserver(list => {
 
 async function load(code) {
   const d = code === 'en' ? null : (await import(`./lang/${code}.js`)).default;
-  now = code; words = d?.words || null; inside = d?.inside || []; names = new Set(d?.names || []); legal = d?.legal || null; asks = d?.asks || []; writes = d?.script || null; memo = new Map();
-  patterns = d ? Object.entries(words).filter(([k]) => /\{\d\}/.test(k)).map(([k, out]) => ({ ...compile(k), out })).sort((a, b) => b.need.length - a.need.length) : [];
+  now = code; words = d?.words || null; inside = d?.inside || []; names = new Set(d?.names || []); legal = d?.legal || null; asks = d?.asks || []; writes = d?.script || null; months = d?.months || null; steps = d?.steps || {}; memo = new Map();
+  patterns = d ? Object.entries(words).filter(([k]) => /\{\d\}/.test(k)).map(([k, out]) => ({ ...compile(k, out), out })).sort((a, b) => b.need.length - a.need.length || b.fixed - a.fixed) : [];
   document.documentElement.lang = code;
   watch.disconnect(); walk(document.documentElement); // back to English this puts the first texts back
   if (words) watch.observe(document.documentElement, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ATTRS });
