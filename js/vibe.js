@@ -679,7 +679,7 @@ export function mountVibe(root, { home, studio }) {
       const s = txStatus(m.id), t = m.transcript;
       const name = `<span class="tx-name" title="${esc(m.name)}">${esc(m.name)}</span>`;
       if (s) {
-        const how = s.engine === 'deepseek' ? 'DeepSeek' : s.engine === 'taltech' ? 'Estonian model' : s.engine === 'whisper' ? 'Whisper, in your browser' : '';
+        const how = s.engine === 'deepseek' ? 'DeepSeek' : s.engine === 'whisper' ? 'Whisper, in your browser' : '';
         const what = s.phase === 'download' ? `Loading the speech model${s.size ? ` · ${Math.round(s.loaded / 1e6)} of ${Math.round(s.size / 1e6)} MB` : ''} (first time only)` : s.phase === 'decode' ? 'Reading the audio…' : s.phase === 'warm' ? 'Starting the speech server…' : `Transcribing${s.total ? ` ${Math.round(s.done / s.total * 100)}%` : '…'}`;
         return `<div class="tx-row busy"><span class="tx-ic">${MIC}</span>${name}<span class="tx-what">${what}${how ? ` · ${how}` : ''}</span></div>`;
       }
@@ -701,7 +701,7 @@ export function mountVibe(root, { home, studio }) {
     if (r) { const m = mediaOf(p, r.dataset.txRetry); retranscribe(p, m.id, m.transcript?.lang || p.settings.speechLang || 'auto'); renderTx(); return; }
     const v = e.target.closest('[data-tx-view]'); if (!v) return;
     const m = mediaOf(p, v.dataset.txView);
-    modal(`<h3 style="margin:0 0 4px">${esc(m.name)}</h3><p style="margin:0 0 12px;color:var(--dim);font-size:13px">Transcript · ${SPEECH_LANGS[m.transcript.lang] || 'Auto-detected'} · ${m.transcript.engine === 'deepseek' ? 'DeepSeek' : m.transcript.engine === 'taltech' ? 'TalTech Estonian model' : 'Whisper (in your browser)'}. Ask Zhorts things like “cut it to the best 30 seconds” or “remove the ums”.</p>
+    modal(`<h3 style="margin:0 0 4px">${esc(m.name)}</h3><p style="margin:0 0 12px;color:var(--dim);font-size:13px">Transcript · ${SPEECH_LANGS[m.transcript.lang] || 'Auto-detected'}${m.transcript.engine === 'taltech' ? '' : ` · ${m.transcript.engine === 'deepseek' ? 'DeepSeek' : 'Whisper (in your browser)'}`}. Ask Zhorts things like “cut it to the best 30 seconds” or “remove the ums”.</p>
       <div class="tx-full">${m.transcript.segments.map(s => `<p><span>${mmss(s.start)}</span>${esc(s.text)}</p>`).join('')}</div>
       <div style="display:flex;justify-content:flex-end;margin-top:14px"><button class="btn" data-close>Close</button></div>`, { width: 560 });
   });
