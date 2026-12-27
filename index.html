@@ -4,6 +4,9 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Zhorts — Vibe edit your next video</title>
+  <script>/* when the app cannot even start, that is kept for its log, which is not there yet (js/journal.js) */
+    addEventListener('error', function (e) { var file = e.target && e.target.tagName === 'SCRIPT' && e.target.src; if (!self.JOURNAL && (e.message || file)) try { localStorage.setItem('zhorts.early', JSON.stringify({ t: Date.now(), m: e.message || 'not loaded', f: file || e.filename + ':' + e.lineno })) } catch (x) {} }, true);
+  </script>
   <script>/* the right ground from the first moment: white for visitors, black in the app (js/main.js keeps it right after that) */
     try { document.documentElement.dataset.in = /^#\/studio\//.test(location.hash) ? 'studio' : /^#\/(p|projects|templates|import|claim)\b/.test(location.hash) || (!/^#\/(login|editors|pricing|privacy|terms)\b/.test(location.hash) && 'zhorts.auth' in localStorage) ? 'app' : 'public'; } catch { /* storage is blocked */ }
     /* the words of the visitor's language come with everything else; which language that is: wanted() in js/i18n.js */
@@ -19,6 +22,7 @@
   <link rel="stylesheet" href="css/site.css" />
   <!-- the modules, all at once: tools/preloads.py -->
   <link rel="modulepreload" href="js/main.js" />
+  <link rel="modulepreload" href="js/journal.js" />
   <link rel="modulepreload" href="js/store.js" />
   <link rel="modulepreload" href="js/engine.js" />
   <link rel="modulepreload" href="js/landing.js" />

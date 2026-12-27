@@ -1,5 +1,6 @@
 // Project model, persistence (IndexedDB, for projects and media), undo/redo
 import { uid, bus, snapFrame, toast } from './util.js';
+import { note } from './journal.js';
 import * as disk from './project-db.js';
 import { overSleep, onWoke, dropJob } from './awake.js';
 import { openPictures } from './pictures.js';
@@ -405,7 +406,7 @@ export async function renewMedia(id) {
 
 export async function importFile(p, file) {
   const type = file.type.startsWith('video') ? 'video' : file.type.startsWith('audio') ? 'audio' : file.type.startsWith('image') ? 'image' : null;
-  if (!type) throw new Error('Unsupported file: ' + file.name);
+  if (!type) { note('clip', { how: 'not supported', type: file.type || (/\.\w{1,5}$/.exec(file.name) || [''])[0], mb: +(file.size / 1e6).toFixed(1) }, 'warn', { p: p.id }); throw new Error('Unsupported file: ' + file.name); }
   const id = uid('m');
   await mediaStore.put(id, file);
   cloudHooks.onMedia?.(p, id, file);
@@ -440,6 +441,8 @@ export async function importFile(p, file) {
   if (el) { el.removeAttribute('src'); el.load(); } // a big clip that stays open costs a phone a lot of memory
   if (type === 'video') meta.thumb = await clipPicture(url, file, meta.duration);
   p.media.push(meta);
+  const dead = type !== 'audio' && !meta.width; // this browser could not open it
+  note('clip', { id, how: dead ? 'not opened' : 'added', type: file.type, mb: +(file.size / 1e6).toFixed(1), secs: Math.round(meta.duration), size: `${meta.width}×${meta.height}`, picture: !!meta.thumb }, dead ? 'error' : 'info', { p: p.id });
   return meta;
 }
 // the still that stands for a clip

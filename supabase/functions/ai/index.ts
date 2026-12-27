@@ -75,8 +75,27 @@ type Block = { type: string; text?: string; source?: { data?: string; media_type
 type Msg = { role: 'user' | 'assistant'; content: string | Block[] };
 type Op = { op: string; [k: string]: unknown };
 // costUSD: everything the API billed us; goodUSD: the part that gave a usable answer, which is all the user pays for
-type Usage = { model: string; input: number; cached: number; output: number; costUSD: number; goodUSD: number };
+// finish, thought, tries: for the log only
+type Usage = { model: string; input: number; cached: number; output: number; costUSD: number; goodUSD: number; finish?: string; thought?: number; tries?: number };
 type Plan = { reply: string; ops: Op[]; usage: Usage; text?: string };
+
+// ---------------------------------------------------------------- the technical log (migration 0008, read with admin_story() and friends)
+// One line for every request, under the number the app gave it, so that both sides of a problem can be laid next to each other.
+// Never the words of a request or of an answer. A server without the table goes on as before.
+const SAFE_ID = /^[\w-]{1,40}$/;
+// deno-lint-ignore no-explicit-any
+function record(admin: any, userId: string, kind: string, level: 'info' | 'warn' | 'error', data: Record<string, unknown>, request: string | null = null, project: string | null = null): Promise<void> {
+  const done = Promise.resolve(admin.rpc('write_log', { p_user: userId, p_source: 'server', p_events: [{ kind, level, request, project, data }] })).then(() => {}, () => {});
+  try { if (typeof EdgeRuntime !== 'undefined') EdgeRuntime?.waitUntil(done); } catch { /* not there when run locally */ }
+  return done;
+}
+// What a provider says went wrong, without anything it may have repeated from the request.
+function because(status: number, detail: string): string {
+  try {
+    const j = JSON.parse(detail), e = j.error ?? j;
+    return [status, typeof e === 'string' ? e : e?.code, e?.message, e?.metadata?.provider_name].filter(Boolean).join(' ').replace(/"[^"]*("|$)/g, '"…"').slice(0, 200);
+  } catch { return `${status}, ${detail.length} characters that are not JSON`; }
+}
 
 // Accepts {op, args_json:"{...}"}, {op, args:{...}} or {op, ...fields}; keeps only known ops.
 function normalize(raw: unknown): { reply: string; ops: Op[] } {
@@ -122,7 +141,7 @@ async function deepseek(system: string, messages: Msg[], think = false): Promise
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
       console.error('deepseek error', res.status, detail.slice(0, 500));
-      throw Object.assign(new Error(res.status === 401 ? 'The DeepSeek API key was rejected.' : res.status === 402 ? 'The DeepSeek account is out of credit.' : res.status === 429 || res.status === 503 ? 'DeepSeek is busy right now. Try again in a moment.' : 'DeepSeek request failed.'), { status: res.status === 401 ? 502 : res.status, usage: total });
+      throw Object.assign(new Error(res.status === 401 ? 'The DeepSeek API key was rejected.' : res.status === 402 ? 'The DeepSeek account is out of credit.' : res.status === 429 || res.status === 503 ? 'DeepSeek is busy right now. Try again in a moment.' : 'DeepSeek request failed.'), { why: because(res.status, detail), status: res.status === 401 ? 502 : res.status, usage: total });
     }
     const data = await res.json();
     // the cost is what DeepSeek reports; a blank or broken answer we have to retry is on us
@@ -132,7 +151,7 @@ async function deepseek(system: string, messages: Msg[], think = false): Promise
     const output = u.completion_tokens ?? 0;
     const r = deepseekRates(data.model || DEEPSEEK_MODEL);
     total.model = data.model || DEEPSEEK_MODEL;
-    total.input += input; total.cached += cached; total.output += output;
+    total.input += input; total.cached += cached; total.output += output; total.tries = attempt + 1; total.finish = data.choices?.[0]?.finish_reason;
     const cost = (cached * r.hit + (input - cached) * r.miss + output * r.out) / 1e6;
     total.costUSD += cost;
     const text: string = data.choices?.[0]?.message?.content || '';
@@ -141,7 +160,7 @@ async function deepseek(system: string, messages: Msg[], think = false): Promise
     }
     // JSON mode can return blank content now and then: ask once more
   }
-  throw Object.assign(new Error('DeepSeek returned an empty answer. Try again.'), { status: 502, usage: total });
+  throw Object.assign(new Error('DeepSeek returned an empty answer. Try again.'), { status: 502, usage: total, why: 'empty or not JSON' });
 }
 
 // ---------------------------------------------------------------- OpenRouter (one key, many models)
@@ -177,7 +196,7 @@ async function openrouter(model: string, system: string, messages: Msg[], task: 
   }))];
   const rate = await openrouterRate(model);
   const total: Usage = { model, input: 0, cached: 0, output: 0, costUSD: 0, goodUSD: 0 };
-  const gone = (e: Error): never => { console.error('openrouter gave no answer', model, e.name); throw Object.assign(new Error(e.name === 'TimeoutError' ? 'The model took too long. Try again.' : 'OpenRouter could not be reached. Try again.'), { status: 504, usage: total }); };
+  const gone = (e: Error): never => { console.error('openrouter gave no answer', model, e.name); throw Object.assign(new Error(e.name === 'TimeoutError' ? 'The model took too long. Try again.' : 'OpenRouter could not be reached. Try again.'), { status: 504, usage: total, why: e.name }); };
   // a drawing, and any edit by a strong model, takes long: there is no time for a second attempt, the app asks another model itself
   const long = task === 'draw' || (edit && PRO_MODELS.includes(model));
   const room = task === 'draw' ? DRAW_MAX_OUTPUT : long ? PRO_MAX_OUTPUT : edit ? MAX_OUTPUT : DESCRIBE_OUTPUT; let cut = false;
@@ -195,13 +214,13 @@ async function openrouter(model: string, system: string, messages: Msg[], task: 
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
       console.error('openrouter error', model, res.status, detail.slice(0, 500));
-      throw Object.assign(new Error(res.status === 401 ? 'The OpenRouter API key was rejected.' : res.status === 402 ? 'The OpenRouter account is out of credit.' : res.status === 429 || res.status === 503 ? 'That model is busy right now. Try again in a moment.' : res.status === 404 ? 'That model is not available on OpenRouter.' : 'OpenRouter request failed.'), { status: res.status === 401 ? 502 : res.status, usage: total });
+      throw Object.assign(new Error(res.status === 401 ? 'The OpenRouter API key was rejected.' : res.status === 402 ? 'The OpenRouter account is out of credit.' : res.status === 429 || res.status === 503 ? 'That model is busy right now. Try again in a moment.' : res.status === 404 ? 'That model is not available on OpenRouter.' : 'OpenRouter request failed.'), { why: because(res.status, detail), status: res.status === 401 ? 502 : res.status, usage: total });
     }
     const data = await res.json().catch(gone);
     const u = data.usage || {};
     const input = u.prompt_tokens ?? 0, output = u.completion_tokens ?? 0, cached = u.prompt_tokens_details?.cached_tokens ?? 0;
     total.model = data.model || model;
-    total.input += input; total.cached += cached; total.output += output;
+    total.input += input; total.cached += cached; total.output += output; total.tries = attempt + 1; total.finish = data.choices?.[0]?.native_finish_reason || data.choices?.[0]?.finish_reason; total.thought = (total.thought || 0) + (u.completion_tokens_details?.reasoning_tokens ?? 0);
     const cost = typeof u.cost === 'number' ? u.cost : (input * rate.in + output * rate.out) / 1e6;
     total.costUSD += cost;
     const text: string = data.choices?.[0]?.message?.content || '';
@@ -219,7 +238,7 @@ async function openrouter(model: string, system: string, messages: Msg[], task: 
       try { return { ...normalize(JSON.parse(cleaned)), usage: { ...total, goodUSD: cost } }; } catch { console.error('openrouter returned non-JSON', model, text.slice(0, 300)); }
     }
   }
-  throw Object.assign(new Error(cut ? 'The answer was too long and got cut off. Try again.' : 'The model returned an empty answer. Try again.'), { status: 502, usage: total });
+  throw Object.assign(new Error(cut ? 'The answer was too long and got cut off. Try again.' : 'The model returned an empty answer. Try again.'), { status: 502, usage: total, why: cut ? 'cut off' : 'empty or not JSON' });
 }
 
 // What to put on hold for one request before calling the API (the worst case; for a strong model what it usually comes to),
@@ -294,9 +313,9 @@ function wavSeconds(b: Uint8Array) {
   }
   return null;
 }
-type Heard = { seconds?: number; body: Record<string, unknown> };
+type Heard = { seconds?: number; body: Record<string, unknown>; log?: Record<string, unknown> };
 type Engine = { ready: boolean; notReady: string; provider: string; model: string; usdPerHour: number; hear: (audio: Uint8Array) => Promise<Heard> };
-const fail = (message: string, status = 502, code?: string) => Object.assign(new Error(message), { status, code, shown: true });
+const fail = (message: string, status = 502, code?: string, why?: string) => Object.assign(new Error(message), { status, code, why, shown: true });
 
 const DEEPSEEK_ASR: Engine = {
   ready: !!Deno.env.get('DEEPSEEK_API_KEY'), notReady: 'DeepSeek is not set up on the server yet.',
@@ -306,8 +325,9 @@ const DEEPSEEK_ASR: Engine = {
     form.append('file', new Blob([audio], { type: 'audio/wav' }), 'speech.wav');
     const res = await fetch('https://api.deepseek.com/v1/tools/asr', { method: 'POST', headers: { Authorization: `Bearer ${Deno.env.get('DEEPSEEK_API_KEY')}` }, body: form });
     if (!res.ok) {
-      console.error('deepseek asr error', res.status, (await res.text().catch(() => '')).slice(0, 300));
-      throw res.status === 429 || res.status >= 503 ? fail('DeepSeek is busy right now. Try again in a moment.', res.status === 429 ? 429 : 502) : fail('Transcription failed.');
+      const detail = await res.text().catch(() => '');
+      console.error('deepseek asr error', res.status, detail.slice(0, 300));
+      throw res.status === 429 || res.status >= 503 ? fail('DeepSeek is busy right now. Try again in a moment.', res.status === 429 ? 429 : 502, undefined, because(res.status, detail)) : fail('Transcription failed.', 502, undefined, because(res.status, detail));
     }
     const data = await res.json();
     return { seconds: typeof data.duration_ms === 'number' ? data.duration_ms / 1000 : undefined, body: { text: String(data.text || '') } };
@@ -325,8 +345,9 @@ const ESTONIAN_ASR: Engine = {
     const headers = { Authorization: `Bearer ${RUNPOD}`, 'Content-Type': 'application/json' };
     const res = await fetch(`${RUNPOD_URL}/${RUNPOD_ET}/runsync?wait=110000`, { method: 'POST', headers, body: JSON.stringify({ input: { audio: encodeBase64(audio) } }), signal: AbortSignal.timeout(125_000) });
     if (!res.ok) {
-      console.error('runpod error', res.status, (await res.text().catch(() => '')).slice(0, 300));
-      throw fail(res.status === 429 ? 'The Estonian speech server is busy right now. Try again in a moment.' : 'Transcription failed.', res.status === 429 ? 429 : 502);
+      const detail = await res.text().catch(() => '');
+      console.error('runpod error', res.status, detail.slice(0, 300));
+      throw fail(res.status === 429 ? 'The Estonian speech server is busy right now. Try again in a moment.' : 'Transcription failed.', res.status === 429 ? 429 : 502, undefined, because(res.status, detail));
     }
     const job = await res.json();
     if (job.status === 'IN_QUEUE' || job.status === 'IN_PROGRESS') {
@@ -335,10 +356,10 @@ const ESTONIAN_ASR: Engine = {
     }
     if (job.status !== 'COMPLETED' || !Array.isArray(job.output?.words)) {
       console.error('runpod job failed', job.status, JSON.stringify(job.error || job.output || '').slice(0, 300));
-      throw fail('Transcription failed.');
+      throw fail('Transcription failed.', 502, undefined, `job ${job.status}`);
     }
     console.log('estonian speech: waited', job.delayTime, 'ms, worked', job.executionTime, 'ms'); // what the server really costs us
-    return { body: { words: job.output.words } };
+    return { body: { words: job.output.words }, log: { waited: job.delayTime, worked: job.executionTime } };
   },
 };
 
@@ -349,11 +370,12 @@ async function transcribe(admin: ReturnType<typeof createClient>, userId: string
   if (audio.length > 8 * 1024 * 1024) return json({ error: 'Audio segment too large.' }, 413);
   const secs = wavSeconds(audio);
   if (!secs || secs > 120) return json({ error: 'Send a 16-bit WAV segment up to 2 minutes long.' }, 400);
+  const t0 = Date.now(), log = (level: 'info' | 'warn' | 'error', data: Record<string, unknown>) => record(admin, userId, 'speech', level, { model: engine.model, seconds: Math.round(secs), ms: Date.now() - t0, ...data });
   const costOf = (s: number) => Math.ceil(s) * engine.usdPerHour / 3600;
   const estimate = toCredits(costOf(secs), SPEECH_MARGIN);
   const { data: hold, error: holdError } = await admin.rpc('hold_credits', { p_user: userId, p_estimate: estimate, p_min: estimate });
   if (holdError) { console.error('hold failed', holdError); return json({ error: 'Billing check failed.' }, 500); }
-  if (!hold) return json({ error: "You're out of AI credits.", code: 'no_credits' }, 402);
+  if (!hold) { log('warn', { status: 402, error: 'out of credits' }); return json({ error: "You're out of AI credits.", code: 'no_credits' }, 402); }
   const settle = async (s: number | null) => {
     const usd = s ? costOf(s) : 0, credits = s ? toCredits(usd, SPEECH_MARGIN) : 0;
     const { data, error } = await admin.rpc('settle_credits', {
@@ -366,10 +388,12 @@ async function transcribe(admin: ReturnType<typeof createClient>, userId: string
   try {
     const heard = await engine.hear(audio);
     const credits = await settle(heard.seconds ?? secs);
+    log('info', { status: 200, credits: credits.charged, ...heard.log });
     return json({ ...heard.body, duration_ms: Math.round((heard.seconds ?? secs) * 1000), credits });
   } catch (e) {
-    const err = e as Error & { status?: number; code?: string; shown?: boolean };
+    const err = e as Error & { status?: number; code?: string; why?: string; shown?: boolean };
     if (!err.shown) console.error('asr error', e);
+    log(err.code === 'warming' ? 'warn' : 'error', { status: err.status || 502, error: err.shown ? err.message : err.name, ...(err.code ? { code: err.code } : {}), ...(err.why ? { why: err.why } : {}) });
     const credits = await settle(null);
     return json({ error: err.shown ? err.message : 'Transcription failed.', ...(err.code ? { code: err.code } : {}), credits }, err.status || 502);
   }
@@ -379,10 +403,10 @@ async function transcribe(admin: ReturnType<typeof createClient>, userId: string
 // A long answer can be lost on the way back to the browser, after it was made and paid for. So every request has a number, its
 // answer is kept for a day (ai_requests, migration 0007), and the same number again gets the same answer: made and charged once.
 declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
-type Answer = { status: number; body: Record<string, unknown> };
+type Answer = { status: number; body: Record<string, unknown>; log?: Record<string, unknown> };
 type Admin = ReturnType<typeof createClient>;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const LOST: Answer = { status: 504, body: { error: 'The connection was lost. Try again.' } };
+const LOST: Answer = { status: 504, body: { error: 'The connection was lost. Try again.' }, log: { why: 'whoever worked on it is gone' } };
 async function once(admin: Admin, userId: string, id: string | null, work: () => Promise<Answer>): Promise<Answer> {
   if (!id) return work();
   const mine = () => admin.from('ai_requests');
@@ -391,7 +415,7 @@ async function once(admin: Admin, userId: string, id: string | null, work: () =>
   if (error) { // it is here already: wait for its answer
     for (const until = Date.now() + LONGEST_DRAW; Date.now() < until; await new Promise(r => setTimeout(r, 2000))) {
       const { data } = await mine().select('status, answer, created_at').eq('user_id', userId).eq('id', id).maybeSingle() as { data: { status: number | null; answer: Record<string, unknown> | null; created_at: string } | null };
-      if (data?.answer) return { status: data.status || 200, body: data.answer };
+      if (data?.answer) return { status: data.status || 200, body: data.answer, log: { again: true } };
       if (!data || Date.now() - Date.parse(data.created_at) > LONGEST_DRAW + 20_000) return LOST; // whoever worked on it is gone
     }
     return LOST;
@@ -456,23 +480,27 @@ Deno.serve(async req => {
   }
 
   // what they sent
-  let body: { system?: unknown; messages?: unknown; effort?: unknown; model?: unknown; task?: unknown; think?: unknown; request?: unknown; wait?: unknown };
+  let body: { system?: unknown; messages?: unknown; effort?: unknown; model?: unknown; task?: unknown; think?: unknown; request?: unknown; wait?: unknown; project?: unknown };
   try { body = await req.json(); } catch { return json({ error: 'Bad request' }, 400); }
   const { system } = body;
   const messages = body.messages as Msg[];
   const effort = ['low', 'medium', 'high'].includes(body.effort as string) ? body.effort as string : 'medium';
   const task = body.task === 'describe' || body.task === 'draw' ? body.task : 'edit';
   const model = typeof body.model === 'string' && body.model ? body.model : null;
-  if (model && !OPENROUTER_MODELS.includes(model)) return json({ error: 'That model is not enabled on the server.' }, 400);
-  if (task === 'describe' && !model) return json({ error: 'Bad request' }, 400);
-  if (task === 'draw' && !(model && PRO_MODELS.includes(model))) return json({ error: 'That model does not draw.' }, 400);
-  if (model && PAID_MODELS.includes(model) && !(await onPaidPlan(admin, user.id))) return json({ error: 'Zhorts Max is part of the paid plans.', code: 'paid_plan' }, 403);
-  if (typeof system !== 'string' || system.length > 30000) return json({ error: 'Bad request' }, 400);
-  if (!Array.isArray(messages) || !messages.length || messages.length > 20) return json({ error: 'Bad request' }, 400);
-  if (JSON.stringify(messages).length > 4_000_000) return json({ error: 'That request is too large.' }, 413);
+  const id = typeof body.request === 'string' && UUID.test(body.request) ? body.request : null, project = typeof body.project === 'string' && SAFE_ID.test(body.project) ? body.project : null;
+  const t0 = Date.now(), about = { task, model: model || PROVIDER };
+  const refuse = (error: string, status = 400, code?: string) => { record(admin, user.id, 'ai', 'warn', { ...about, status, error, ...(code ? { code } : {}) }, id, project); return json({ error, ...(code ? { code } : {}) }, status); };
+  if (model && !OPENROUTER_MODELS.includes(model)) return refuse('That model is not enabled on the server.');
+  if (task === 'describe' && !model) return refuse('Bad request');
+  if (task === 'draw' && !(model && PRO_MODELS.includes(model))) return refuse('That model does not draw.');
+  if (model && PAID_MODELS.includes(model) && !(await onPaidPlan(admin, user.id))) return refuse('Zhorts Max is part of the paid plans.', 403, 'paid_plan');
+  if (typeof system !== 'string' || system.length > 30000) return refuse('Bad request');
+  if (!Array.isArray(messages) || !messages.length || messages.length > 20) return refuse('Bad request');
+  if (JSON.stringify(messages).length > 4_000_000) return refuse('That request is too large.', 413);
 
   // put credits on hold, call the AI, then charge what it really cost
   const provider = model ? 'openrouter' : PROVIDER, margin = model && PRO_MODELS.includes(model) ? PRO_MARGIN : MARGIN;
+  const used = (u: Usage | undefined, credits: number) => u ? { answered: u.model, in: u.input, cached: u.cached, out: u.output, thought: u.thought, finish: u.finish, tries: u.tries, credits } : {};
   const work = async (): Promise<Answer> => {
     let estimate: { hold: number; least: number };
     try { estimate = await estimateCredits(system, messages, model, task); } catch (e) { return { status: 503, body: { error: (e as Error).message } }; }
@@ -495,19 +523,20 @@ Deno.serve(async req => {
     try {
       const plan = model ? await openrouter(model, system, messages, task, effort) : PROVIDER === 'anthropic' ? await anthropic(system, messages, effort) : await deepseek(system, messages, body.think === true);
       const credits = await settle(plan.usage, provider);
-      return { status: 200, body: { reply: plan.reply, ops: plan.ops, ...(plan.text ? { text: plan.text } : {}), provider, model: plan.usage.model, credits } };
+      return { status: 200, log: used(plan.usage, credits.charged), body: { reply: plan.reply, ops: plan.ops, ...(plan.text ? { text: plan.text } : {}), provider, model: plan.usage.model, credits } };
     } catch (e) {
-      const err = e as Error & { status?: number; usage?: Usage };
+      const err = e as Error & { status?: number; usage?: Usage; why?: string };
       // free for the user; what the API billed us for it still goes in the ledger, with 0 credits
       const credits = await settle(err.usage && err.usage.costUSD > 0 ? err.usage : undefined, provider);
       const status = err.status || 502;
       console.error('ai error', status, err.message);
-      return { status: status >= 500 ? 502 : status, body: { error: err.message || 'AI request failed.', credits } };
+      return { status: status >= 500 ? 502 : status, log: { ...used(err.usage, 0), ...(err.why ? { why: err.why } : {}) }, body: { error: err.message || 'AI request failed.', credits } };
     }
   };
-  const id = typeof body.request === 'string' && UUID.test(body.request) ? body.request : null;
   const job = once(admin, user.id, id, work).catch((e): Answer => { console.error('request failed', e); return { status: 500, body: { error: 'AI request failed.' } }; });
-  try { if (typeof EdgeRuntime !== 'undefined') EdgeRuntime?.waitUntil(job); } catch { /* not there when run locally */ } // finished even if the browser is gone
+  const told = job.then(({ status, body: answer, log }) => record(admin, user.id, 'ai', status < 400 ? 'info' : status === 402 ? 'warn' : 'error',
+    { ...about, status, ms: Date.now() - t0, ...(status < 400 ? {} : { error: String(answer.error || '').slice(0, 200) }), ...(answer.code ? { code: answer.code } : {}), ...log }, id, project));
+  try { if (typeof EdgeRuntime !== 'undefined') EdgeRuntime?.waitUntil(told); } catch { /* not there when run locally */ } // finished, and noted, even if the browser is gone
   if (body.wait === true) return slowly(job);
   const { status, body: answer } = await job;
   return json(answer, status);

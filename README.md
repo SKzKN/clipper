@@ -98,6 +98,21 @@ Setup, the same in a Stripe sandbox and the live account:
 
 Before deleting a subscriber's account, cancel their subscription in Stripe.
 
+### Finding out what went wrong
+The app and the `ai` function keep one technical log, `app_log` (`supabase/migrations/0008_log.sql`, checked by `supabase/tests/log.sql`, which undoes itself). Read it from the SQL Editor:
+
+| Question | Ask |
+|---|---|
+| What happened to this person? | `select * from admin_story('person@example.com');` · further back: `admin_story('person@example.com', '14 days')` |
+| What happened in this project, AI edit, request or browser tab? | `select * from admin_story('p_…');` with the id of a project (it is in the address), a run (`run_…`), a request or a tab (`t_…`) |
+| What goes wrong most? | `select * from admin_troubles('7 days');` how many people, on which devices, since which version |
+| Did something get worse? | `select * from admin_health('7 days');` how often it fails and how long it takes for every AI model, edit, transcription, upload, export and first screen, next to the 7 days before |
+
+- `admin_story` puts everything in one order: the app's notes, the server's side of every AI request (same `request` number), credits (a hold that was never settled says STILL ON HOLD), requests that never finished, the chat and the clips.
+- The app's side is `js/journal.js`: every `console.warn`/`console.error`, page errors, files that did not load, the messages people got to read, AI edits step by step, transcriptions, imports, uploads, exports, first-screen times, an AI edit undone within 5 minutes, and a page that ended without a goodbye (`crash`: what it was doing, the steps before, memory where the browser tells it).
+- `version` is when the page that person used was published. Only people who are logged in send notes; they wait on the device while there is no connection.
+- New code: `console.warn('what failed', error)` is enough, with a fixed text first and the error last. `note(kind, data)` may only carry numbers, kinds and ids. Never what people say, type or film, or a name: the privacy policy promises it.
+
 ### Editorial graphics and the editing playbook
 The AI keeps a speaker's footage on screen and layers motion graphics over it instead of replacing it with slides
 (`js/graphics.js`, op `graphics`): footage pages (window + one serif take + mono source/date label), statements,

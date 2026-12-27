@@ -47,6 +47,7 @@ export function timeAgo(ts) {
 }
 
 export function toast(msg, kind = 'info', ms = 2600) {
+  bus.emit('toast', { msg, kind });
   const root = document.getElementById('toasts');
   const el = document.createElement('div');
   el.className = 'toast ' + kind;

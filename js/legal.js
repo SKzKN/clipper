@@ -5,7 +5,7 @@ import { CONTACT_EMAIL, BILLING } from './config.js';
 import { headerHTML, footerHTML, bindHeader } from './marketing.js';
 import { legalPages, lang } from './i18n.js';
 
-const UPDATED = '26 December 2026';
+const UPDATED = '27 December 2026';
 // In another language the whole page comes from its dictionary (js/lang/et.js): change it there too.
 const translated = page => {
   const L = legalPages(); if (!L) return null;
@@ -26,6 +26,7 @@ const PRIVACY = () => `
     <li><b>Your projects.</b> Project names, scripts, captions, edit history and settings, so you can open them on any device.</li>
     <li><b>Your media.</b> Video, photo and audio files you add to a project are uploaded to private storage that only your account can read. Files over 1 GB stay on your device only.</li>
     <li><b>AI usage.</b> For each AI request we record when it happened, which model handled it, how many tokens or seconds it used, what it cost and how many credits it took. We use this to bill credits and to spot problems. The answer itself is kept for about a day, so that a lost connection doesn't cost you twice.</li>
+    <li><b>A technical log.</b> The app notes what it did and what went wrong, and sends that to our server when you are logged in: error messages, how long edits, uploads and exports took, which AI models answered, and your kind of device and browser. We use it only to find and fix problems. It holds nothing you say, type or film, and no names of your files or projects. It is kept for about 30 days.</li>
     <li><b>Your taste.</b> What you say in the chat that you like or don't like, and the look of the videos you export, so that new videos suit you better. It is stored with your account, sent along with your AI edits, and you can see and remove it in AI settings.</li>
     <li><b>In your browser.</b> Projects and media are also kept in your browser's local storage and IndexedDB so the editor is fast and works offline. If you add your own Claude API key, it is stored only in your browser.</li>
   </ul>

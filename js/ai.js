@@ -11,6 +11,7 @@ import { openPictures } from './pictures.js';
 import { LIBRARY, libraryKit, fromLibrary } from './style-library.js';
 import { transformAt } from './engine.js';
 import { clamp, snapFrame, uid, bus, numberFor, chance, seedChance } from './util.js';
+import { noteRun, doing } from './journal.js';
 import { brandKit, brandForAI, keepBrand } from './brand.js';
 import { normalizeDraw, pictureOf, ICON_NAMES } from './infographic.js';
 import { GRAPHIC_KINDS, FONTS, normalizeKit, markWords, GLOW, drawGraphic, kitTheme, loadFonts } from './graphics.js';
@@ -1210,7 +1211,7 @@ async function aiStep(step, body, note) {
   const t0 = performance.now(), rec = { step, asked: body.model || 'server default' };
   if (RUN?.gone) throw RUN.gone;
   try {
-    const r = await invokeAI(body, await requestNumber(body));
+    const r = await invokeAI(body, rec.req = await requestNumber(body) || crypto.randomUUID?.(), RUN?.projectId);
     Object.assign(rec, { ok: true, model: r.model, provider: r.provider, secs: +((performance.now() - t0) / 1000).toFixed(1), credits: r.credits?.charged || 0, out: note ? note(r) : undefined });
     RUN?.steps.push(rec); return r;
   } catch (e) {
@@ -2234,9 +2235,9 @@ export async function plan(p, text, ctx) {
         graphics: (gfx?.items || []).map(i => ({ kind: i.kind, at: i.src ?? i.at, duration: i.duration, layout: i.layout, text: i.headline || i.stat || i.quote || i.name || '', points: i.points || i.draw?.items?.map(x => x?.label), draw: i.draw?.type, synced: !!i.points_src })),
         source: p.media.filter(m => m.type === 'video').map(m => ({ name: m.name, seconds: +(m.duration || 0).toFixed(1) })),
       });
-      saveRun(run);
+      saveRun(run); noteRun(run);
     };
-    let own = null; under = null;
+    let own = null; under = null; const over = doing('edit');
     try {
       const offer = await chooseShort(p, text, ctx); if (!offer) own = wantsOwnStyle(p, text) && tells(p, text) && claudeMode() === 'server' ? { story: true, kit: normalizeKit(BARE), charged: 0 } : await ownStyle(p, text, ctx);
       if (own?.story) registerKit(own.kit);
@@ -2254,7 +2255,7 @@ export async function plan(p, text, ctx) {
       if (own?.kit && !own.story) wear(r, own);
       r.warning = e.code === 'no_credits' ? `${e.message} Used the built-in engine instead.` : `${aiName()} request failed (${e.message}) — used the built-in engine instead.`;
       return r;
-    }
+    } finally { over(); }
   }
   const r = local(); r.ops = keepBrand(p, r.ops); r.engine = 'local';
   if (FROM_SCRATCH.test(text)) r.warning = 'Log in to have a style designed for this video.';
