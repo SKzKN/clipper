@@ -176,6 +176,8 @@ const site = {
   // words drawn into the sample video, and its captions
   'MTWTF': 'ETKNR', 'time?': 'aega?', 'for the real': 'päris tööks',
   'work, first': 'kõigepealt', 'Your week is': 'Sinu nädal on', 'backwards': 'valepidi',
+  'Why people': 'Miks vaataja', 'scroll past': 'edasi kerib', 'People scroll past for two reasons.': 'Vaataja kerib edasi kahel põhjusel.', 'A slow start and long silences.': 'Veniv algus ja vaikus lausete vahel.',
+  'Start strong and cut the pauses.': 'Alusta põhilisest ja lõika pausid välja.', 'Viewers': 'Vaatajad', 'Slow start': 'Veniv algus', 'Silence': 'Vaikus', 'They stay': 'Vaataja jääb',
   'Stop work': 'Lõpeta töö', 'at four': 'kell neli', 'I stop working at four.': 'Ma lõpetan töö kell neli.',
   'The last hour is never the good one.': 'Viimane tund pole kunagi see hea.', 'Go home and sleep on it.': 'Mine koju ja mõtle hommikul edasi.', 'Nobody needs a longer list.': 'Keegi ei vaja pikemat nimekirja.',
   'You need fewer things on it.': 'Sinna on vaja vähem asju.', 'Pick one and protect it.': 'Vali üks ja hoia seda.',

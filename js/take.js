@@ -73,9 +73,9 @@ const box = (x, X, Y, W, H, r) => { x.beginPath(); x.roundRect(X, Y, W, H, Math.
 const line = (x, c, w, pts) => { x.strokeStyle = c; x.lineWidth = w; x.lineCap = x.lineJoin = 'round'; x.beginPath(); pts.forEach((p, i) => (i ? (p.length === 4 ? x.quadraticCurveTo(...p) : x.lineTo(...p)) : x.moveTo(...p))); x.stroke(); };
 const disc = (x, c, X, Y, r, r2 = r) => { x.fillStyle = c; x.beginPath(); x.ellipse(X, Y, r, r2, 0, 0, 7); x.fill(); };
 
-// the person, in a frame of 540 by 960. t: seconds, p: the piece of the take (what they are doing)
-export function person(x, t, p) {
-  const talk = !p.quiet, ask = p.k === 'out', f = Math.floor(t * 11), n = Math.abs(Math.sin(f * 12.9898) * 43758.5) % 1, open = talk ? (n < .18 ? 0 : .25 + n * .75) : 0, two = p.nth === 2 && p.k === 'keep';
+// the person, in a frame of 540 by 960. t: seconds, p: the piece of the take (what they are doing), says: the sentence with a "two" in it
+export function person(x, t, p, says = 2) {
+  const talk = !p.quiet, ask = p.k === 'out', f = Math.floor(t * 11), n = Math.abs(Math.sin(f * 12.9898) * 43758.5) % 1, open = talk ? (n < .18 ? 0 : .25 + n * .75) : 0, two = p.nth === says && p.k === 'keep';
   const nod = talk ? Math.sin(t * 2.6) * 5 + Math.sin(t * 6.1) * 2 : 0, lean = Math.sin(t * .9) * .02 + (p.quiet ? -.05 : ask && p.t.startsWith('wait') ? Math.sin(t * 7) * .035 : 0), blink = t % 2.9 < .11, gaze = p.quiet ? [9, -3] : ask ? [5, -5] : [0, 0];
   // the room: one grey in four depths, so the person stands out
   x.fillStyle = MAN.wall; x.fillRect(0, 0, 540, 960); disc(x, MAN.sun, 452, 196, 138); disc(x, MAN.sun2, 452, 196, 92);
@@ -109,7 +109,7 @@ export function person(x, t, p) {
   x.fillStyle = MAN.roll; box(x, 212, 606, 116, 54, 22); x.fill(); x.restore();
   // microphone
   x.save(); x.translate(424, 742); line(x, MAN.mic, 15, [[150, 210], [70, 150], [8, 62]]); x.rotate(-.5); x.fillStyle = MAN.mic; box(x, -44, -76, 88, 146, 44); x.fill(); x.fillStyle = MAN.mesh; box(x, -33, -65, 66, 62, 31); x.fill(); x.fillStyle = MAN.band; x.fillRect(-44, 6, 88, 11); x.restore();
-  // two fingers for "two hours"
+  // two fingers for the "two"
   const up = two ? back((t - .35) / .4) * (1 - soft((t - 3.2) / .35)) : 0;
   if (up > .01) { x.save(); x.translate(112, 1010 - up * 262); x.rotate(-.1 + Math.sin(t * 3) * .025); line(x, MAN.roll, 86, [[-14, 330], [4, 96]]); line(x, MAN.skin, 27, [[-14, 6], [-30, -92]]); line(x, MAN.skin, 27, [[16, 6], [26, -98]]); x.fillStyle = MAN.skin; box(x, -40, -8, 82, 84, 30); x.fill(); disc(x, MAN.skin2, 34, 14, 15, 17); disc(x, MAN.skin2, 14, 18, 14, 17); line(x, MAN.skin, 25, [[-28, 44], [2, 30]]); line(x, MAN.skin3, 5, [[-22, 58], [6, 46]]); x.restore(); }
 }
@@ -133,6 +133,33 @@ function week(x, r, T) {
   x.restore();
 }
 
+// why people scroll past, drawn while it is talked about: how many still watch, from the first second to the last. T as above
+const LOST = [1, .74, .5, .46, .43, .4, .22, .16, .12], KEPT_ON = [1, .98, .96, .95, .93, .92, .91, .9, .89];
+function leaving(x, r, T) {
+  x.save(); x.translate(r.x, r.y); x.fillStyle = HUE.pale; box(x, 0, 0, r.w, r.h, 26); x.fill(); x.clip();
+  const pad = 24, gap = 9, top = 58, ch = r.h - top - pad, cw = (r.w - pad * 2 - gap * 8) / 9, push = soft((T - 7.1) / .45), bar = push * ch * .36, room = ch - bar - 6 * push;
+  x.textBaseline = 'middle'; x.textAlign = 'left'; x.fillStyle = HUE.ink; x.font = `800 27px ${BG}`; x.globalAlpha = soft((T - 1.35) / .3); x.fillText(tr('Viewers'), pad + 2, 33); x.globalAlpha = 1;
+  LOST.forEach((lost, i) => {
+    const X = pad + i * (cw + gap), on = cl(back((T - 1.35 - i * .05) / .35)); if (on <= 0) return;
+    const h = room * on * mixN(mixN(1, lost, soft((T - 2.1 - i * .07) / .45)), KEPT_ON[i], soft((T - 7.2 - i * .05) / .5));
+    x.fillStyle = '#fff'; box(x, X, top + ch - room * on, cw, room * on, 11); x.fill(); if (h > 9) { x.fillStyle = HUE.pink; box(x, X + 4, top + ch - h + 4, cw - 8, h - 8, 8); x.fill(); }
+  });
+  // the two reasons, each over the place where people go
+  [['Slow start', 3.1, 2, 0, 0], ['Silence', 4.75, 6, 1, 1]].forEach(([t, t0, i, right, row]) => {
+    const k = back((T - t0) / .35) * (1 - push); if (k <= 0) return; x.font = `800 32px ${BG}`;
+    const w = x.measureText(t = tr(t)).width + 74, X = right ? r.w - pad - w : pad + i * (cw + gap), Y = top + 10 + row * 66, px = pad + i * (cw + gap) + cw / 2, to = top + ch * (1 - LOST[i]) - 8;
+    x.save(); x.globalAlpha = cl(k); line(x, HUE.ink, 6, [[px, Y + 30], [px, Math.max(Y + 58, to - 8)]]); disc(x, HUE.ink, px, Math.max(Y + 58, to - 8), 8);
+    x.translate(X + w / 2, Y + 27); x.scale(k, k); x.fillStyle = HUE.ink; box(x, -w / 2, -27, w, 54, 14); x.fill(); x.fillStyle = HUE.pink; x.fillText(String(row + 1), -w / 2 + 18, 2); x.fillStyle = '#fff'; x.fillText(t, -w / 2 + 52, 2); x.restore();
+  });
+  if (push > 0) { // in the middle: on a wide screen the requests lie over the left edge
+    const k = back((T - 7.15) / .5), t = tr('They stay'); let s = Math.min(84, ch * .24); x.save(); x.translate((1 - k) * -r.w, 0); x.fillStyle = HUE.ink; box(x, pad - 4, top - 4, r.w - pad * 2 + 8, ch * .36 + 2, 15); x.fill();
+    x.fillStyle = '#fff'; x.textAlign = 'center'; x.letterSpacing = '-2px'; x.font = `800 ${s}px ${BG}`; const w = x.measureText(t).width; if (w > 356) x.font = `800 ${s * 356 / w}px ${BG}`; x.fillText(t, r.w / 2, top + ch * .18); x.letterSpacing = '0px'; x.restore();
+  }
+  x.restore();
+}
+// What the filmed speaker in the first video says: two fingers in the first sentence, a laugh with a hand on the head in the second.
+export const SCROLL = { title: ['Why people', 'scroll past'], lines: ['People scroll past for two reasons.', 'A slow start and long silences.', 'Start strong and cut the pauses.'], sketch: leaving, two: 0 };
+
 // "why bees dance" from "Make me a short about why bees dance, 20 seconds", in English or Estonian: the visitor's own words as a title
 export function gist(s) {
   s = String(s || '').replace(/\s+/g, ' ').trim()
@@ -155,11 +182,11 @@ const mixR = (a, b, k) => ({ x: mixN(a.x, b.x, k), y: mixN(a.y, b.y, k), w: mixN
 function paintTake(x, W, H, st, p, lt) {
   const T = p.at + (p.k === 'keep' ? lt : 0), own = st.words, dv = st.draw * soft((T - 1.15) / .45) * (1 - soft((T - 9.35) / .4)), hv = st.hook, frame = mixR(mixR(FULL, REST, hv), PIP, dv);
   x.save(); x.scale(W / 540, H / 960); x.fillStyle = '#fff'; x.fillRect(0, 0, 540, 960);
-  if (dv > 0) { const r = { x: 22, y: mixN(22, 222, hv), w: 496, h: mixN(646, 446, hv) }; x.save(); x.globalAlpha = cl(dv * 2); x.translate(270, r.y + r.h / 2); x.scale(.9 + .1 * dv, .9 + .1 * dv); x.translate(-270, -r.y - r.h / 2); week(x, r, T); x.restore(); }
+  if (dv > 0) { const r = { x: 22, y: mixN(22, 222, hv), w: 496, h: mixN(646, 446, hv) }; x.save(); x.globalAlpha = cl(dv * 2); x.translate(270, r.y + r.h / 2); x.scale(.9 + .1 * dv, .9 + .1 * dv); x.translate(-270, -r.y - r.h / 2); (st.sketch || week)(x, r, T); x.restore(); }
   // the speaker, cropped to the frame. With the pauses gone every sentence is a little closer or further away, as an editor would cut it
   const near = (st.cut ? [1, 1.16, 1.05][p.nth] || 1 : 1) * (st.near || 1), wide = Math.max(frame.w / 540, frame.h / 960), z = mixN(wide, 190 / 372, dv) * mixN(near, 1, dv);
   x.save(); box(x, frame.x, frame.y, frame.w, frame.h, frame.r); x.clip();
-  if (!st.film?.draw(x, p, frame, z)) { x.translate(frame.x + frame.w / 2, frame.y + frame.h * mixN(mixN(.47, .5, hv), .53, dv)); x.scale(z, z); x.translate(-270, -mixN(mixN(451, 480, hv), 418, dv)); person(x, p.k === 'keep' ? lt : p.raw + lt, p); }
+  if (!st.film?.draw(x, p, frame, z)) { x.translate(frame.x + frame.w / 2, frame.y + frame.h * mixN(mixN(.47, .5, hv), .53, dv)); x.scale(z, z); x.translate(-270, -mixN(mixN(451, 480, hv), 418, dv)); person(x, p.k === 'keep' ? lt : p.raw + lt, p, st.two); }
   x.restore();
   if (hv > 0) headline(x, own ? twoLines(own) : (st.title || ['Your week is', 'backwards']).map(tr), hv);
   if (st.caps > 0 && !p.quiet) { const w = (own || tr((p.k === 'keep' && st.lines?.[p.nth]) || p.t)).replace(/[.,…]+$/, '').split(' '), n = Math.max(1, Math.round(w.length / 2.6)), i = Math.min(n - 1, Math.floor(lt / p.d * n)), s = Math.ceil(w.length / n), t = lt - i * p.d / n, words = w.slice(i * s, i * s + s).join(' '), pop = Math.min(1, .72 + .28 * back(t / .16)) * (.4 + .6 * back(st.caps));
@@ -188,8 +215,8 @@ export const THREE = [
   { on: DONE, still: [5, 2.4] },
 ];
 export function takeVideo(c, o = {}) {
-  const want = { cut: 0, caps: 0, hook: 0, draw: 0, short: 0, ...o.on }, run = { ...want }, st = { ...want, words: gist(o.words), look: o.look || null, title: o.title, lines: o.lines, film: o.film }; let last = 0;
-  const aim = k => (st.words && k !== 'caps' ? +(k === 'hook') : want[k]); // with someone's own words the title is on, and the drawing of the week would not fit
+  const want = { cut: 0, caps: 0, hook: 0, draw: 0, short: 0, ...o.on }, run = { ...want }, st = { ...want, words: gist(o.words), look: o.look || null, title: o.title, lines: o.lines, sketch: o.sketch, two: o.two, film: o.film }; let last = 0;
+  const aim = k => (st.words && k !== 'caps' ? +(k === 'hook') : want[k]); // with someone's own words the title is on, and the drawing would not fit
   const it = Live.add(c, { film: o.film, play: o.play, fps: o.fps || 60, from: o.from, ratio: o.ratio, on: o.time, still: o.still || [5, 2.4], show: () => (!want.cut ? TAKE : want.short ? KEPT.filter(p => p.nth !== 1) : KEPT),
     draw: (x, W, H, it, i, lt) => {
     const now = performance.now(), dt = Math.min(.05, (now - last) / 1000); last = now; st.cut = want.cut;
