@@ -134,35 +134,44 @@ export async function hasSound(blob) {
 // goes by that clock too. A sound that can't be read this way stays with its player.
 const AHEAD = PHONE ? 60 : 180, WHOLE = PHONE ? 240 : 900, LONG = 30, SOFT = 0.004; // seconds: read in advance · the longest sound opened in one piece · the longest part · the soft edge at a cut
 export const STILL = 250;
-const hush = p => { if (p?.node) { try { p.node.stop(); } catch {} p.gain.disconnect(); p.node = p.gain = null; } };
+// falls silent within a few thousandths of a second, so that nothing clicks
+const hush = p => { if (!p?.node) return; const { node, gain } = p, t = gain.context.currentTime; p.node = p.gain = null; try { gain.gain.cancelScheduledValues(t); gain.gain.setTargetAtTime(0, t, SOFT / 2); node.stop(t + SOFT * 5); } catch {} };
+let quiet; const QUIET = () => quiet ||= new OfflineAudioContext(1, 1, 48000); // opens sounds before there is a sound card to play them on
 export class Placed {
   // file(mediaId) → its Blob · out(trackId) → where the sound of that track goes
   constructor(ac, file, out) { Object.assign(this, { ac, file, out, open: new Map(), bits: [], parts: new Map(), bad: new Set(), queue: null, zero: null, now: 0, still: 0, saw: Infinity, looked: false }); }
   has(c) { return c.type === 'audio' && this.open.has(c.mediaId) && !this.bad.has(c.id) && (c.speed || 1) === 1; }
+  // How a clip's sound is opened: a function (from, to) → { buffer, at }; or nothing when it has to stay with its player
+  async way(id, secs) {
+    try {
+      const blob = await this.file(id), x = blob && await soundIndex(blob), dec = () => this.ac || QUIET(); if (!blob) return;
+      if (x && startsOf(x)) { x.d = x.tt = x.el = x.mv = null; return (a, b) => openPart(x, a, b, dec()).catch(async () => { x.blob = await this.file(id); return openPart(x, a, b, dec()); }); } // after a sleep a phone may ask to have the file handed over anew
+      if (secs(id) <= this.whole() && blob.size < this.whole() * 5e5) { const buffer = await openSound(blob, dec); return async () => ({ buffer, at: 0 }); }
+    } catch (e) { console.warn('this sound stays with its player', e?.message); }
+    return null;
+  }
+  whole() { return WHOLE; }
   // Looks into the files. secs(mediaId) → how long each is
   async look(clips, secs) {
     const open = new Map();
-    for (const id of new Set(clips.map(c => c.mediaId))) {
-      try {
-        const blob = await this.file(id), x = blob && await soundIndex(blob); if (!blob) continue;
-        if (x && startsOf(x)) open.set(id, (a, b) => openPart(x, a, b, this.ac).catch(async () => { x.blob = await this.file(id); return openPart(x, a, b, this.ac); })); // after a sleep a phone may ask to have the file handed over anew
-        else if (secs(id) <= WHOLE && blob.size < WHOLE * 5e5) { const buffer = await openSound(blob, () => this.ac); open.set(id, async () => ({ buffer, at: 0 })); }
-      } catch (e) { console.warn('this sound stays with its player', e?.message); }
-    }
+    for (const id of new Set(clips.map(c => c.mediaId))) { const way = await this.way(id, secs); if (way) open.set(id, way); }
     this.looked = true; if (this.zero !== null) return; // nobody waited for it: the players are at work already
     this.open = open; this.take(clips);
   }
   // The clips that sound. Called again when the edit has changed: what is gone falls silent, what is new is read.
   take(clips) {
-    const all = new Map(clips.filter(c => !c.disabled && this.has(c)).map(c => [[c.id, c.mediaId, c.in, c.start, c.duration, c.volume, c.trackId].join(), c]));
+    const all = new Map(clips.filter(c => !c.disabled && this.has(c)).map(c => [[c.id, c.mediaId, c.in, c.start, c.duration, c.trackId].join(), c]));
     const had = new Set(this.bits.map(b => b.key)); this.bits = this.bits.filter(b => all.has(b.key) || (hush(this.parts.get(b.id)), this.parts.delete(b.id), false));
-    for (const [key, c] of all) if (!had.has(key)) for (let a = 0; a < c.duration; a += LONG) this.bits.push({ id: key + ' ' + a, key, c: { ...c }, in: c.in + a, start: c.start + a, duration: Math.min(LONG, c.duration - a) });
+    for (const [key, c] of all) if (!had.has(key)) for (let a = 0; a < c.duration; a += LONG) this.bits.push({ id: key + ' ' + a, key, c: { ...c }, loud: c.volume ?? 1, in: c.in + a, start: c.start + a, duration: Math.min(LONG, c.duration - a) });
+    for (const b of this.bits) { const v = all.get(b.key).volume ?? 1; if (v === (b.loud ?? 1)) continue; b.loud = v; this.parts.get(b.id)?.loud?.gain.setTargetAtTime(v, this.ac.currentTime, 0.02); }
     this.bits.sort((a, b) => a.start - b.start); this.read();
   }
   // Reads what is needed in the next while, the nearest first, and lets go of what has been
-  next() { return this.bits.find(b => !this.parts.has(b.id) && !this.bad.has(b.c.id) && b.start < this.now + AHEAD && b.start + b.duration > this.now - 1); }
+  next() { return this.bits.find(b => !this.parts.has(b.id) && !this.bad.has(b.c.id) && this.near(b)); }
+  near(b) { return b.start < this.now + AHEAD && b.start + b.duration > this.now - 1; }
+  past(b) { return b.start + b.duration < this.now - 1; }
   read() {
-    for (const b of this.bits) if (b.start + b.duration < this.now - 1) this.parts.delete(b.id);
+    for (const b of this.bits) if (this.past(b)) this.parts.delete(b.id);
     if (!this.queue && this.next()) this.queue = (async () => {
       for (let b; (b = this.next());) {
         let p, lost = false; try { p = await this.open.get(b.c.mediaId)(b.in, b.in + b.duration + SOFT); } catch { lost = true; }
@@ -181,14 +190,15 @@ export class Placed {
   runs() { const a = this.ac.currentTime, moves = a > this.saw; this.saw = a; return moves && a > 0.05 && this.ac.state === 'running'; }
   // The clock begins: it is second t of the edit now (before 0: the edit begins that much later)
   start(t) {
+    for (const p of this.parts.values()) hush(p);
     this.zero = this.ac.currentTime - t; this.now = t; this.card = null; this.still = 0; this.tick = performance.now();
     this.read(); for (const b of this.bits) this.place(b, this.parts.get(b.id));
   }
   place(b, p) {
     if (this.zero === null || !p || p.node) return;
-    const when = this.zero + b.start, stop = when + b.duration, from = Math.max(when + Math.max(0, p.at - b.in), this.ac.currentTime + 0.005), v = b.c.volume ?? 1; if (from >= stop) return;
-    const s = p.node = this.ac.createBufferSource(), g = p.gain = this.ac.createGain(), l = g.gain; s.buffer = p.buffer; s.connect(g); g.connect(this.out(b.c.trackId));
-    l.setValueAtTime(0, from); l.linearRampToValueAtTime(v, from + SOFT); l.setValueAtTime(v, stop); l.linearRampToValueAtTime(0, stop + SOFT); // each part melts into the next: no click
+    const when = this.zero + b.start, stop = when + b.duration, from = Math.max(when + Math.max(0, p.at - b.in), this.ac.currentTime + 0.005); if (from >= stop) return;
+    const s = p.node = this.ac.createBufferSource(), g = p.gain = this.ac.createGain(), l = g.gain, loud = p.loud = this.ac.createGain(); loud.gain.value = b.loud; s.buffer = p.buffer; s.connect(g); g.connect(loud); loud.connect(this.out(b.c.trackId));
+    l.setValueAtTime(0, from); l.linearRampToValueAtTime(1, from + SOFT); l.setValueAtTime(1, stop); l.linearRampToValueAtTime(0, stop + SOFT); // each part melts into the next: no click
     s.start(from, Math.max(0, b.in + from - when - p.at), stop + SOFT - from);
   }
   stop() { this.zero = null; this.now = this.still = 0; for (const p of this.parts.values()) hush(p); }
@@ -200,4 +210,39 @@ export class Placed {
     const q = a - this.zero; this.now = Math.abs(q - t) > 0.12 ? q : t + (q - t) * 0.1;
     this.read(); return this.now;
   }
+}
+
+// ---------------------------------------------------------------- the sound while playing in the app
+// The same for playing. In Safari's engine a player of sound comes up to 0.4 s late, and moving it forward makes it late again: the sound
+// stuttered at every cut, and in long shots too. Here all has to start at a tap, so what comes next is read while nothing plays.
+// An iPhone whose page can't ask for it would be silent with its switch on silent: there the sound stays with the players.
+export const LIVE = typeof OfflineAudioContext === 'function' && (!/iPhone|iPad|iPod/.test(navigator.userAgent) && !(navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform)) || !!navigator.audioSession);
+export class Live extends Placed {
+  constructor(file, out) { super(null, file, out); this.found = new Map(); this.asked = new Set(); this.looking = 0; this.all = true; this.began = 0; }
+  whole() { return 120; } // a sound that can only be opened whole stays in memory for as long as the project is open
+  near(b) { return this.all || super.near(b); }
+  past(b) { return !this.all && (super.past(b) || b.start > this.now + 2 * AHEAD); }
+  // t: where playing would begin. Clips already looked into are not looked into again
+  async look(clips, secs, t) {
+    this.looking++;
+    for (const id of new Set(clips.map(c => c.mediaId))) {
+      if (this.asked.has(id)) continue; this.asked.add(id);
+      const way = await this.way(id, secs); if (way) this.found.set(id, way); else if (way === undefined) this.asked.delete(id); // it is not on this device yet
+    }
+    this.looking--; if (this.zero !== null) return; // it plays already; from the next time on
+    this.now = t; this.take(clips);
+  }
+  take(clips) {
+    if (this.zero === null) this.open = new Map(this.found);
+    this.all = clips.reduce((n, c) => n + (c.type === 'audio' && !c.disabled ? c.duration : 0), 0) <= AHEAD * 1.5; // a short video is kept whole, so it can start again at once
+    super.take(clips);
+  }
+  // Are there clips whose sound may be readable, but has not been looked into to the end?
+  lacks(clips) { return clips.some(c => c.type === 'audio' && !c.disabled && !this.found.has(c.mediaId) && (this.looking || !this.asked.has(c.mediaId))); }
+  // The tap on play, then asked at every picture: is there still something to wait for, a file, the sound card or the first words? Not for long.
+  begin(ac, t) { this.ac = ac; this.now = t; this.began = performance.now(); this.saw = Infinity; this.read(); }
+  waits(t) { return performance.now() - this.began < 500 && (this.looking || !this.runs() || this.bits.some(b => t >= b.start && t < b.start + b.duration && !this.parts.has(b.id) && !this.bad.has(b.c.id))); }
+  // When the card has stood still and runs again, all is placed anew from here
+  time(t) { if (this.still > STILL && this.ac.currentTime !== this.card) { this.start(t); return t; } return super.time(t); }
+  rest() { this.stop(); this.parts.clear(); this.bits = []; }
 }

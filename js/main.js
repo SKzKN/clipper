@@ -10,7 +10,7 @@ import { mountGallery } from './gallery.js';
 import { mountLegal } from './legal.js';
 import { mountVibe } from './vibe.js';
 import { mountStudio } from './studio.js';
-import { toast, bus, pageLetters } from './util.js';
+import { toast, bus, pageLetters, PHONE } from './util.js';
 import { notYet } from './ui.js';
 import { initCloud, cloudEnabled, user, onAuthChange, rememberAfterLogin, passwordResetPending, projectHere } from './cloud.js';
 import { mountLogin } from './login.js';
@@ -141,7 +141,7 @@ addEventListener('popstate', () => { const turn = current; setTimeout(() => { if
 bus.on('notyet', () => notYet());
 onWoke(() => { if (S.project && engine.p === S.project && !engine.playing) { engine.sync(); engine.draw(); } }); // the picture can be gone after a sleep
 for (const leaving of ['beforeunload', 'pagehide']) addEventListener(leaving, () => saveBeforeLeaving(S.project));
-document.addEventListener('visibilitychange', () => { if (document.hidden) saveBeforeLeaving(S.project); }); // a phone may throw a sleeping page away without another word
+document.addEventListener('visibilitychange', () => { if (!document.hidden) return; if (PHONE && !engine.placed) engine.pause(); saveBeforeLeaving(S.project); }); // a phone may throw a sleeping page away without another word
 // Signing in or out changes the header, the project list and who may open an editor.
 onAuthChange(u => {
   const h = location.hash.replace(/^#/, '') || '/';

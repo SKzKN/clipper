@@ -1,7 +1,8 @@
 // Canvas compositor + playback engine. Draws any frame of the timeline, plays media/music in sync.
-import { STYLES, canvasSize, clipsOn, end, timelineDuration, mediaURL, mediaOf, roleTrack, renewMedia, clipLoad, clipsComing } from './store.js';
+import { STYLES, canvasSize, clipsOn, end, timelineDuration, mediaURL, mediaOf, roleTrack, renewMedia, clipLoad, clipsComing, mediaStore } from './store.js';
 import { clamp, lerp, easeInOut, easeOut, bus, PHONE } from './util.js';
 import { MusicPlayer, musicLevel } from './music.js';
+import { Live, LIVE } from './sound.js';
 import { cover, drawGraphic, drawBlockCaption, drawGlowCaption, themeFor, fontsReady, drawProgress, paperGrid, hexOf, contrast } from './graphics.js';
 import { CAPTION_THEMES, drawThemedCaption } from './captions.js';
 import { boardFits, boardAt, modeOf, drawBoardGround, drawBoardFootage, drawBoardEdge, drawBoardTitle, drawBoardGraphic, boardClip } from './board.js';
@@ -381,14 +382,17 @@ export class Engine {
     this.timeFns = new Set(); this.stateFns = new Set();
     this.trackGains = {}; this.analysers = {};
     this.lead = {}; this.drag = DRAG; // seconds, see pace()
+    // who places the sound on the sound card's clock: an export (placed), playing in the app (live), and which of the two is at work (sound)
+    this.placed = this.sound = null; this.live = this.liveSound();
   }
+  liveSound() { return new Live(id => mediaStore.get(id), id => this.trackGain(id)); }
   onTime(fn) { this.timeFns.add(fn); return () => this.timeFns.delete(fn); }
   onState(fn) { this.stateFns.add(fn); return () => this.stateFns.delete(fn); }
   emitTime() { this.timeFns.forEach(f => f(Math.max(0, this.t))); }
   emitState() { this.stateFns.forEach(f => f(this.playing)); }
 
   setProject(p) {
-    if (this.p !== p) { this.pause(); for (const id in this.els) this.close(id); this.t = 0; this.lead = {}; this.drag = DRAG; }
+    if (this.p !== p) { this.pause(); for (const id in this.els) this.close(id); this.t = 0; this.lead = {}; this.drag = DRAG; this.live.rest(); this.live = this.liveSound(); }
     this.p = p; this.resize(); this.refresh();
   }
   resize(scale = this.scale) {
@@ -405,8 +409,19 @@ export class Engine {
     const ids = new Set(this.p.clips.map(c => c.id));
     for (const id in this.els) if (!ids.has(id)) this.close(id);
     this.t = clamp(this.t, 0, Math.max(0, this.duration()));
-    this.updateMix(); this.placed?.take(this.p.clips); this.sync(); this.draw();
+    this.updateMix(); (this.placed || this.sound)?.take(this.p.clips); this.sync(); this.draw(); this.prepare();
   }
+  // Reads the sound that comes next while nothing plays, so that it is there at the tap on play
+  prepare() {
+    clearTimeout(this._prepare); if (!LIVE || this.placed || this.playing) return;
+    this._prepare = setTimeout(async () => {
+      const live = this.live; if (!this.p || this.playing || this.placed) return;
+      await this.look();
+      if (this.live !== live || this.playing || this.placed) return;
+      this.sync(); for (const [id] of this.players('AUDIO')) if (!this.want.has(id)) this.close(id); // not needed any more
+    }, 120);
+  }
+  look() { const p = this.p; return this.live.look(p.clips.filter(c => c.type === 'audio' && mediaURL[c.mediaId]), id => mediaOf(p, id)?.duration || Infinity, this.t >= this.duration() - 0.01 ? 0 : this.t); }
 
   // ---------- audio ----------
   ensureAudio() {
@@ -485,7 +500,7 @@ export class Engine {
   unlock() {
     if (!this.p) return;
     for (const [tag, type] of [['AUDIO', 'audio'], ['VIDEO', 'video']]) {
-      const cuts = this.p.clips.filter(c => c.type === type && !c.disabled && mediaURL[c.mediaId]), need = Math.min(this.most(), cuts.length);
+      const cuts = this.p.clips.filter(c => c.type === type && !c.disabled && mediaURL[c.mediaId] && !this.sound?.has(c)), need = Math.min(this.most(), cuts.length);
       for (let n = this.players(tag).length; n < need; n++) { const rec = this.els['spare ' + tag + n] = this.newPlayer(tag); rec.mediaId = cuts[0].mediaId; rec.el.src = mediaURL[rec.mediaId]; }
       for (const [, r] of this.players(tag)) if (r.el.paused) { r.el.play().catch(() => {}); r.el.pause(); }
     }
@@ -511,9 +526,9 @@ export class Engine {
   }
   sync() {
     if (!this.p) return;
-    const t = this.playing && this.t < 0 ? this.t : this.viewT(), later = [], now = [], early = new Set(), rate = this.rate || 1, lead = this.placed ? this.lead.out : Math.max(0, this.lead.live - this.drag);
+    const t = this.playing && this.t < 0 ? this.t : this.viewT(), later = [], now = [], early = new Set(), rate = this.rate || 1, own = this.playing ? this.sound : this.placed || this.live, lead = own ? this.lead[this.way()] : Math.max(0, this.lead.live - this.drag);
     for (const c of this.p.clips) {
-      if (c.disabled || this.placed?.has(c)) continue;
+      if (c.disabled || own?.has(c)) continue;
       if (this.playing && isDrawn(c) && c.start > t && c.start - t < 1.6) warm(c.graphic.draw, c.in || 0, 1); // the pictures of the next part, before it begins
       if (c.type !== 'video' && c.type !== 'audio' && !(c.type === 'graphic' && c.mediaId && mediaOf(this.p, c.mediaId)?.type === 'video')) continue;
       if (t >= c.start && t < end(c)) now.push(c); else if (c.start > t && c.start - t < 4) later.push(c);
@@ -530,9 +545,9 @@ export class Engine {
         if (el.paused) {
           if (Math.abs(el.currentTime - target) > 0.05) { rec.early = null; try { el.currentTime = target; } catch {} } // a cued clip is already on its frame: seeking again would blank it
           else if (c.start > 0.01 && t - c.start < 0.1 && el.readyState >= 3 && !el.seeking) this.watch(rec, c.start - t);
-          el.play().catch(() => {});
+          el.play().catch(() => {}); rec.moved = performance.now();
         }
-        else if (Math.abs(el.currentTime - target) > 0.3) el.currentTime = target;
+        else this.fetch(rec, target, fast);
       } else {
         if (!el.paused) el.pause();
         if (Math.abs(el.currentTime - target) > 0.02) { try { el.currentTime = target; } catch {} }
@@ -560,11 +575,21 @@ export class Engine {
       for (const [id, r] of all) if (!this.want.has(id)) { if (over-- > 0) this.close(id); else if (!r.el.paused) r.el.pause(); } else if (!r.el.paused && !early.has(id) && !now.some(c => c.id === id)) r.el.pause();
     }
   }
+  // A player that is far from where it should be is moved there. In Safari's engine that takes a while each time, so it would be late again,
+  // and be moved again, without end. It is therefore aimed ahead by as much as it was late the last time, and gets a moment to settle.
+  fetch(rec, target, fast) {
+    const el = rec.el, off = (target - el.currentTime) / fast, now = performance.now(); if (Math.abs(off) <= 0.3) return;
+    if (!this.placed && Math.abs(off) < 1.5) {
+      if (el.seeking || now - (rec.moved || 0) < 700 || (el.tagName === 'VIDEO' && rec.off)) return; // or it is catching up already, see pace()
+      rec.cost = clamp((rec.cost || 0) + off, 0, 1);
+    }
+    el.currentTime = target + (this.placed ? 0 : (rec.cost || 0) * fast); rec.moved = now;
+  }
   // A picture player shows its first new frame only a moment after it is told to play, so at every cut the picture would run behind the
   // sound. It is therefore told that much earlier (this.lead), and as the players of the sound are late too (this.drag), only by so much
   // that the two go together. Both are learned from how late the ones before were (rec.early), the lead for playing and for an export
-  // apart. In an export, whose sound is never late, a picture that is far off all the same runs a little faster or slower until it is
-  // right again: that takes a second or so. → its pace
+  // apart. When the sound is on the sound card's clock and so never late, a picture that is far off all the same runs a little faster or
+  // slower until it is right again: that takes a second or so. → its pace
   pace(rec, c, t, target, fast) {
     const el = rec.el, since = t - c.start, picture = el.tagName === 'VIDEO'; if (el.paused || el.seeking || since < 0.15) { rec.off = 0; return 1; }
     const late = picture && rec.early && rec.shown != null ? (target - rec.shown) / fast - SHOWS : (target - el.currentTime) / fast - (picture ? SAYS : 0);
@@ -573,7 +598,7 @@ export class Engine {
       const a = rec.early.sort((x, y) => x - y), mid = a[a.length >> 1], learn = (was, is) => was + clamp((is - was) * 0.6, -0.05, 0.09); rec.early = null;
       if (a.length < 4) ; else if (picture) this.lead[this.way()] = clamp(learn(this.lead[this.way()], rec.led + mid), 0, 0.25); else this.drag = clamp(learn(this.drag, mid), 0, 0.3);
     }
-    if (picture && this.placed && since > 0.7 && end(c) - t > 3 && Math.abs(late) > 0.12) rec.off = Math.sign(late); else if (rec.off * late < 0.02) rec.off = 0;
+    if (picture && this.sound && since > 0.7 && end(c) - t > (!this.placed && Math.abs(late) > 0.3 ? 1.5 : 3) && Math.abs(late) > 0.12) rec.off = Math.sign(late); else if (rec.off * late < 0.02) rec.off = 0;
     return 1 + rec.off * 0.3;
   }
   way() { return this.placed ? 'out' : 'live'; }
@@ -609,15 +634,27 @@ export class Engine {
     if (clipsComing(this.p).length) return bus.emit('notyet', {}); // its clip is still on the way
     if (this.t >= this.duration() - 0.01) this.t = 0;
     this.ensureAudio(); this.updateMix(); this.lead[this.way()] ??= this.most() === 2 ? 0.12 : 0.05; // a 4K clip on a phone takes longer
-    this.playing = true; this._last = performance.now(); if (before) this.t = -before;
-    this.placed?.start(this.t); this.sync(); if (!this.placed) this.unlock(); this.startMusic();
+    this.playing = true; this._last = performance.now(); if (before) this.t = -before; clearTimeout(this._prepare);
+    if (!this.placed && LIVE && (this.rate || 1) === 1) {
+      const lacks = this.live.lacks(this.p.clips.filter(c => mediaURL[c.mediaId])); this.live.take(this.p.clips);
+      if (lacks) this.look(); if (lacks || this.live.bits.length) this.sound = this.live;
+    } else this.sound = this.placed;
+    const go = () => { this.sound?.start(this.t); this.sync(); this.startMusic(); }; let waits = !!this.sound && !this.placed;
+    if (waits) { if (navigator.audioSession && navigator.audioSession.type !== 'playback') navigator.audioSession.type = 'playback'; this.sound.begin(this.ac, this.t); this.unlock(); } // heard on an iPhone that is on silent too, like any video
+    else { go(); if (!this.placed) this.unlock(); }
     const loop = this._loop = now => {
       if (!this.playing || this._loop !== loop) return;
-      const dt = clamp((now - this._last) / 1000, 0, 1); this._last = now;
-      this.t = this.placed ? this.placed.time(this.t + dt) : this.t + dt * (this.rate || 1);
+      if (waits) {
+        if (this.sound.waits(this.t)) return this._next(loop);
+        waits = false; this._last = now; this.live.take(this.p.clips); if (!this.live.bits.length) this.sound = null; go();
+      }
+      if (this.sound && (this.rate || 1) !== 1) { this.sound.stop(); this.sound = null; } // faster than usual: only the players can do that
+      const dt = clamp((now - this._last) / 1000, 0, 1), zero = this.sound?.zero; this._last = now;
+      this.t = this.sound ? this.sound.time(this.t + dt) : this.t + dt * (this.rate || 1);
+      if (this.sound && this.sound.zero !== zero) this.startMusic();
       const dur = this.duration();
       if (this.t >= dur) {
-        if (this.loop && dur > 0) { this.t = 0; this.sync(); this.startMusic(); }
+        if (this.loop && dur > 0) { this.t = 0; go(); }
         else { this.t = dur; this.pause(); this.onEnded?.(); return; }
       }
       this.sync(); this.musicEnvelope(); this.draw(); this.emitTime();
@@ -635,15 +672,15 @@ export class Engine {
   pause() {
     if (!this.playing) return;
     this.playing = false; this._off?.();
-    this.music.stop(); this.placed?.stop();
+    this.music.stop(); this.sound?.stop(); this.sound = null;
     Object.values(this.els).forEach(r => r.el.pause());
-    this.draw(); this.emitTime(); this.emitState();
+    this.draw(); this.emitTime(); this.emitState(); this.prepare();
   }
   toggle() { this.playing ? this.pause() : this.play(); }
   seek(t) {
     this.t = clamp(t, 0, Math.max(0, this.duration()));
-    if (this.playing) { Object.values(this.els).forEach(r => r.el.pause()); this.sync(); this.startMusic(); }
-    else this.sync();
+    if (this.playing) { Object.values(this.els).forEach(r => r.el.pause()); if (this.sound?.zero != null) this.sound.start(this.t); this.sync(); this.startMusic(); }
+    else { this.sync(); this.prepare(); }
     this.draw(); this.emitTime();
   }
   step(frames) { this.pause(); this.seek(Math.round(this.t * this.p.settings.fps + frames) / this.p.settings.fps); }

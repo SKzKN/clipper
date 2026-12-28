@@ -263,7 +263,7 @@ export function renderVideo(engine, { scale = 1, bitrate = 12e6, onProgress, onA
   let cancel;
   const done = new Promise((resolve, reject) => {
     const p = engine.p, prevScale = engine.scale, fps = p.settings.fps;
-    engine.pause(); engine.rate = 1; engine.resize(scale); engine.ensureAudio(); engine.unlock(); engine.loop = false;
+    engine.pause(); engine.rate = 1; engine.resize(scale); engine.ensureAudio(); engine.unlock(); engine.loop = false; engine.live.rest();
     const sound = engine.placed = new Placed(engine.ac, id => mediaStore.get(id), id => engine.trackGain(id));
     sound.look(p.clips.filter(c => c.type === 'audio'), id => mediaOf(p, id)?.duration || Infinity);
     const stream = engine.canvas.captureStream(fps);
@@ -281,15 +281,26 @@ export function renderVideo(engine, { scale = 1, bitrate = 12e6, onProgress, onA
     cancel = () => { if (cancelled) return; cancelled = true; told('cancelled'); drop(); finish(false); };
     const again = sound => { drop(); onAgain?.(sound); start(); }, offWoke = onWoke(() => again(false));
     // start only once the opening shot is decoded and parked on its frame, so the file never opens on black
-    let t0 = 0, late = 0, cuts = 0, ran = false, faces = false; themeFonts(p.settings.captions?.style).then(() => { faces = true; }); // and with the subtitle's own fonts
+    let t0 = 0, late = 0, cuts = 0, ran = false, faces = false, drawn = 0; themeFonts(p.settings.captions?.style).then(() => { faces = true; }); // and with the subtitle's own fonts
     const ready = () => faces && drawnReady(engine.p.clips, 0) && engine.p.clips.every(c => {
       if (c.disabled || c.start > 0.01 || (c.type !== 'video' && !(c.type === 'graphic' && c.mediaId))) return true;
-      const el = engine.els[c.id]?.el; return !el || el.tagName !== 'VIDEO' || (el.readyState >= 2 && !el.seeking);
+      const el = engine.els[c.id]?.el; return !el || el.tagName !== 'VIDEO' || (el.readyState >= 2 && !el.seeking && opens(el, c.in || 0));
     });
+    // In Safari's engine a player that was used before can say it has arrived and still hand over its last picture, until it plays. So it
+    // has to report which one it shows (proof), and is moved a hair again if that is not the first of the video.
+    const proof = new Map(), opens = (el, at) => {
+      if (!el.requestVideoFrameCallback) return true;
+      const q = proof.get(el) || { tries: 0, asked: -1e9 }; proof.set(el, q);
+      if (q.shows != null && Math.abs(q.shows - at) < 0.07) return true;
+      if (performance.now() - q.asked < 350) return false;
+      if (q.tries++ > 3) return true;
+      q.asked = performance.now(); el.requestVideoFrameCallback((_, m) => { q.shows = m.mediaTime; }); el.currentTime = at + 0.002 * (q.tries % 2); return false;
+    };
     const begin = me => {
       if (cancelled || me !== run) return;
-      const waited = performance.now() - t0, read = sound.ready(), runs = sound.runs(); if (!runs) engine.ensureAudio();
-      if (waited < 400 || (!ready() && waited < 6000) || (!read && waited < 20000) || (!runs && (ran || waited < 6000))) return setTimeout(begin, 50, me); // a sound card that has run will run again
+      const waited = performance.now() - t0, read = sound.ready(), runs = sound.runs(), there = ready(); if (!runs) engine.ensureAudio();
+      engine.draw(); drawn = there ? drawn + 1 : 0; // in Safari a player that has just been moved can still give its last picture: the recorder would open on it
+      if (waited < 400 || (drawn < 3 && waited < 6000) || (!read && waited < 20000) || (!runs && (ran || waited < 6000))) return setTimeout(begin, 50, me); // a sound card that has run will run again
       ran ||= runs;
       if (p.clips.every(c => c.type !== 'audio' || c.disabled || sound.has(c))) for (const [id] of engine.players('AUDIO')) engine.close(id); // not needed now, and a phone has little memory
       engine.onEnded = () => setTimeout(() => rec.state !== 'inactive' && rec.stop(), 150);
@@ -299,14 +310,14 @@ export function renderVideo(engine, { scale = 1, bitrate = 12e6, onProgress, onA
     // The recorder comes in just before the video begins. If the page was held up at that very moment, the beginning would be missing: then once more.
     const join = t => {
       if (joined || t < -JOIN) return;
-      if (t > -0.02 && late++ < 5) { engine.onEnded = null; engine.pause(); engine.seek(0); t0 = performance.now(); return begin(++run); }
+      if (t > -0.02 && late++ < 5) { engine.onEnded = null; engine.pause(); engine.seek(0); t0 = performance.now(); drawn = 0; proof.clear(); return begin(++run); }
       joined = true; rec.resume();
     };
     function start() {
       const parts = chunks = []; joined = false;
       rec = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: bitrate, audioBitsPerSecond: 192000 });
       rec.ondataavailable = e => e.data.size && parts.push(e.data); rec.onstop = stopped;
-      engine.ensureAudio(); engine.seek(0); t0 = performance.now(); begin(++run);
+      engine.ensureAudio(); engine.seek(0); t0 = performance.now(); drawn = 0; proof.clear(); begin(++run);
     }
     start();
   });
