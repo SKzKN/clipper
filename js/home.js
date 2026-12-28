@@ -30,7 +30,7 @@ const lanes = [[[2, 13, 'o'], [19, 13, 'o'], [36, 13, 'o'], [53, 13, 'o'], [70, 
 
 export const publicHomeHTML = box => `<section class="z-hero z-on"><div class="z-hero-in"><div class="z-hero-l">
       <h1 class="z-mega">Vibe edit<br>your <span class="z-nb">${zLetter()}horts</span></h1>
-      <p class="z-lead">Describe a Short or drop in your clips. Zhorts cuts it, captions it and adds the graphics. Then you change anything by asking.</p>
+      <p class="z-lead">Add your video and Zhorts turns it into Shorts.</p>
       ${box}
     </div><div class="z-hero-r">${zArt()}<div class="z-demo">
       <div class="z-asks"><p>Ask for a change</p>${ASKED.map(([k, t]) => `<button type="button" data-do="${k}" aria-pressed="false">${IC.check}<span>${t}</span></button>`).join('')}<p class="z-reply" role="status">${zMark(17)}<span>${calm.matches ? 'Done. Press one to undo it.' : 'This is your clip.'}</span></p></div>
