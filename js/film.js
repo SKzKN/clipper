@@ -15,28 +15,29 @@ const getClip = () => clip ||= fetch(AT + 'talk.mp4', { priority: 'low' }).then(
 export function speaker(box, stills) {
   const v = document.createElement('video'), pic = document.createElement('canvas'), x = pic.getContext('2d'); pic.width = W; pic.height = H;
   let sheet = null, over = false, seen = false, asked = false;
-  let live = false, base = 0, len = 0, shown = 0, stamp = 0, goal = null, held = 0; // goal: where it is on its way to; held: the time that stands meanwhile
+  let live = false, base = 0, len = 0, shown = 0, stamp = 0, goal = null, held = 0, timer = 0; // goal: where it is on its way to; held: the time that stands meanwhile
   Object.assign(v, { muted: true, playsInline: true, disablePictureInPicture: true, disableRemotePlayback: true, tabIndex: -1 }); v.setAttribute('aria-hidden', 'true');
 
   const play = () => v.play().catch(() => {}); // refused: the pictures stay
-  const go = (t, cut, total, hold = t) => { base = cut ? CUT : 0; len = total; goal = t; held = hold; stamp = performance.now(); if (!v.src) return; v.currentTime = base + t + .005; if (v.paused && seen) play(); }; // a phone that said no says yes to a tap on a request
+  const go = (t, cut, total, left, hold = t) => { if (!v.src) return; base = cut ? CUT : 0; len = total; goal = t; held = hold; stamp = performance.now(); v.currentTime = base + t + .005; if (v.paused && seen) play(); }; // a phone that said no says yes to a tap on a request
   const frame = (_, m) => {
-    if (over) return; v.requestVideoFrameCallback(frame); if (v.paused) return;
+    if (over) return; v.requestVideoFrameCallback(frame); if (v.paused || !len) return;
     const t = Math.floor((m.mediaTime - base) * 25 + .2) / 25; if (goal != null && Math.abs(t - goal) > .25) return; // a last picture from where it was
-    if (t >= len - .002) return go(0, base > 0, len, len - .001);
+    if (t >= len - .002) return go(0, base > 0, len, 0, len - .001);
     x.drawImage(v, 0, 0, W, H); shown = t; stamp = performance.now(); goal = null; live = true;
   };
   async function start() {
     if (asked || stills || !v.requestVideoFrameCallback) return; asked = true;
     await first; const url = sheet && !over && await getClip(); if (!url || over) { asked = false; return; }
     v.src = url; box.prepend(v); v.requestVideoFrameCallback(frame); // behind the canvas: a phone plays only what is on the page
-    const [t, cut, total] = it.place(); go(!cut && t < 2.4 ? 0 : t, cut, total);
+    const [t, cut, total, left] = it.place(); if (!cut && t < 2.4) return go(0, cut, total); // the still is its first picture
+    timer = setTimeout(() => { if (!over && !len) go(...it.place()); }, left * 1000); // it comes late: not in the middle of a sentence, but at the next cut
   }
-  const back = () => { if (!document.hidden && seen && v.src) { stamp = performance.now(); play(); } }; document.addEventListener('visibilitychange', back);
+  const back = () => { if (!document.hidden && seen && len) { stamp = performance.now(); play(); } }; document.addEventListener('visibilitychange', back);
   const first = Promise.race([getPhoto(), new Promise(r => setTimeout(r, 3000))]).then(im => { sheet = im || null; }); // later than that, the speaker is drawn
 
   const it = {
-    first, go, place: () => [0, false, 0], // place: where the video stands, whether the pauses are out, how long it is
+    first, go, place: () => [0, false, 0, 0], // place: where the video stands, whether the pauses are out, how long it is, how long until the next cut
     see: on => { seen = on; if (!v.src) { if (on) start(); } else if (on) back(); else v.pause(); },
     // The film leads and the video follows it, so captions and cuts fall on the right picture. null: it is not playing, go by the page's own clock.
     clock: () => {
@@ -51,7 +52,7 @@ export function speaker(box, stills) {
       const a = Math.min(W - w, Math.max(0, FACE[0] - w / 2)), b = Math.min(H - h, Math.max(0, FACE[1] - h * .42));
       to.drawImage(img, (cell * W + a) * k, b * k, w * k, h * k, r.x, r.y, r.w, r.h); return true;
     },
-    end: () => { over = true; document.removeEventListener('visibilitychange', back); v.pause(); v.removeAttribute('src'); v.load(); v.remove(); },
+    end: () => { over = true; clearTimeout(timer); document.removeEventListener('visibilitychange', back); v.pause(); v.removeAttribute('src'); v.load(); v.remove(); },
   };
   return it;
 }

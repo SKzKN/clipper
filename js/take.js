@@ -197,7 +197,7 @@ export function takeVideo(c, o = {}) {
     paintTake(x, W, H, st, it.show[i], lt); o.over?.(x, W, H, st, it.show[i], lt);
   } });
   const to = (piece, lt = 0) => { it.to(Math.max(0, it.show.findIndex(p => p.i >= piece)), lt); o.film?.go(...o.film.place()); };
-  if (o.film) o.film.place = () => [it.t, !!want.cut, it.total];
+  if (o.film) o.film.place = () => { const [i, lt] = it.where(it.t); return [it.t, !!want.cut, it.total, it.show[i].d - lt]; };
   const set = (k, v) => { const [i, lt] = it.where(it.t), p = it.show[i]; want[k] = +v; if (k === 'cut' || k === 'short') { it.build(); const same = it.show.some(q => q.i === p.i); to(p.i, same ? lt : 0); } else if (!it.playing) it.redraw(); };
   return { it, st, want, aim, set, to, all: v => { Object.assign(want, v); it.build(); }, words: w => { st.words = gist(w); if (!it.playing) it.redraw(); } };
 }
