@@ -1,13 +1,15 @@
 // A real recording and the Short Zhorts made from it, on the front page. Both pictures are in one film (sample.mp4): the Short on top
 // and, under it, the recording at the same moment, so they can never drift apart. The film itself shows the Short, and the recording is
-// painted from its lower part. Whose recording it is, and the numbers of their channel, stand in sample.json beside it. That folder shows
-// a real person, so it is not in this repository; where it is missing, this part of the page stays away.
+// painted from its lower part. Whose recording it is, and the numbers of their channel, stand in sample.json beside it. Those files show
+// a real person, so they are not in this repository but in the public bucket "site", where they can be taken down at any time; where they
+// are missing, this part of the page stays away.
 import { $, esc, bus } from './util.js';
 import { lang } from './i18n.js';
 import { IC } from './site.js';
 import { calm } from './take.js';
+import { SUPABASE_URL } from './config.js';
 
-const AT = 'assets/sample/', WHOLE = 145.65, SHORT = 29.3, POSTER = 29.1; // the folder; seconds in the recording and in the Short; the moment on sample.jpg
+const AT = `${SUPABASE_URL}/storage/v1/object/public/site/sample/`, WHOLE = 145.65, SHORT = 29.3, POSTER = 29.1; // the folder; seconds in the recording and in the Short; the moment on sample.jpg
 // What Zhorts kept of the recording, in order: from which second, how many, and where that begins in the Short
 const KEPT = [[20.34, 7.47], [33.46, 6.47], [40.26, .53], [40.98, 4.53], [45.68, 3.63], [52.28, 1.57], [54.58, 1.67], [64.04, 3.43]].map(([from, d], i, all) => ({ from, d, at: all.slice(0, i).reduce((n, p) => n + p[1], 0) }));
 const pct = (a, b) => `${+(a / b * 100).toFixed(2)}%`;
