@@ -4,7 +4,7 @@ import { CAPTION_THEMES } from './captions.js';
 import { serverAIAvailable, invokeAI, abilities, creditsNow, refreshCredits } from './cloud.js';
 import { ensureSpeech, SPEECH_LANGS } from './transcribe.js';
 import { learnSaid, tasteForEditor, tasteInShort, tasteInFull } from './taste.js';
-import { withEnds, canSearch, howMany, shapeFaults, SHORT_MAX, KEEP_WHOLE, isTake, asksCut, forbidsCut, aboutCut, aboutPauses, isLong, wantedSeconds, wantsWhole, wantsSearch, wantsList, wantsOwnCut, wholeMoment, pickedShort, tightened, lasts, capRanges, wordTimes, fixWords, fixText, noLengths, wholeSentences, wholeTake, within, merged as mergeRanges, phrasesIn, findPrompt, findRequest, readShorts } from './shorts.js';
+import { LONG, withEnds, canSearch, howMany, shapeFaults, SHORT_MAX, KEEP_WHOLE, isTake, asksCut, forbidsCut, aboutCut, aboutPauses, isLong, wantedSeconds, wantsWhole, wantsSearch, wantsList, wantsOwnCut, wholeMoment, pickedShort, tightened, lasts, capRanges, wordTimes, fixWords, fixText, noLengths, wholeSentences, wholeTake, within, merged as mergeRanges, phrasesIn, findPrompt, findRequest, readShorts } from './shorts.js';
 import { EDITOR_MODELS, DEFAULT_EDITOR, routeFor, pipelineOf, STRONG, DRAW_MOST, PIPELINES } from './config.js';
 import { canvasSize, STYLES, LOOKS, MOODS, TRANSITIONS, CAPTION_STYLES, ASPECTS, makeClip, scenes, mainTrack, roleTrack, reflowMain, setClipLength, splitClip, end, timelineDuration, clipsOn, mediaOf, mediaURL, listKits, kitById, saveKit, registerKit, adoptStyle, mediaStore, clipPicture } from './store.js';
 import { openPictures } from './pictures.js';
@@ -1525,7 +1525,7 @@ function keepDrawing(p, ops, text, look) {
   return { ops, other: true }; // ready-made pages took its place before, and it is those that are to be changed
 }
 // The stretches of at least LEAST seconds that have no drawing, [[from, to]]
-const LEAST = 6.5, UNASKED = 100, priceOf = secs => Math.max(5, Math.round(secs / 10 * zhortsModel().per10 / 5) * 5); // UNASKED: the most credits a longer cut may cost by itself
+const LEAST = 6.5, UNASKED = 100, priceOf = (secs, m = zhortsModel()) => Math.max(5, Math.round(secs / 10 * m.per10 / 5) * 5); // UNASKED: the most credits a longer cut may cost by itself
 function plainIn(p) {
   const out = [], me = mainEnd(p); let t = 0; for (const c of p.clips.filter(isDrawn).sort((a, b) => a.start - b.start)) { if (c.start - t >= LEAST) out.push([t, c.start]); t = Math.max(t, end(c)); } if (me - t >= LEAST) out.push([t, me]); return out;
 }
@@ -2032,6 +2032,21 @@ const isStyleOp = o => ['use_style', 'design_style', 'set_style'].includes(o.op)
 function talkOf(p, ctx) {
   const focus = focusOf(p, ctx), room = 7000, all = p.media.flatMap(m => (focus ? (focus[m.id] ? phrasesIn(m, focus[m.id]) : []) : m.transcript?.segments || []).map(s => s.text)), size = all.reduce((n, s) => n + s.length + 1, 0);
   const every = Math.ceil(size / room); return (every > 1 ? all.filter((_, i) => Math.floor(i / 6) % every === 0) : all).join(' ').slice(0, room);
+}
+// Before a new Short is started: how long it will be, about, and what each Zhorts model takes for it → { secs, models: [{ m, cost, enough }] },
+// or null for a request that draws nothing new. Asked before the clip has been heard, so a clip that is still being listened to counts as talk.
+export function newShort(p, text, { pick, attachments = [] } = {}) {
+  if (claudeMode() !== 'server' || aiSettings.get().draw === false || goesBack(text) || asksForPages(text)) return null;
+  const videos = p.media.filter(m => m.type === 'video'), unheard = videos.some(m => !m.transcript?.segments?.length && !['done', 'error'].includes(m.transcript?.status));
+  if (!wantsOwnStyle(p, text) && !(unheard && !namesLook(text) && !chosenLook(p) && !p.own?.made && noLook(p)) || !unheard && !speaks(p)) return null;
+  const here = videos.filter(m => attachments.includes(m.id)), of = here.length ? here : videos, long = of.find(m => m.duration > LONG), placed = scenes(p).reduce((n, c) => n + c.duration, 0);
+  let secs = placed || of.reduce((n, m) => n + (m.duration || 0), 0), chosen = pick && mediaOf(p, pick.media)?.shorts?.list.find(x => x.n === pick.n);
+  if (!chosen && long && !placed && !wantsWhole(text)) { chosen = long.shorts && pickedShort(text, long.shorts.list, false); if (!chosen) return null; } // first it offers the moments to choose from, which costs little
+  const wanted = wantedSeconds(chosen ? text.replace(chosen.title, ' ') : text);
+  if (chosen) secs = Math.min(wanted || chosen.secs, chosen.secs); else if (wanted) secs = Math.min(wanted, secs); else if (!placed && secs >= KEEP_WHOLE && !wantsWhole(text)) secs = Math.min(secs, SHORT_MAX);
+  if (!(secs >= 6) || secs > DRAW_MOST) return null; // a longer one is put together from ready-made pieces
+  const have = creditsNow()?.total;
+  return { secs: Math.round(secs), models: zhortsModels().map(m => ({ m, cost: priceOf(secs, m), enough: have == null || have >= Math.ceil((secs / 10 * m.per10 * 1.25 + 10) / 5) * 5 })) }; // enough: as whoDraws counts it
 }
 async function ownStyle(p, text, ctx) {
   if (!wantsOwnStyle(p, text) || goesBack(text)) return null;
