@@ -1,8 +1,8 @@
 // The chat editor: the talk on the left, the video beside it, and every scene as a strip of film below.
 import { esc, fmt, toast, $, $$, bus, clamp, modal, pageLetters } from './util.js';
-import { S, commit, undo, redo, setClipLength, scenes, end, ASPECTS, STYLES, importFile, saveProject, saveState, snapshotOf, restoreSnapshot, mediaOf, canvasSize, saveProjectNow, mediaURL, clipLoad, clipsHere, bringAgain } from './store.js';
+import { S, commit, undo, redo, setClipLength, scenes, end, ASPECTS, STYLES, importFile, saveProject, saveState, snapshotOf, nothingNew, restoreSnapshot, mediaOf, canvasSize, saveProjectNow, mediaURL, clipLoad, clipsHere, bringAgain } from './store.js';
 import { engine, collectHits } from './engine.js';
-import { plan, applyOps, HELP, HELP_SHORT, aiSettings, finalize, claudeMode, aiName, goesBack } from './ai.js';
+import { plan, applyOps, notFound, HELP, HELP_SHORT, aiSettings, finalize, claudeMode, aiName, goesBack } from './ai.js';
 import { creditsNow, refreshCredits, onCredits, fmtCredits, user } from './cloud.js';
 import { ensureTranscripts, awaitTranscripts, txStatus, retranscribe, transcribeMedia, askLanguage, unheard, SPEECH_LANGS } from './transcribe.js';
 import { I, openSettings, exportMenu, modelMenu, dropdown, clipLoadCard, clipsLoading } from './ui.js';
@@ -207,8 +207,8 @@ export function mountVibe(root, { home, studio }) {
     } else if (res.ops.length) {
       const was = snapshotOf(p);
       log = commit('AI: ' + text.slice(0, 40), pp => applyOps(pp, res.ops, ctx)) || [];
-      if (log.length && snapshotOf(p) === was) { log = []; res.reply = NO_CHANGE; } // understood, but there was nothing for it to change
-      else if (!log.length) res.reply ||= NO_CHANGE;
+      if (nothingNew(p, was)) { log = []; res.reply = notFound(ctx.unheard, true) || NO_CHANGE; } // whatever was written about it: nothing is different
+      else { res.warning = [res.warning, notFound(ctx.unheard)].filter(Boolean).join('\n') || undefined; if (!log.length) res.reply ||= NO_CHANGE; }
     }
     if (sent.length && !log.length) p.comments = [...sent, ...comments()]; // nothing was changed: keep them, to reword and send again
     if (before && log.length) p.chat.splice(p.chat.length - 1, 0, { role: 'assistant', original: true, text: '', version: before, vlabel: 'Original', time: Date.now() });
