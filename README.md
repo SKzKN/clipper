@@ -143,6 +143,12 @@ Uploaded video and audio clips are transcribed automatically (`js/transcribe.js`
 
 ### Shorts from long clips
 
+Every short has three parts, heard in this order: a **hook** (the line that makes a stranger stop, moved to the front when it is said later, and then not heard a second time), the **point**, and a **closing** (the payoff, the lesson or what the viewer is asked to do). The search and the editor name them, each range of a cut carries its `part`, and the app keeps the order. When a short has to get shorter, the point is shortened; the hook and the closing stay. `shapeFaults` tells the cut reviewer what is missing. How long a clip is decides what happens:
+
+- **Under 2 minutes:** never cut unless the request asks for it. Its hook and its closing are words on the screen, made by the designer (`HOOK` and `CLOSING` in `js/designer.js`).
+- **2 to 3 minutes:** a request for a video is searched too, and the strongest moment is made at once. “Show the shorts” lists the others. Only captions, a cut the user describes, or the full length: no search.
+- **Over 3 minutes:** the user chooses from a list, as below.
+
 A clip over 3 minutes is not edited whole (`js/shorts.js`). One cheap request (`find` in `js/config.js`) reads the entire transcript and offers up to 5 moments of at most 60 seconds; the user picks one in the chat. Every later step (correcting the words, vision, cut, graphics, checks) only sees that moment, so an edit costs the same whether the clip is 5 or 60 minutes long. The list is kept with the clip (`m.shorts`), so making the next short needs no new search. No cut goes over 60 seconds unless the request names a longer length or asks for the full length.
 
 Music is never added unless the user asks for it.
