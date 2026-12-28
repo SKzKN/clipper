@@ -75,7 +75,8 @@ function warnOfCost(m, yes, no) {
 export function askPrice({ secs, models }) {
   const cur = zhortsModel().id, c = creditsNow(), first = models.find(x => x.m.id === cur && x.enough) || models.findLast(x => x.enough); let go = false;
   return new Promise(done => modal(`<h3>Start this Short?</h3><p>It will be about ${secs} seconds long.</p>
-    <div class="prices" role="radiogroup" aria-label="Model">${models.map(({ m, cost, enough }) => `<label><input type="radio" name="price" value="${m.id}"${m === first?.m ? ' checked' : ''}${enough ? '' : ' disabled'}><span><b translate="no">${m.name}</b><small>${enough ? m.about : 'Not enough credits'}</small></span><em>About ${cost} credits</em></label>`).join('')}</div>
+    <div class="prices" role="radiogroup" aria-label="Model">${models.map(({ m, cost, most, enough }) => `<label><input type="radio" name="price" value="${m.id}"${m === first?.m ? ' checked' : ''}${enough ? '' : ' disabled'}><span><b translate="no">${m.name}</b><small>${enough ? m.about : 'Not enough credits'}</small></span><em>${most > cost ? `${cost}–${most} credits` : `About ${cost} credits`}</em></label>`).join('')}</div>
+    <p>It takes more when Zhorts has to draw something again.</p>
     ${c ? `<p>You have ${fmtCredits(c.total)} credits left.</p>` : ''}
     <div class="row"><div class="spacer"></div><button class="btn" data-close>Cancel</button><button class="btn primary" id="go">Make this Short</button></div>`, {
     width: 460,
