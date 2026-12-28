@@ -504,6 +504,14 @@ export function redo() {
   return r.label;
 }
 export const snapshotOf = snap;
+// Is the video after an edit just as it was (a snapshot from before)? The captions are made anew every time, so ids and the
+// order of clips don't count. Such an edit leaves nothing to undo either.
+export function nothingNew(p, was) {
+  const seen = json => { const { clips, ...rest } = JSON.parse(json); return JSON.stringify([rest, clips.map(({ id, ...c }) => JSON.stringify(c)).sort()]); }, now = snap(p);
+  if (now !== was && seen(now) !== seen(was)) return false;
+  if (S.undo[S.undo.length - 1]?.json === was) S.undo.pop();
+  return true;
+}
 // For interactive edits (drags/sliders) that mutate live: record the state from before the gesture.
 export function pushUndo(label, beforeJson) {
   const p = S.project; if (!p || snap(p) === beforeJson) return;
