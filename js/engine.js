@@ -9,6 +9,11 @@ import { tr as word } from './i18n.js';
 import { drawStageLogo, drawDesignFootage, drawDesignLogo, pageState } from './design.js';
 import { isDrawn, warm, drawnReady, framesAt, drawnAt } from './drawn.js';
 
+// Between the picture a player says it is at, the one it reports as shown, and the one that ends up in the video lie some milliseconds, in
+// Safari others than elsewhere: how late (in seconds) it says and reports to be when the picture is right. Measured with a clip that shows its own frame numbers.
+const SAFARI = /AppleWebKit/.test(navigator.userAgent) && !/Chrome|Chromium|Android/.test(navigator.userAgent), SAYS = SAFARI ? -0.035 : -0.008, SHOWS = SAFARI ? -0.006 : 0.024;
+const DRAG = SAFARI ? 0.15 : 0; // how late the players of the sound are taken to be until it is known
+
 const KF_PROPS = ['x', 'y', 'scale', 'rotation', 'opacity'];
 
 export function transformAt(c, lt) {
@@ -375,15 +380,15 @@ export class Engine {
     this.music = new MusicPlayer();
     this.timeFns = new Set(); this.stateFns = new Set();
     this.trackGains = {}; this.analysers = {};
-    this._raf = null;
+    this.lead = {}; this.drag = DRAG; // seconds, see pace()
   }
   onTime(fn) { this.timeFns.add(fn); return () => this.timeFns.delete(fn); }
   onState(fn) { this.stateFns.add(fn); return () => this.stateFns.delete(fn); }
-  emitTime() { this.timeFns.forEach(f => f(this.t)); }
+  emitTime() { this.timeFns.forEach(f => f(Math.max(0, this.t))); }
   emitState() { this.stateFns.forEach(f => f(this.playing)); }
 
   setProject(p) {
-    if (this.p !== p) { this.pause(); for (const id in this.els) this.close(id); this.t = 0; }
+    if (this.p !== p) { this.pause(); for (const id in this.els) this.close(id); this.t = 0; this.lead = {}; this.drag = DRAG; }
     this.p = p; this.resize(); this.refresh();
   }
   resize(scale = this.scale) {
@@ -400,13 +405,15 @@ export class Engine {
     const ids = new Set(this.p.clips.map(c => c.id));
     for (const id in this.els) if (!ids.has(id)) this.close(id);
     this.t = clamp(this.t, 0, Math.max(0, this.duration()));
-    this.updateMix(); this.sync(); this.draw();
+    this.updateMix(); this.placed?.take(this.p.clips); this.sync(); this.draw();
   }
 
   // ---------- audio ----------
   ensureAudio() {
     if (this.ac) { if (!['running', 'closed'].includes(this.ac.state)) this.ac.resume().catch(() => {}); return this.ac; } // an iPhone says “interrupted” after a call or a sleep
-    const ac = (this.ac = new (window.AudioContext || window.webkitAudioContext)());
+    const make = o => new (window.AudioContext || window.webkitAudioContext)(o); let ac = make();
+    if (ac.sampleRate < 44100) { ac.close().catch(() => {}); ac = make({ sampleRate: 48000 }); } // wireless headphones during a call: at their low rate Chrome's export came out empty
+    this.ac = ac;
     this.master = ac.createGain();
     this.masterAnalyser = ac.createAnalyser(); this.masterAnalyser.fftSize = 1024;
     this.master.connect(this.masterAnalyser); this.masterAnalyser.connect(ac.destination);
@@ -453,7 +460,7 @@ export class Engine {
     const tag = c.type === 'audio' ? 'AUDIO' : 'VIDEO', all = this.players(tag); let rec = null;
     if (all.length >= this.most()) {
       const idle = all.filter(([id]) => !this.want.has(id)), old = idle.find(([, r]) => r.mediaId === c.mediaId) || idle[0];
-      if (old) { delete this.els[old[0]]; rec = old[1]; rec.el.pause(); } else if (!must) return null;
+      if (old) { delete this.els[old[0]]; rec = old[1]; rec.el.pause(); rec.early = null; } else if (!must) return null;
     }
     rec ||= this.newPlayer(tag);
     if (rec.mediaId !== c.mediaId) { rec.mediaId = c.mediaId; rec.el.src = url; }
@@ -462,7 +469,7 @@ export class Engine {
     return rec;
   }
   newPlayer(tag) {
-    const el = document.createElement(tag), rec = { el };
+    const el = document.createElement(tag), rec = { el, off: 0 };
     el.preload = 'auto'; el.playsInline = true;
     if (tag === 'VIDEO') { el.muted = true; el.addEventListener('seeked', () => !this.playing && this.draw()); el.addEventListener('loadeddata', () => this.draw()); }
     el.addEventListener('error', () => rec.mediaId && this.renew(rec.mediaId, el));
@@ -500,13 +507,13 @@ export class Engine {
   // player holds the last frame instead of going black.
   viewT() {
     const d = this.duration();
-    return !this.playing && d > 0 && this.t >= d - 1e-6 ? Math.max(0, d - 1 / (this.p.settings.fps || 30)) : this.t;
+    return Math.max(0, !this.playing && d > 0 && this.t >= d - 1e-6 ? d - 1 / (this.p.settings.fps || 30) : this.t);
   }
   sync() {
     if (!this.p) return;
-    const t = this.viewT(), later = [], now = [];
+    const t = this.playing && this.t < 0 ? this.t : this.viewT(), later = [], now = [], early = new Set(), rate = this.rate || 1, lead = this.placed ? this.lead.out : Math.max(0, this.lead.live - this.drag);
     for (const c of this.p.clips) {
-      if (c.disabled) continue;
+      if (c.disabled || this.placed?.has(c)) continue;
       if (this.playing && isDrawn(c) && c.start > t && c.start - t < 1.6) warm(c.graphic.draw, c.in || 0, 1); // the pictures of the next part, before it begins
       if (c.type !== 'video' && c.type !== 'audio' && !(c.type === 'graphic' && c.mediaId && mediaOf(this.p, c.mediaId)?.type === 'video')) continue;
       if (t >= c.start && t < end(c)) now.push(c); else if (c.start > t && c.start - t < 4) later.push(c);
@@ -517,10 +524,14 @@ export class Engine {
     for (const c of now) {
       const rec = this.elFor(c); if (!rec) continue; const el = rec.el;
       if (c.type === 'audio' && this.ac) { this.route(c, rec); if (rec.g) rec.g.gain.value = c.volume ?? 1; }
-      const target = c.in + (t - c.start) * (c.speed || 1);
-      el.playbackRate = (c.speed || 1) * (this.rate || 1);
+      const target = c.in + (t - c.start) * (c.speed || 1), fast = (c.speed || 1) * rate;
+      el.playbackRate = fast * (this.playing ? this.pace(rec, c, t, target, fast) : 1);
       if (this.playing) {
-        if (el.paused) { if (Math.abs(el.currentTime - target) > 0.05) { try { el.currentTime = target; } catch {} } el.play().catch(() => {}); }   // a cued clip is already on its frame: seeking again would blank it
+        if (el.paused) {
+          if (Math.abs(el.currentTime - target) > 0.05) { rec.early = null; try { el.currentTime = target; } catch {} } // a cued clip is already on its frame: seeking again would blank it
+          else if (c.start > 0.01 && t - c.start < 0.1 && el.readyState >= 3 && !el.seeking) this.watch(rec, c.start - t);
+          el.play().catch(() => {});
+        }
         else if (Math.abs(el.currentTime - target) > 0.3) el.currentTime = target;
       } else {
         if (!el.paused) el.pause();
@@ -535,14 +546,42 @@ export class Engine {
       for (const c of later) {
         if ((c.type === 'audio') !== audio) continue;
         const rec = this.els[c.id] || (showing ? this.elFor(c, false) : null); if (!rec) break;
-        this.want.add(c.id); const el = rec.el; if (!el.paused) el.pause();
+        this.want.add(c.id); const el = rec.el;
+        if (!audio && this.playing && c.start - t <= lead * rate && el.readyState >= 3 && !el.seeking && (rec.early || Math.abs(el.currentTime - c.in) <= 0.05)) { // under way already when the cut comes
+          if (el.paused) { this.watch(rec, c.start - t); el.playbackRate = (c.speed || 1) * rate; el.play().catch(() => {}); }
+          early.add(c.id); continue;
+        }
+        rec.early = null; if (!el.paused) el.pause();
         if (el.readyState >= 1 && !el.seeking && Math.abs(el.currentTime - c.in) > 0.03) { try { el.currentTime = c.in; } catch {} }
       }
     }
     for (const tag of ['VIDEO', 'AUDIO']) {
       const all = this.players(tag); let over = all.length - this.most();
-      for (const [id, r] of all) if (!this.want.has(id)) { if (over-- > 0) this.close(id); else if (!r.el.paused) r.el.pause(); } else if (!r.el.paused && !now.some(c => c.id === id)) r.el.pause();
+      for (const [id, r] of all) if (!this.want.has(id)) { if (over-- > 0) this.close(id); else if (!r.el.paused) r.el.pause(); } else if (!r.el.paused && !early.has(id) && !now.some(c => c.id === id)) r.el.pause();
     }
+  }
+  // A picture player shows its first new frame only a moment after it is told to play, so at every cut the picture would run behind the
+  // sound. It is therefore told that much earlier (this.lead), and as the players of the sound are late too (this.drag), only by so much
+  // that the two go together. Both are learned from how late the ones before were (rec.early), the lead for playing and for an export
+  // apart. In an export, whose sound is never late, a picture that is far off all the same runs a little faster or slower until it is
+  // right again: that takes a second or so. → its pace
+  pace(rec, c, t, target, fast) {
+    const el = rec.el, since = t - c.start, picture = el.tagName === 'VIDEO'; if (el.paused || el.seeking || since < 0.15) { rec.off = 0; return 1; }
+    const late = picture && rec.early && rec.shown != null ? (target - rec.shown) / fast - SHOWS : (target - el.currentTime) / fast - (picture ? SAYS : 0);
+    if (rec.early && since < 0.7) rec.early.push(late);
+    else if (rec.early) {
+      const a = rec.early.sort((x, y) => x - y), mid = a[a.length >> 1], learn = (was, is) => was + clamp((is - was) * 0.6, -0.05, 0.09); rec.early = null;
+      if (a.length < 4) ; else if (picture) this.lead[this.way()] = clamp(learn(this.lead[this.way()], rec.led + mid), 0, 0.25); else this.drag = clamp(learn(this.drag, mid), 0, 0.3);
+    }
+    if (picture && this.placed && since > 0.7 && end(c) - t > 3 && Math.abs(late) > 0.12) rec.off = Math.sign(late); else if (rec.off * late < 0.02) rec.off = 0;
+    return 1 + rec.off * 0.3;
+  }
+  way() { return this.placed ? 'out' : 'live'; }
+  // Watches how a player starts; led: how many seconds before its cut. One of pictures reports which it shows (rec.shown: second of the clip).
+  watch(rec, led) {
+    const el = rec.el; rec.early = []; rec.led = led; rec.shown = null; if (el.tagName !== 'VIDEO' || !el.requestVideoFrameCallback) return;
+    const on = (_, m) => { rec.shown = m.mediaTime; rec.asked = rec.early ? el.requestVideoFrameCallback(on) : 0; };
+    el.cancelVideoFrameCallback(rec.asked || 0); rec.asked = el.requestVideoFrameCallback(on);
   }
   musicClip() {
     const mt = roleTrack(this.p, 'music');
@@ -554,7 +593,7 @@ export class Engine {
     if (this.t >= end(mc)) return;
     if (!this.musicGain) this.musicGain = this.ac.createGain();
     this.musicGain.disconnect(); this.musicGain.connect(this.trackGain(mc.trackId));
-    this.music.start(this.ac, this.musicGain, this.t - mc.start, this.p.settings.music, mc.duration);
+    this.music.start(this.ac, this.musicGain, this.t - mc.start + (this.placed ? 0.06 : 0), this.p.settings.music, mc.duration); // it plays 0.06 s after it is asked to
   }
   musicEnvelope() {
     const mc = this.musicClip(); if (!mc || !this.musicGain) return;
@@ -564,17 +603,18 @@ export class Engine {
   }
 
   // ---------- transport ----------
-  play() {
+  // before: how many seconds before the edit the clock starts (for an export, so that its players are on the move when it begins)
+  play(before = 0) {
     if (!this.p || this.playing) return;
     if (clipsComing(this.p).length) return bus.emit('notyet', {}); // its clip is still on the way
     if (this.t >= this.duration() - 0.01) this.t = 0;
-    this.ensureAudio(); this.updateMix();
-    this.playing = true; this._last = performance.now();
-    this.sync(); this.unlock(); this.startMusic();
-    const loop = now => {
-      if (!this.playing) return;
-      const dt = Math.min(1, (now - this._last) / 1000); this._last = now;
-      this.t += dt * (this.rate || 1);
+    this.ensureAudio(); this.updateMix(); this.lead[this.way()] ??= this.most() === 2 ? 0.12 : 0.05; // a 4K clip on a phone takes longer
+    this.playing = true; this._last = performance.now(); if (before) this.t = -before;
+    this.placed?.start(this.t); this.sync(); if (!this.placed) this.unlock(); this.startMusic();
+    const loop = this._loop = now => {
+      if (!this.playing || this._loop !== loop) return;
+      const dt = clamp((now - this._last) / 1000, 0, 1); this._last = now;
+      this.t = this.placed ? this.placed.time(this.t + dt) : this.t + dt * (this.rate || 1);
       const dur = this.duration();
       if (this.t >= dur) {
         if (this.loop && dur > 0) { this.t = 0; this.sync(); this.startMusic(); }
@@ -586,12 +626,16 @@ export class Engine {
     this._next(loop);
     this.emitState();
   }
-  // rAF stops in hidden tabs; fall back to a timer so playback/renders keep running
-  _next(fn) { this._raf = document.hidden ? -setTimeout(() => fn(performance.now()), 16) : requestAnimationFrame(fn); }
+  // rAF stops in hidden tabs, and sometimes in a window nobody sees without a word about it; a timer keeps playback and renders running
+  _next(fn) {
+    let raf = 0, timer = 0; const off = this._off = () => { cancelAnimationFrame(raf); clearTimeout(timer); };
+    if (!document.hidden) raf = requestAnimationFrame(now => { off(); fn(now); });
+    timer = setTimeout(() => { off(); fn(performance.now()); }, document.hidden ? 16 : 500);
+  }
   pause() {
     if (!this.playing) return;
-    this.playing = false; if (this._raf < 0) clearTimeout(-this._raf); else cancelAnimationFrame(this._raf);
-    this.music.stop();
+    this.playing = false; this._off?.();
+    this.music.stop(); this.placed?.stop();
     Object.values(this.els).forEach(r => r.el.pause());
     this.draw(); this.emitTime(); this.emitState();
   }
