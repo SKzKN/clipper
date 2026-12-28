@@ -9,8 +9,8 @@
   </script>
   <script>/* the right ground from the first moment: white for visitors, black in the app (js/main.js keeps it right after that) */
     try { document.documentElement.dataset.in = /^#\/studio\//.test(location.hash) ? 'studio' : /^#\/(p|projects|templates|import|claim)\b/.test(location.hash) || (!/^#\/(login|editors|pricing|privacy|terms)\b/.test(location.hash) && 'zhorts.auth' in localStorage) ? 'app' : 'public'; } catch { /* storage is blocked */ }
-    /* the words of the visitor's language come with everything else; which language that is: wanted() in js/i18n.js */
-    try { if ((localStorage.getItem('zhorts.lang') || (navigator.languages || [])[0] || navigator.language || '').slice(0, 2).toLowerCase() === 'et') document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: 'js/lang/et.js' })); } catch { /* it comes later */ }
+    /* the words of the visitor's language come with everything else; which language that is: guess() in js/i18n.js */
+    try { const l = [...(navigator.languages || []), navigator.language || ''].map(x => x.slice(0, 2).toLowerCase()); if ((localStorage.getItem('zhorts.lang') || ((l[0] === 'en' && (l.includes('et') || Intl.DateTimeFormat().resolvedOptions().timeZone === 'Europe/Tallinn')) ? 'et' : l.find(x => x === 'en' || x === 'et'))) === 'et') document.head.append(Object.assign(document.createElement('link'), { rel: 'modulepreload', href: 'js/lang/et.js' })); } catch { /* it comes later */ }
   </script>
   <link rel="icon" type="image/svg+xml" href="assets/zhorts-icon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />

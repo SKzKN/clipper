@@ -18,6 +18,10 @@ The YouTube, editors and pricing pages are linked from the header and the footer
 
 `css/site.css` is every page except Studio; `css/app.css` is Studio and what the pages share with it. The only colours are the logo's pink `#FF4F8B`, orange `#FF8A3D` and blue `#5B8CFF`, blended as in the logo, on white, grey and black: public pages are white, the app is black. `<html data-in>` says where we are (`public`, `app`, `chat`, `studio`), so new rules for menus and windows leave Studio alone.
 
+## Languages
+
+English and Estonian (`js/i18n.js`, words in `js/lang/et.js`). What the visitor chose with EN/ET always counts. Before that, `guess()` decides: the first language of their browser that Zhorts has; with English first it is still Estonian when Estonian is on their list too, or when the clock of the device is on Tallinn time. Nothing is looked up or sent for it, and a language found by the clock is kept, so it stays the same on a trip abroad. `index.html` holds the same rule in short, to fetch the words early.
+
 ## Editing
 
 Two ways to edit the same project:
