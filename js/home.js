@@ -1,9 +1,11 @@
-// The public home under the menu: a clip that is edited while you watch, the take with its words, how it works, and the two doors.
+// The public home under the menu: a clip that is edited while you watch, a real recording and its Short, the take with its words, how it
+// works, and the two doors.
 import { $, $$ } from './util.js';
 import { tr } from './i18n.js';
 import { IC, zMark, zLetter, zArt, span, vidHTML, closingHTML } from './site.js';
 import { faqHTML } from './marketing.js';
 import { TAKE, LONG, SHORT, DONE, LOUD, THREE, calm, soft, pen, person, gist, takeVideo, stillTake } from './take.js';
+import { sampleHTML, bindSample } from './sample.js';
 
 const RAW = { cut: 0, caps: 0, hook: 0, draw: 0 };
 // The requests beside the first video: what you say, and what Zhorts answers when it is done or undone.
@@ -39,6 +41,8 @@ export const publicHomeHTML = box => `<section class="z-hero z-on"><div class="z
     </div></div></div>
   </section>
 
+  ${sampleHTML()}
+
   <section class="z-cut"><div class="z-wrap">
     <div class="z-cut-top"><h2>You bring the take.<br>Zhorts does the edit.</h2><div><p>It listens to what you say, then adds captions and graphics. It cuts the pauses and the retakes when you ask.</p>
       <div class="z-seg" role="group" aria-label="Before and after"><button type="button" data-cut="0" aria-pressed="true">Your take <span>0:18</span></button><button type="button" data-cut="1" aria-pressed="false">The cut <span>0:10</span></button></div></div></div>
@@ -66,7 +70,7 @@ export const publicHomeHTML = box => `<section class="z-hero z-on"><div class="z
   ${closingHTML('Make your first<br>Short free', 'No credit card needed.', 'Get started')}`;
 
 export function bindPublicHome(root, ta) {
-  const undo = [demo(root, ta), cutPart(root), howPart(root, ta)];
+  const undo = [demo(root, ta), bindSample(root), cutPart(root), howPart(root, ta)];
   takeVideo($('#endvid', root), { on: DONE });
   $$('[data-mini]', root).forEach(c => takeVideo(c, { ...THREE[c.dataset.mini], fps: 24, from: 1.6 }));
   return () => undo.forEach(f => f());

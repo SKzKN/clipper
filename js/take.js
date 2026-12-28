@@ -1,5 +1,5 @@
 // The clip on the public pages. Someone talks to the camera for eighteen seconds, and the same take runs through the whole site: raw,
-// and after each request. The person and the week are drawn here (there is no filmed sample yet); the layout is the one Zhorts really
+// and after each request. The person and the week are drawn here (the filmed sample is in js/sample.js); the layout is the one Zhorts really
 // uses: a two-line headline on top, the speaker in a frame, captions, and a drawing that takes the frame while the speaker moves to
 // the corner. Its words are in English here and go through tr() when they are drawn.
 import { drawBlockCaption, fontHere } from './graphics.js';
