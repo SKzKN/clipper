@@ -12,12 +12,17 @@ export const isLong = m => m?.type === 'video' && m.duration > LONG && spoken(m)
 const len = r => r.end - r.start, sum = rs => rs.reduce((n, r) => n + len(r), 0);
 
 // ---------------------------------------------------------------- what the user asks for
+// "a 30 second short", "a thirty-second one": how long it is, never the second one. Lengths go out before a text is read for
+// an order, and what is around them stays: "another 30 second short" is still another one.
+const COUNT = '(?:\\d+(?:[.,]\\d+)?|(?:twenty|thirty|fou?rty|fifty|sixty|seventy|eighty|ninety)(?:[\\s-]+(?:one|two|three|four|five|six|seven|eight|nine))?|five|six|seven|eight|nine|ten|eleven|twelve|fifteen)';
+const LENGTHS = new RegExp(`(?<![\\p{L}\\d])${COUNT}[\\s-]*(?:s|secs?|seconds?|mins?|minutes?|sekundi\\p{L}*|minuti\\p{L}*)(?!\\p{L})`, 'giu');
+export const noLengths = text => String(text).replace(LENGTHS, ' ');
 // "a 90 second video" → 90. How long the clip itself is ("my 60 minute podcast") doesn't count.
 export function wantedSeconds(text) {
   const re = /(\d+(?:[.,]\d+)?)[\s-]*(seconds?|secs?|sekundi(?!ga)\w*|s|minutes?|mins?|minuti(?!ga)\w*)(?![\p{L}])/giu;
   for (const x of String(text).matchAll(re)) {
     const before = text.slice(Math.max(0, x.index - 24), x.index).toLowerCase(), after = text.slice(x.index + x[0].length, x.index + x[0].length + 24).toLowerCase();
-    if (/\b(my|this|our|the|from|of|first|last|minu|meie|selle(?!st)\w*)\s+(\w+\s+)?$/.test(before) || /^[\s-]*(long\s+)?(podcast|interview|talk|recording|clip|footage|webinar|lecture|stream|episode|klip\w*|salvestus\w*)/.test(after)) continue;
+    if (/\b(my|this|our|the|from|of|first|last|minu|meie|selle(?!st)\w*)\s+(\w+\s+)?$/.test(before) && !/\bthe (best|strongest|funniest|perfect)\s+$/.test(before) || /^[\s-]*(long\s+)?(podcast|interview|talk|recording|clip|footage|webinar|lecture|stream|episode|klip\w*|salvestus\w*)/.test(after)) continue;
     const n = parseFloat(x[1].replace(',', '.')) * (/^m/i.test(x[2]) ? 60 : 1);
     if (n >= 5 && n <= 1200) return n;
   }
@@ -26,7 +31,7 @@ export function wantedSeconds(text) {
 export const wantsWhole = text => /\b(full|whole|entire|original|complete)[\s-]+(length|video|clip|thing|recording|talk|podcast|interview|episode|footage)\b|\bfull[\s-]?length\b|\b(don.?t|do not|without) (cut|shorten|trim)|\bkeep (it all|all of it|everything|it long)\b|\b(kogu|terve|tervet) (video|klip|pikkus|salvestus)|täispik|(^|\s)ära (lõika|lühenda|kärbi)/i.test(text)
   && !/\b(from|of|out of|through) (the |my |this )?(full|whole|entire|complete)\b/i.test(text) && (!/\bshorts?\b|lühivideo/i.test(text) || /\b(keep|full[\s-]?length|don.?t|do not|kogu pikkus\w*)\b/i.test(text));
 export const wantsSearch = text => /\b(find|search|look for|suggest|pick)\b[^.]*\b(short|moment|part|clip|idea|highlight|one)s?\b|\bnew (shorts|moments|ideas)\b|(^|\s)(leia|otsi|paku|soovita)\s[^.]*(lühivideo|hetk|hetki|koht|kohti|lõik|klip|mõtte)/i.test(text);
-export const wantsList = text => wantsSearch(text) || /\b(another|other|more|next|different|second)\s+(\w+\s+)?(shorts?|moments?)\b|\b(show|list)\b[^.]*\b(shorts|moments)\b|\ball (of )?(them|the shorts|five|5)\b|(^|\s)(teine|teist|järgmi\w*|muu|muud|veel|näita|kõik)\s+([\p{L}]+\s+)?(lühivideo|hetk|hetki)/iu.test(text);
+export const wantsList = text => wantsSearch(text) || /\b(another|other|more|next|different|second)\s+(\w+\s+)?(shorts?|moments?)\b|\b(show|list)\b[^.]*\b(shorts|moments)\b|\ball (of )?(them|the shorts|five|5)\b|(^|\s)(teine|teist|järgmi\w*|muu|muud|veel|näita|kõik)\s+([\p{L}]+\s+)?(lühivideo|hetk|hetki)/iu.test(noLengths(text));
 
 // ---- a clip shorter than this is the user's own take: all of it stays in, pauses too, until they ask for a cut
 export const KEEP_WHOLE = 120;
@@ -83,7 +88,8 @@ const ORDER = ['first', 'second', 'third', 'fourth', 'fifth', 'esimene', 'teine'
 export function pickedShort(text, list, placed) {
   const t = String(text).trim().toLowerCase(), has = n => list.find(s => s.n === n) || null;
   const plain = t.match(/^(?:please\s+)?(?:make|do|edit|create|try|use|take|go with|now|tee)?\s*(?:me\s+)?(?:the\s+)?(?:(?:short|lühivideo|number|nr\.?|no\.?|#)\s*)?(\d|first|second|third|fourth|fifth|esimene|teine|kolmas|neljas|viies)(?:\s+(?:one|short|lühivideo))?(?:\s*(?:please|now))?\s*[.!]?$/);
-  const loose = placed ? null : t.match(/(?:\bshort|lühivideo|\bnumber|\bnr\.?|#)\s*(\d)\b/) || t.match(/\bthe (first|second|third|fourth|fifth)\b/);
+  // "a short 3 minute video", "the first 10 seconds" and "the second half" choose none of them
+  const loose = placed ? null : noLengths(t).match(/(?:\bshort|lühivideo|\bnumber|\bnr\.?|#)\s*(\d)\b/) || t.match(/\bthe (first|second|third|fourth|fifth)\b(?!\s+(?:\S+\s+)?(?:seconds?|minutes?|hours?|half|part|time)\b)/);
   const hit = (plain || loose)?.[1];
   if (hit) return has(ORDER.includes(hit) ? ORDER.indexOf(hit) % 5 + 1 : +hit);
   return list.find(s => s.title.length > 8 && t.includes(s.title.toLowerCase())) || null;
@@ -130,6 +136,60 @@ export function sentencesOf(m) {
     list.push({ start: words[from].start, end: x.end, from, to: i + 1 }); from = i + 1;
   });
   return { words, list };
+}
+
+// ---------------------------------------------------------------- a correction of what was heard
+// The words `from` as a pattern. Between them may stand anything that is no letter, so a comma or the end of a phrase hides
+// nothing. The end of a sentence may only when it is `loose`; in a title (`inside`) a new line stays where it is.
+const STOP = /[.,;:!?…]+$/, EDGES = /^["“”„«‘(–—-]+|["“”«»’)–—.,;:!?…-]+$/g, safe = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/['’]/g, "['’]");
+function heardAs(from, loose, inside) {
+  const ws = from.split(/\s+/).map(w => [w.replace(EDGES, ''), w.match(STOP)?.[0] || '']).filter(([w]) => w), gap = `[^\\p{L}\\p{N}${loose ? '' : '.!?…'}${inside ? '\\n' : ''}]+`;
+  return new RegExp(`(^|[^\\p{L}\\p{N}])${(ws.length ? ws : [[from, '']]).map(([w, end]) => safe(w) + (end ? `(?:${safe(end)})?` : '')).join(gap)}(?=$|[^\\p{L}\\p{N}])`, 'giu');
+}
+const pair = (from, to) => { from = String(from ?? '').trim(); to = String(to ?? '').trim(); const end = from.match(STOP)?.[0]; return end && end.length < from.length && to.length > end.length && to.endsWith(end) ? [from.slice(0, -end.length), to.slice(0, -end.length)] : [from, to]; };
+const found = (re, text) => [...text.matchAll(re)].map(x => [x.index + x[1].length, x.index + x[0].length]);
+const wordsOf = s => String(s.text ?? '').split(/\s+/).filter(Boolean);
+// The same correction in a title or a graphic.
+export function fixText(text, from, to) { [from, to] = pair(from, to); return text.toLowerCase().includes(to.toLowerCase()) ? text : text.replace(heardAs(from, false, true), (all, before) => before + to); }
+// `from` becomes `to` wherever it is said, also where it runs over the end of a phrase into the next one (segs: the phrases of a
+// transcript, changed in place). → how many times, or 0 with `there` when the words read like that already
+export function fixWords(segs, from, to, runs) {
+  [from, to] = pair(from, to); if (!from) return { hits: 0, there: false };
+  const all = segs.map(s => wordsOf(s).join(' ')).join('\n'), right = to ? found(heardAs(to, true), all) : [], other = plain(from) !== plain(to); let at = [];
+  for (const loose of [false, true]) if (!at.length) at = found(heardAs(from, loose), all).filter(([a, b]) => all.slice(a, b) !== to && !(other && right.some(([x, y]) => x <= a && y >= b)));
+  for (const [a, b] of [...at].reverse()) replaceAt(segs, a, b, to, runs); // the last one first: the places before it stay right
+  return { hits: at.length, there: right.length > 0 };
+}
+// Puts `to` in the place [a, b) of the phrases' text. A word that stays keeps its time, and new ones share the time of those they
+// replace. Every phrase keeps its own time too, for the pause after it may have been cut out of the video.
+function replaceAt(segs, a, b, to, runs) {
+  const W = [], first = {}; let i = 0, off = 0, j; // W: the words of the phrases it touches, i up to j
+  for (let n; a >= off + (n = wordsOf(segs[i]).join(' ').length); i++) off += n + 1;
+  for (j = i; j < segs.length && off < b; j++) { const ws = wordsOf(segs[j]), t = wordTimes(segs[j], ws, runs); if (!ws.length) off++; ws.forEach((w, k) => { W.push({ w, seg: j, t: t.at[k], end: t.to[k], off }); first[j] ??= t.at[k]; off += w.length + 1; }); }
+  const u = W.findIndex(x => x.off + x.w.length > a), v = W.filter(x => x.off < b).length - 1, old = W.slice(u, v + 1), share = (list, from, end) => { const all = list.reduce((n, x) => n + x.w.length + 1, 0); let run = 0; for (const x of list) { x.t = from + Math.max(0, end - from) * run / all; run += x.w.length + 1; } };
+  const now = (old[0].w.slice(0, a - old[0].off) + to + old.at(-1).w.slice(b - old.at(-1).off)).split(/\s+/).filter(w => (to ? w : plain(w))).map(w => ({ w })), A = old.map(x => plain(x.w)), B = now.map(x => plain(x.w));
+  // the words that are in both, in the same order; what is between two of them belongs together: [old words, new words]
+  const L = [...A, 0].map(() => Array(B.length + 1).fill(0)), blocks = [];
+  for (let x = A.length - 1; x >= 0; x--) for (let y = B.length - 1; y >= 0; y--) L[x][y] = A[x] && A[x] === B[y] ? L[x + 1][y + 1] + 1 : Math.max(L[x + 1][y], L[x][y + 1]);
+  const add = (x, x1, y, y1) => { if (x1 - x === y1 - y) for (; x < x1; x++, y++) blocks.push([x, x + 1, y, y + 1]); else if (y1 > y && (x1 > x || !blocks.length)) blocks.push([x, x1, y, y1]); else if (y1 > y) blocks.at(-1)[3] = y1; };
+  let x = 0, y = 0, x0 = 0, y0 = 0;
+  while (x < A.length && y < B.length) { if (A[x] && A[x] === B[y]) { add(x0, x, y0, y); add(x, x + 1, y, y + 1); x0 = ++x; y0 = ++y; } else if (L[x + 1][y] >= L[x][y + 1]) x++; else y++; }
+  add(x0, A.length, y0, B.length);
+  if (blocks[1] && !blocks[0][1]) { blocks[1][2] = 0; blocks.shift(); } // new words before the first one that stays share its time
+  for (const [x, x1, y, y1] of blocks) { const mine = now.slice(y, y1), was = old.slice(x, x1); share(mine, was[0].t, was.at(-1).end); mine.forEach((w, k) => { w.seg = was[Math.floor(k * was.length / mine.length)].seg; }); }
+  for (let s = i; s < j - 1; s++) { // a phrase ends best after a comma, when one stands within two words of its end
+    const at = now.findIndex(x => x.seg > s), p = at < 0 ? now.length : at, stop = q => q > 0 && q < now.length && /[.,;:!?…]["”’)]*$/.test(now[q - 1].w); if (!p || stop(p)) continue;
+    const q = [p - 1, p + 1, p - 2, p + 2].find(stop); if (q) now.forEach((x, k) => { if (k >= q && k < p) x.seg = s + 1; else if (k >= p && k < q) x.seg = s; });
+  }
+  for (let s = j - 1; s >= i; s--) {
+    const seg = segs[s], ws = [...W.slice(0, u), ...now, ...W.slice(v + 1)].filter(x => x.seg === s); if (!ws.length) { segs.splice(s, 1); continue; }
+    // a word that came over from the phrase before or after shares the time of the one it stands beside now
+    const from = ws.findIndex(x => x.t >= seg.start - 0.01 && x.t < seg.end), to = ws.filter(x => x.t < seg.end).length;
+    if (from < 0) share(ws, seg.start, seg.end); else { if (to < ws.length) share(ws.slice(to - 1), ws[to - 1].t, seg.end); if (from) share(ws.slice(0, from + 1), ws[from].t, ws[from + 1]?.t ?? seg.end); }
+    if (s > i && ws[0].t > first[s] + 0.01) seg.start = +ws[0].t.toFixed(3); // its first words went to the phrase before
+    if (seg.at?.length === wordsOf(seg).length) seg.at = ws.map(x => +x.t.toFixed(3));
+    seg.text = ws.map(x => x.w).join(' ');
+  }
 }
 
 // ---------------------------------------------------------------- cutting

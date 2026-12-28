@@ -4,7 +4,7 @@ import { CAPTION_THEMES } from './captions.js';
 import { serverAIAvailable, invokeAI, abilities, creditsNow, refreshCredits } from './cloud.js';
 import { ensureSpeech, SPEECH_LANGS } from './transcribe.js';
 import { learnSaid, tasteForEditor, tasteInShort, tasteInFull } from './taste.js';
-import { withEnds, canSearch, howMany, shapeFaults, SHORT_MAX, KEEP_WHOLE, isTake, asksCut, forbidsCut, aboutCut, aboutPauses, isLong, wantedSeconds, wantsWhole, wantsSearch, wantsList, wantsOwnCut, wholeMoment, pickedShort, tightened, lasts, capRanges, wordTimes, wholeSentences, wholeTake, within, merged as mergeRanges, phrasesIn, findPrompt, findRequest, readShorts } from './shorts.js';
+import { withEnds, canSearch, howMany, shapeFaults, SHORT_MAX, KEEP_WHOLE, isTake, asksCut, forbidsCut, aboutCut, aboutPauses, isLong, wantedSeconds, wantsWhole, wantsSearch, wantsList, wantsOwnCut, wholeMoment, pickedShort, tightened, lasts, capRanges, wordTimes, fixWords, fixText, noLengths, wholeSentences, wholeTake, within, merged as mergeRanges, phrasesIn, findPrompt, findRequest, readShorts } from './shorts.js';
 import { EDITOR_MODELS, DEFAULT_EDITOR, routeFor, pipelineOf, STRONG, DRAW_MOST, PIPELINES } from './config.js';
 import { canvasSize, STYLES, LOOKS, MOODS, TRANSITIONS, CAPTION_STYLES, ASPECTS, makeClip, scenes, mainTrack, roleTrack, reflowMain, setClipLength, splitClip, end, timelineDuration, clipsOn, mediaOf, mediaURL, listKits, kitById, saveKit, registerKit, adoptStyle, mediaStore, clipPicture } from './store.js';
 import { openPictures } from './pictures.js';
@@ -312,7 +312,7 @@ function sceneRef(lower, p, ctx) {
   if (m) return clamp(+m[1], 1, n);
   if (/\b(first|opening|intro|hook)\b/.test(lower)) return 1;
   if (/\b(last|final|ending|outro|cta)\b/.test(lower)) return n;
-  if (/\bsecond\b/.test(lower)) return 2; if (/\bthird\b/.test(lower)) return 3; if (/\bfourth\b/.test(lower)) return 4;
+  if (/\bsecond\b/.test(noLengths(lower))) return 2; if (/\bthird\b/.test(lower)) return 3; if (/\bfourth\b/.test(lower)) return 4;
   if (ctx.selected != null) return ctx.selected + 1;
   return null;
 }
@@ -356,7 +356,7 @@ export function localPlan(p, text, ctx = {}) {
   if (aspect && !wantsNew) ops.push({ op: 'set_aspect', aspect });
 
   // pacing / length ("shorter" / "longer" with a scene number are handled per scene below)
-  const sceneNamed = /\b(?:scene|slide|shot|clip)\s*\d|\b\d+(?:st|nd|rd|th)\s+(?:scene|slide|shot|clip)|\b(first|second|third|fourth|last|final|opening|intro|hook|ending|outro)\b/.test(lower);
+  const sceneNamed = /\b(?:scene|slide|shot|clip)\s*\d|\b\d+(?:st|nd|rd|th)\s+(?:scene|slide|shot|clip)|\b(first|second|third|fourth|last|final|opening|intro|hook|ending|outro)\b/.test(noLengths(lower));
   const scoped = sceneNamed || ctx.selected != null;
   const exciting = /\b(more )?(exciting|excited|intense|dynamic|hype|hyped)\b/.test(lower);
   if (/\b(faster|snappier|quicker|speed (it )?up|more energy|tighter|punchier|punchy)\b/.test(lower) || (/\bshorter\b/.test(lower) && !secs && !scoped) || (exciting && !scoped)) ops.push({ op: 'pacing', factor: 0.75 });
@@ -648,6 +648,12 @@ function ownFrame(p, made) {
   else if (p.own?.made) { if (p.settings.frame === 'full') delete p.settings.frame; p.own = { on: false, ...had }; }
   else if (p.own?.on) p.own = { ...p.own, on: false }; // a ready-made look was put on before any was made
 }
+const NO_WORDS = /^(kind|layout|type|icon|is|do|dir|hand|back|come|align|wordsAt|tone|colou?rs?|id|\w+Id|\w+_id)$/; // settings of a graphic, not its words
+// Said when words they want corrected are not in the captions: the editor has written by then that it corrected them.
+export function notFound(words, nothing) {
+  const q = [...new Set(words || [])].slice(0, 3).map(w => `“${w}”`).join(' and '); if (!q) return '';
+  return `I couldn’t find ${q} in the captions, so ${nothing ? 'nothing has changed' : 'I didn’t correct that'}. Write the words exactly as they are on the screen and I’ll correct them.`;
+}
 const wordRe = w => new RegExp(`(^|[^\\p{L}\\p{N}])${w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?=$|[^\\p{L}\\p{N}])`, 'giu');
 export function applyOps(p, ops, ctx = {}) {
   const log = [];
@@ -658,7 +664,7 @@ export function applyOps(p, ops, ctx = {}) {
   const styled = ops.some(o => o.op === 'design_style' || o.op === 'use_style');
   // Times in zoom and cut_range are the ones the user saw, so they are tied to their clips before anything moves.
   const moments = new Map(ops.filter(o => o.op === 'zoom' || o.op === 'cut_range').map(o => [o, momentsOf(p, +o.from, +o.to)]));
-  let back = null, drawings = null; const cuts = [], was = p.clips.some(isTold) && !ops.some(o => o.op === 'graphics') ? { shape: mainShape(p), told: JSON.parse(JSON.stringify(p.clips.filter(isTold))) } : null;
+  let back = null, drawings = null; const cuts = [], unheard = new Map(), was = p.clips.some(isTold) && !ops.some(o => o.op === 'graphics') ? { shape: mainShape(p), told: JSON.parse(JSON.stringify(p.clips.filter(isTold))) } : null;
   for (const o of ops) {
     if (styled && o.op === 'set_style') continue;
     if (styled && o.op === 'generate') delete o.style;
@@ -926,14 +932,13 @@ export function applyOps(p, ops, ctx = {}) {
         }
         case 'fix_caption': {
           const from = String(o.from || '').trim(), to = String(o.to ?? '').trim(); if (!from) break;
-          const re = wordRe(from);
-          let hits = 0;
+          let hits = 0, there = false;
           for (const m of p.media) {
             const tr = m.transcript; if (!tr?.segments) continue;
-            for (const sg of tr.segments) sg.text = sg.text.replace(re, (all, pre) => { hits++; return pre + to; });
+            const got = fixWords(tr.segments, from, to, m.speech); hits += got.hits; there ||= got.there;
             tr.text = tr.segments.map(x => x.text).join(' ');
           }
-          if (hits) log.push(`Fixed “${from}” → “${to}” in the captions (${hits}×)`); break;
+          if (hits) log.push(`Fixed “${from}” → “${to}” in the captions (${hits}×)`); else unheard.set(o, there); break;
         }
         case 'design_style': case 'use_style': {
           if (o.op === 'use_style' && STYLES[o.id] && !STYLES[o.id].kit) { // a built-in house style (brief)
@@ -993,11 +998,14 @@ export function applyOps(p, ops, ctx = {}) {
     const tt = roleTrack(p, 'titles'); p.clips = [...p.clips.filter(c => !isDrawn(c)), ...drawings.clips.map(c => ({ ...c, trackId: tt?.id || c.trackId }))]; if (drawings.added) log.push(`Drew ${drawings.added} more seconds in the same look`); if (drawings.changed) log.push('Changed the drawing');
   }
   finalize(p);
-  // a name corrected in the captions is corrected in the graphics and titles too
+  // a name corrected in the captions is corrected in the graphics and titles too (their words, not the names of their parts)
   for (const o of ops) if (o.op === 'fix_caption' && String(o.from || '').trim() && o.to) {
-    const re = wordRe(String(o.from).trim()), to = String(o.to).trim(), fix = v => (typeof v === 'string' ? (v.toLowerCase().includes(to.toLowerCase()) ? v : v.replace(re, (all, pre) => pre + to)) : Array.isArray(v) ? v.map(fix) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, fix(x)])) : v);
+    const from = String(o.from).trim(), to = String(o.to).trim(), fix = v => (typeof v === 'string' ? fixText(v, from, to) : Array.isArray(v) ? v.map(fix) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, NO_WORDS.test(k) || k === 'place' && v.type !== 'calendar' ? x : fix(x)])) : v), seen = () => JSON.stringify([p.settings.board, p.clips.map(c => [c.graphic, c.type === 'title' && c.text?.content])]), was = seen();
+    if (p.settings.board?.titles) p.settings.board = { ...p.settings.board, titles: fix(p.settings.board.titles) }; // the headline on top
     for (const c of p.clips) { if (isDrawn(c)) { let q = c.graphic.draw; for (const [t, is] of drawnWords(q)) if (fix(is) !== is) q = reword(q, t, fix(is)); if (q !== c.graphic.draw) c.graphic = { ...c.graphic, draw: q }; } else if (c.type === 'graphic' && c.graphic) c.graphic = fix(c.graphic); else if (c.type === 'title' && c.text?.content) c.text.content = fix(c.text.content); }
+    if (unheard.has(o) && seen() !== was) { unheard.delete(o); log.push(`Fixed “${from}” → “${to}” in the titles and graphics`); }
   }
+  ctx.unheard = [...unheard].filter(([o, there]) => o.asked && !there).map(([o]) => String(o.from).trim());
   return log;
 }
 
@@ -1044,7 +1052,7 @@ const OPS_DOC = `Operations (each item: {"op": name, "args_json": "<JSON object 
 - remove_cutaways {}
 - keywords {items:[{text, color: ${Object.keys(GLOW).join('|')}}], keep?: bool} — the words that glow in colour in the captions (styles with caption shape glow). text = 1–3 consecutive words exactly as they are said. 
 - watermark {media_id (leave out for the brand look's own logo), x?: left|center|right, y?: 0–1, width?: 0–1, opacity?} or {remove:true} — an uploaded logo, small, on every frame
-- fix_caption {from, to} — fix a word the transcript misheard (names, brands, numbers) everywhere in the captions
+- fix_caption {from, to} — fix words the transcript misheard (names, brands, numbers) everywhere in the captions. from = the words exactly as the transcript has them; they may run from one phrase into the next
 - brand {color: "#hex" | null} — the creator's brand accent colour for graphics
 - design_style {base?, kit:{name, client, keywords:[…], why, colors:{bg, bg2, ink, accent, accent2, card, muted}, fonts:{head, body, label}, upper, corners (0–40 px), texture: dots|grid|lines|plain|noise|gradient, rail, frame, caption:{shape: block|pill|outline, bg, text, case: upper|sentence, font?}, progress:{on, icon?}, music: none|${Object.keys(MOODS).join('|')}, direction?}} — design a NEW house style for this client and switch the project to it (saved to their library). Fonts must come from: ${Object.keys(FONTS).join(', ')}.
 - use_style {id} — switch to a style saved earlier (saved_styles[].id), or to a style_library entry unchanged when the user asks for it by name
@@ -1911,9 +1919,9 @@ export function badRespelling(from, to) {
 }
 const SPELLING = /\b(spell\w*|misspel\w*|typos?|misheard|mishear\w*|wrong words?|correct\w* (the )?(words?|captions?|subtitles?|transcript)|fix\w* (a |the )?(captions?|subtitles?|words?|transcript)|kirjavi\w*|õigekir\w*|valesti)/i;
 function safeFixes(ops, text, ctx) {
-  const said = [text, ...(ctx.comments || []).map(c => c.text || '')].join(' ');
-  if (SPELLING.test(said)) return ops;
-  return ops.filter(o => o.op !== 'fix_caption' || !badRespelling(o.from, o.to) || said.toLowerCase().includes(String(o.to).trim().toLowerCase()));
+  const said = [text, ...(ctx.comments || []).map(c => c.text || '')].join(' '), all = SPELLING.test(said), named = w => !!String(w ?? '').trim() && wordRe(String(w).trim()).test(said);
+  return ops.filter(o => all || o.op !== 'fix_caption' || !badRespelling(o.from, o.to) || said.toLowerCase().includes(String(o.to).trim().toLowerCase()))
+    .map(o => (o.op === 'fix_caption' && (all || named(o.from) || named(o.to)) ? { ...o, asked: true } : o)); // asked: when it can't be done, they are told
 }
 // Which part of the long clips this edit is about.
 function focusOf(p, ctx) {

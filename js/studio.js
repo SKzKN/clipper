@@ -1,12 +1,12 @@
 // Zhorts Studio — the advanced, Resolve-style editor (Media · Cut · Edit · Fusion · Color · Fairlight · Deliver)
 import { LOGO_SVG, esc, tc, toast, $, $$, bus, clamp, snapFrame, uid, download, slug, pageLetters } from './util.js';
-import { S, commit, undo, redo, pushUndo, setClipLength, snapshotOf, end, clipsOn, timelineDuration, importFile, saveProject, mediaOf, mediaURL, makeClip, carve, splitClip, roleTrack, canvasSize, STYLES, adoptStyle, LOOKS, MOODS, TRANSITIONS, CAPTION_STYLES, ASPECTS, mediaStore, clipLoad, clipsHere, bringAgain } from './store.js';
+import { S, commit, undo, redo, pushUndo, setClipLength, snapshotOf, nothingNew, end, clipsOn, timelineDuration, importFile, saveProject, mediaOf, mediaURL, makeClip, carve, splitClip, roleTrack, canvasSize, STYLES, adoptStyle, LOOKS, MOODS, TRANSITIONS, CAPTION_STYLES, ASPECTS, mediaStore, clipLoad, clipsHere, bringAgain } from './store.js';
 import { engine, transformAt } from './engine.js';
 import { isDrawn, drawnWords, reword } from './drawn.js';
 import { openCaptionGallery } from './caption-ui.js';
 import { createTimeline, TL, dropItem } from './timeline.js';
 import { I, openSettings, exportMenu, dropdown, clipLoadCard, notYet } from './ui.js';
-import { finalize, syncCaptions, syncMusic, plan, applyOps } from './ai.js';
+import { finalize, syncCaptions, syncMusic, plan, applyOps, notFound } from './ai.js';
 import { ensureTranscripts } from './transcribe.js';
 import { stepLabel } from './progress.js';
 import { tr } from './i18n.js';
@@ -665,8 +665,9 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
     if (res.ops.length === 1 && res.ops[0].op === 'undo') { const l = undo(); log = l ? [`Reverted: ${l}`] : []; res.reply ||= l ? 'Undone.' : 'Nothing to undo.'; }
     else if (res.ops.length) {
       const was = snapshotOf(p);
-      log = commit('AI: ' + text.slice(0, 40), pp => applyOps(pp, res.ops, {})) || [];
-      if (log.length && snapshotOf(p) === was) { log = []; res.reply = 'That didn’t change anything on this timeline.'; } // understood, but nothing to change
+      const ctx = {}; log = commit('AI: ' + text.slice(0, 40), pp => applyOps(pp, res.ops, ctx)) || [];
+      if (nothingNew(p, was)) { log = []; res.reply = notFound(ctx.unheard, true) || 'That didn’t change anything on this timeline.'; } // nothing is different, whatever was written about it
+      else if (ctx.unheard?.length) res.reply = [res.reply, notFound(ctx.unheard)].filter(Boolean).join('\n\n');
     }
     p.chat.push({ role: 'assistant', ...(res.shorts ? { shorts: res.shorts } : {}), text: res.reply || (log.length ? 'Done.' : 'I couldn’t map that to an edit. Try “faster”, “cinematic”, “16:9” or “remove scene 2”.'), edits: log, version: log.length ? snapshotOf(p) : null, vlabel: text.slice(0, 38), time: Date.now() });
     saveProject(p);
