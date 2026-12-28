@@ -71,6 +71,21 @@ function warnOfCost(m, yes, no) {
     },
   });
 }
+// Said before a new Short is started: what it takes with each model. → true to start, with the model that was chosen
+export function askPrice({ secs, models }) {
+  const cur = zhortsModel().id, c = creditsNow(), first = models.find(x => x.m.id === cur && x.enough) || models.findLast(x => x.enough); let go = false;
+  return new Promise(done => modal(`<h3>Start this Short?</h3><p>It will be about ${secs} seconds long.</p>
+    <div class="prices" role="radiogroup" aria-label="Model">${models.map(({ m, cost, enough }) => `<label><input type="radio" name="price" value="${m.id}"${m === first?.m ? ' checked' : ''}${enough ? '' : ' disabled'}><span><b translate="no">${m.name}</b><small>${enough ? m.about : 'Not enough credits'}</small></span><em>About ${cost} credits</em></label>`).join('')}</div>
+    ${c ? `<p>You have ${fmtCredits(c.total)} credits left.</p>` : ''}
+    <div class="row"><div class="spacer"></div><button class="btn" data-close>Cancel</button><button class="btn primary" id="go">Make this Short</button></div>`, {
+    width: 460,
+    onMount(box, close) {
+      const b = box.querySelector('#go'), shut = e => { if (e.key === 'Escape') close(); }; document.addEventListener('keydown', shut); b.focus({ preventScroll: true });
+      b.onclick = () => { const id = box.querySelector('[name=price]:checked')?.value; if (id && id !== cur) setModel(id); go = true; close(); };
+      new MutationObserver((_, o) => { if (box.isConnected) return; o.disconnect(); document.removeEventListener('keydown', shut); done(go); }).observe(document.getElementById('modal-root'), { childList: true });
+    },
+  }));
+}
 // What Zhorts has learned about this person's taste (js/taste.js); every line can be taken out.
 const tasteHTML = () => { const l = listTaste(); return `<div class="field">Your taste<p class="tiny">${l.length ? 'Learned from the videos you export and from what you say you like. New videos lean this way.' : 'Nothing learned yet. Export a video, or say in the chat what you like, and new videos will lean that way.'}</p>${l.map(x => `<div class="taste-row"><span>${x.kind === 'look' ? 'Exported' : x.like ? 'Likes' : 'Avoids'}</span><b translate="no">${esc(x.kind === 'look' ? x.name : x.text)}</b><button type="button" class="tbtn" data-forget="${esc(x.id)}" title="Forget this" aria-label="Forget this">${I.x}</button></div>`).join('')}${l.length > 1 ? '<button type="button" class="btn sm" data-forget="">Forget all</button>' : ''}</div>`; };
 export function openSettings() {

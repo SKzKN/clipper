@@ -13,6 +13,7 @@
 //   PRO_CREDIT_MARGIN   — for everything those models do, default 3
 //   PRO_MAX_OUTPUT      — their longest answer, in tokens, default 10000
 //   DRAW_MAX_OUTPUT     — the longest answer when they draw a video, default 16000 (what they think counts too)
+//   WORKER_SECONDS      — how long Supabase lets one worker live, default 400 (paid plans; 150 on the free one)
 //   SPEECH_CREDIT_MARGIN — for transcribing, default 5 (js/transcribe.js estimates with the same number)
 //   DEEPSEEK_ASR_USD_PER_HOUR — speech-to-text price, default 0.116 (list price)
 //   RUNPOD_API_KEY, RUNPOD_ESTONIAN_ENDPOINT — Estonian speech to text on our own server (server/estonian-speech).
@@ -50,9 +51,16 @@ const PAID_MODELS = (Deno.env.get('PAID_MODELS') ?? 'anthropic/claude-opus-5.6')
 const PRO_MAX_OUTPUT = Number(Deno.env.get('PRO_MAX_OUTPUT') || 10000);
 const DRAW_MAX_OUTPUT = Number(Deno.env.get('DRAW_MAX_OUTPUT') || 16000);
 const DRAW_USUAL_OUTPUT = 9000, PRO_USUAL_OUTPUT = 2500; // tokens a drawing, and any other answer of a strong model, comes to as a rule
-// ms one call to a model may take. Supabase ends a function after 400 s (on a paid plan), and a request that has sent nothing
-// back after 150 s: only a drawing, whose connection is kept open (see slowly), may take longer than that.
+// ms one call to a model may take. Supabase ends a request that has sent nothing back after 150 s: only a drawing, whose connection
+// is kept open (see slowly), may take longer than that.
 const LONGEST = 135_000, LONGEST_DRAW = 240_000;
+// Supabase also ends the whole worker, with everything it is doing, WORKER_SECONDS after it started (400 on a paid plan, 150 on the
+// free one), and one worker serves many requests. So a drawing stops a little before that, gives its credits back and is made again
+// by a fresh worker. What is lost all the same is noticed by its beat (see once).
+const BORN = Date.now(), LIFE = Number(Deno.env.get('WORKER_SECONDS') || 400) * 1000;
+const lifeLeft = () => BORN + LIFE - 8000 - Date.now();
+const BEAT = 6000, NO_BEAT = 25_000; // the same 25 s as in release_lost (migration 0009)
+const GONE = 'The connection was lost. Try again.'; // the app knows these words, and asks again with a new number (js/cloud.js)
 
 // ---------------------------------------------------------------- API prices (USD per 1M tokens, peak)
 // DeepSeek halves these off-peak; peak = 01:00–04:00 and 06:00–10:00 UTC, Monday–Friday.
@@ -196,9 +204,12 @@ async function openrouter(model: string, system: string, messages: Msg[], task: 
   }))];
   const rate = await openrouterRate(model);
   const total: Usage = { model, input: 0, cached: 0, output: 0, costUSD: 0, goodUSD: 0 };
-  const gone = (e: Error): never => { console.error('openrouter gave no answer', model, e.name); throw Object.assign(new Error(e.name === 'TimeoutError' ? 'The model took too long. Try again.' : 'OpenRouter could not be reached. Try again.'), { status: 504, usage: total, why: e.name }); };
   // a drawing, and any edit by a strong model, takes long: there is no time for a second attempt, the app asks another model itself
   const long = task === 'draw' || (edit && PRO_MODELS.includes(model));
+  const may = task === 'draw' ? LONGEST_DRAW : LONGEST, left = lifeLeft(), short = long && left < may;
+  const gone = (e: Error): never => {
+    if (short && e.name === 'TimeoutError') { console.error('the worker is at its end', model, left); throw Object.assign(new Error(GONE), { status: 504, usage: total, why: 'the worker was at its end' }); }
+    console.error('openrouter gave no answer', model, e.name); throw Object.assign(new Error(e.name === 'TimeoutError' ? 'The model took too long. Try again.' : 'OpenRouter could not be reached. Try again.'), { status: 504, usage: total, why: e.name }); };
   const room = task === 'draw' ? DRAW_MAX_OUTPUT : long ? PRO_MAX_OUTPUT : edit ? MAX_OUTPUT : DESCRIBE_OUTPUT; let cut = false;
   for (let attempt = 0; attempt < (edit && !long ? 2 : 1); attempt++) {
     const body: Record<string, unknown> = { model, messages: chat, max_tokens: room, usage: { include: true } };
@@ -209,7 +220,7 @@ async function openrouter(model: string, system: string, messages: Msg[], task: 
       method: 'POST',
       headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', 'X-Title': 'Zhorts' },
       body: JSON.stringify(body),
-      ...(long ? { signal: AbortSignal.timeout(task === 'draw' ? LONGEST_DRAW : LONGEST) } : {}),
+      ...(long ? { signal: AbortSignal.timeout(Math.max(1, Math.min(may, left))) } : {}),
     }).catch(gone);
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
@@ -406,7 +417,12 @@ declare const EdgeRuntime: { waitUntil(p: Promise<unknown>): void } | undefined;
 type Answer = { status: number; body: Record<string, unknown>; log?: Record<string, unknown> };
 type Admin = ReturnType<typeof createClient>;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const LOST: Answer = { status: 504, body: { error: 'The connection was lost. Try again.' }, log: { why: 'whoever worked on it is gone' } };
+const LOST: Answer = { status: 504, body: { error: GONE }, log: { why: 'whoever worked on it is gone' } };
+// Credits on hold for work that stopped halfway go back to their owner.
+async function release(admin: Admin, userId: string) {
+  const { data, error } = await admin.rpc('release_lost', { p_user: userId } as never);
+  if (error) console.error('lost credits not looked for', error.message); else if (Number(data) > 0) console.log('lost credits given back', data);
+}
 async function once(admin: Admin, userId: string, id: string | null, work: () => Promise<Answer>): Promise<Answer> {
   if (!id) return work();
   const mine = () => admin.from('ai_requests');
@@ -414,13 +430,18 @@ async function once(admin: Admin, userId: string, id: string | null, work: () =>
   if (error && error.code !== '23505') { console.error('requests are not kept', error.message); return work(); } // no table yet: as before
   if (error) { // it is here already: wait for its answer
     for (const until = Date.now() + LONGEST_DRAW; Date.now() < until; await new Promise(r => setTimeout(r, 2000))) {
-      const { data } = await mine().select('status, answer, created_at').eq('user_id', userId).eq('id', id).maybeSingle() as { data: { status: number | null; answer: Record<string, unknown> | null; created_at: string } | null };
+      const { data, error: unread } = await mine().select('*').eq('user_id', userId).eq('id', id).maybeSingle() as { data: { status: number | null; answer: Record<string, unknown> | null; created_at: string; beat?: string | null } | null; error: unknown };
+      if (unread) continue; // the database did not answer: that says nothing about the work
       if (data?.answer) return { status: data.status || 200, body: data.answer, log: { again: true } };
-      if (!data || Date.now() - Date.parse(data.created_at) > LONGEST_DRAW + 20_000) return LOST; // whoever worked on it is gone
+      // whoever worked on it is gone: no beat for a while (or, before migration 0009, longer than any work takes)
+      if (!data || (data.beat ? Date.now() - Date.parse(data.beat) > NO_BEAT : Date.now() - Date.parse(data.created_at) > LONGEST_DRAW + 20_000)) break;
     }
+    await release(admin, userId);
     return LOST;
   }
-  const done = await work();
+  const alive = () => mine().update({ beat: new Date().toISOString() } as never).eq('user_id', userId).eq('id', id).then(() => {}, () => {});
+  await alive(); const beat = setInterval(alive, BEAT);
+  const done = await work().finally(() => clearInterval(beat));
   const { error: kept } = await mine().update({ status: done.status, answer: done.body } as never).eq('user_id', userId).eq('id', id);
   if (kept) console.error('answer not kept', kept.message);
   await mine().delete().lt('created_at', new Date(Date.now() - 86_400_000).toISOString());
@@ -504,7 +525,9 @@ Deno.serve(async req => {
   const work = async (): Promise<Answer> => {
     let estimate: { hold: number; least: number };
     try { estimate = await estimateCredits(system, messages, model, task); } catch (e) { return { status: 503, body: { error: (e as Error).message } }; }
+    await release(admin, user.id);
     const { data: hold, error: holdError } = await admin.rpc('hold_credits', { p_user: user.id, p_estimate: estimate.hold, p_min: estimate.least });
+    if (hold && id) await admin.from('ai_requests').update({ hold: hold.hold_id } as never).eq('user_id', user.id).eq('id', id); // so it can be given back if this worker is ended
     if (holdError) { console.error('hold failed', holdError); return { status: 500, body: { error: 'Billing check failed.' } }; }
     if (!hold) {
       const { data: acct } = await admin.from('credit_accounts').select('monthly_balance, extra_balance').eq('user_id', user.id).single();
