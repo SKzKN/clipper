@@ -111,6 +111,8 @@ html[data-in=app], html[data-in=chat] { color-scheme: dark; } /* scroll bars and
 .z-hero-r { position: relative; display: grid; place-items: center; align-self: stretch; min-width: 0; }
 .z-vid { position: relative; aspect-ratio: 9/16; overflow: hidden; border-radius: 24px; background: rgba(0,0,0,.2); }
 .z-vid canvas { width: 100%; height: 100%; }
+.z-vid video + canvas { position: relative; } /* js/film.js: the film it is painted from lies behind it */
+.z-vid video:has(+ canvas) { position: absolute; inset: 0; width: 100%; height: 100%; }
 .z-hero-r .z-vid { z-index: 1; height: var(--vh, min(100cqh - 118px, 58cqw, 740px)); }
 .z-art { position: absolute; left: 50%; top: 50%; width: auto; height: calc(var(--vh, 700px) * 1.1); overflow: visible; transform: translate(-50%, -50%); pointer-events: none; }
 .z-closing { --vh: min(80cqh, 50cqw, 620px); min-height: min(100cqh, 800px, 56cqw + 60px); }

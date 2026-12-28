@@ -4,8 +4,9 @@ import { $, $$ } from './util.js';
 import { tr } from './i18n.js';
 import { IC, zMark, zLetter, zArt, span, vidHTML, closingHTML } from './site.js';
 import { faqHTML } from './marketing.js';
-import { TAKE, LONG, SHORT, DONE, LOUD, THREE, calm, soft, pen, person, gist, takeVideo, stillTake } from './take.js';
+import { TAKE, LONG, SHORT, DONE, LOUD, THREE, SCROLL, calm, soft, pen, person, gist, takeVideo, stillTake } from './take.js';
 import { sampleHTML, bindSample } from './sample.js';
+import { speaker } from './film.js';
 
 const RAW = { cut: 0, caps: 0, hook: 0, draw: 0 };
 // The requests beside the first video: what you say, and what Zhorts answers when it is done or undone.
@@ -79,7 +80,8 @@ export function bindPublicHome(root, ta) {
 // The first video: a raw clip that is edited while you watch. It runs by itself until someone presses a request or types.
 function demo(root, ta) {
   const page = root.firstElementChild, strip = $('.z-cuts', root), mark = $('.z-cuts u', root), len = $('.z-len', root), says = $('.z-reply span', root), yours = $('.z-yours', root), hero = $('.z-hero', root);
-  const v = takeVideo($('#hvid', root), { on: calm.matches ? DONE : {}, time: (it, i, t) => { mark.style.top = (t / LONG * 100).toFixed(2) + '%'; } });
+  const film = speaker($('#hvid', root).parentNode, calm.matches || !!navigator.connection?.saveData);
+  const v = takeVideo($('#hvid', root), { ...SCROLL, film, on: calm.matches ? DONE : {}, time: (it, i, t) => { mark.style.top = (t / LONG * 100).toFixed(2) + '%'; } });
   let auto = !calm.matches, timer = 0, ticker = 0, at = 0;
   const count = to => { clearInterval(ticker); let n = parseInt(len.textContent.slice(2)); ticker = setInterval(() => { n += Math.sign(to - n); len.textContent = '0:' + String(n).padStart(2, '0'); if (n === to) clearInterval(ticker); }, 55); };
   const show = () => { $$('[data-do]', root).forEach(b => b.setAttribute('aria-pressed', !!v.want[b.dataset.do])); strip.classList.toggle('done', !!v.want.cut); count(v.want.cut ? SHORT : 18); };
@@ -98,7 +100,7 @@ function demo(root, ta) {
   // what someone types becomes the title of this video
   const typed = () => { const own = !!gist(ta.value); if (own) stop(); yours.hidden = !own; v.words(ta.value); };
   ta.addEventListener('input', typed); typed(); show(); if (auto) next(2200);
-  $$('[data-frame]', root).forEach(c => { const p = TAKE[c.dataset.frame], x = c.getContext('2d'), z = c.width / 330; x.translate(c.width / 2, c.height / 2); x.scale(z, z); x.translate(-270, -440); person(x, p.d * .45, p); });
+  film.first.then(() => $$('[data-frame]', root).forEach(c => { const p = TAKE[c.dataset.frame], x = c.getContext('2d'), z = c.width / 330; if (film.draw(x, p, { x: 0, y: 0, w: c.width, h: c.height }, z, true)) return; x.translate(c.width / 2, c.height / 2); x.scale(z, z); x.translate(-270, -440); person(x, p.d * .45, p, SCROLL.two); }));
   return () => { stop(); clearInterval(ticker); };
 }
 
