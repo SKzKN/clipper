@@ -9,9 +9,9 @@ import { IC } from './site.js';
 import { calm } from './take.js';
 import { SUPABASE_URL } from './config.js';
 
-const AT = `${SUPABASE_URL}/storage/v1/object/public/site/sample/`, WHOLE = 145.65, SHORT = 29.3, POSTER = 29.1; // the folder; seconds in the recording and in the Short; the moment on sample.jpg
+const AT = `${SUPABASE_URL}/storage/v1/object/public/site/sample/max/`, WHOLE = 145.65, SHORT = 25.17, POSTER = .4; // the folder; seconds in the recording and in the Short; the moment on sample.jpg
 // What Zhorts kept of the recording, in order: from which second, how many, and where that begins in the Short
-const KEPT = [[20.34, 7.47], [33.46, 6.47], [40.26, .53], [40.98, 4.53], [45.68, 3.63], [52.28, 1.57], [54.58, 1.67], [64.04, 3.43]].map(([from, d], i, all) => ({ from, d, at: all.slice(0, i).reduce((n, p) => n + p[1], 0) }));
+const KEPT = [[40.98, 4.53], [45.68, 3.63], [49.66, 2.4], [52.28, 1.57], [54.58, 1.67], [61.48, 7.8], [132.14, 1.07], [133.56, 2.5]].map(([from, d], i, all) => ({ from, d, at: all.slice(0, i).reduce((n, p) => n + p[1], 0) }));
 const pct = (a, b) => `${+(a / b * 100).toFixed(2)}%`;
 
 // Under the pictures: whose recording it is, with the numbers of their channel. Until sample.json is here the strip keeps its place, unseen, so nothing below it jumps.
@@ -24,13 +24,13 @@ const strip = (d = { name: 'Zhorts', link: '#', day: '2026-01-01', subscribers: 
 export const sampleHTML = () => `<section class="z-real z-on z-night"><div class="z-wrap">
     <div class="z-real-g"><div class="z-real-l">
       <h2>This recording<br>became this Short.</h2>
-      <p>A real recording, edited only by asking. Zhorts found the best moment, cut the pauses, added the captions and drew the rockets.</p>
+      <p>A real recording, edited by asking. Zhorts found the best moment, cut the pauses, added the captions and drew the rockets.</p>
       <div class="z-raw"><canvas width="720" height="404" role="img" aria-label="The recording, as it was filmed"></canvas><p class="z-said-it">Make a 30 second Short about how they caught the rocket.</p></div>
       <div class="z-reel" aria-hidden="true">${KEPT.map(p => `<i style="left:${pct(p.from, WHOLE)};width:${pct(p.d, WHOLE)};--of:${pct(SHORT, p.d)};--at:${pct(p.at, SHORT - p.d)}"></i>`).join('')}<b></b></div>
-      <p class="z-reel-t"><span>Recording <b>2:26</b></span><span class="on">In the Short <b>0:29</b></span></p>
+      <p class="z-reel-t"><span>Recording <b>2:26</b></span><span class="on">In the Short <b>0:25</b></span></p>
     </div><div class="z-real-r">
       <div class="z-vid"><video muted playsinline disablepictureinpicture preload="none" aria-label="The Short Zhorts made from it"></video><button type="button" class="zb" data-play></button></div>
-      <p class="z-note">Made with Zhorts Pro in under 3&nbsp;minutes.</p>
+      <p class="z-note">Made with Zhorts Max.</p>
     </div></div>
     <div class="z-from wait">${strip()}</div>
   </div></section>`;

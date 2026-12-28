@@ -2,10 +2,10 @@
 import { esc, fmt, toast, $, $$, bus, clamp, modal, pageLetters } from './util.js';
 import { S, commit, undo, redo, setClipLength, scenes, end, ASPECTS, STYLES, importFile, saveProject, saveState, snapshotOf, nothingNew, restoreSnapshot, mediaOf, canvasSize, saveProjectNow, mediaURL, clipLoad, clipsHere, bringAgain } from './store.js';
 import { engine, collectHits } from './engine.js';
-import { plan, applyOps, notFound, HELP, HELP_SHORT, aiSettings, finalize, claudeMode, aiName, goesBack } from './ai.js';
+import { plan, newShort, applyOps, notFound, HELP, HELP_SHORT, aiSettings, finalize, claudeMode, aiName, goesBack } from './ai.js';
 import { creditsNow, refreshCredits, onCredits, fmtCredits, user } from './cloud.js';
 import { ensureTranscripts, awaitTranscripts, txStatus, retranscribe, transcribeMedia, askLanguage, unheard, SPEECH_LANGS } from './transcribe.js';
-import { I, openSettings, exportMenu, modelMenu, dropdown, clipLoadCard, clipsLoading } from './ui.js';
+import { I, askPrice, openSettings, exportMenu, modelMenu, dropdown, clipLoadCard, clipsLoading } from './ui.js';
 import { IC, zMark } from './site.js';
 import { aspectHTML, bindPicks, bindAspect } from './marketing.js';
 import { liveProgress } from './progress.js';
@@ -30,7 +30,7 @@ const GEN_INTROS = ['Your first cut is ready. Hit play and tell me what to tweak
 const MIC = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
 export function mountVibe(root, { home, studio }) {
   const p = S.project;
-  let view = 'preview', selected = null, busy = false, live = null, gone = false; // live: what the AI is doing right now
+  let view = 'preview', selected = null, busy = false, asking = false, live = null, gone = false; // live: what the AI is doing right now
   const pendingAtts = []; // media ids
   let markup = null;       // pending drawing on the preview: { img, t, scene, targets, region }
 
@@ -135,7 +135,14 @@ export function mountVibe(root, { home, studio }) {
   async function doSend(text, attachments = [...pendingAtts], notes = false, pick = null, back = null) {
     text = text.trim();
     const sent = back?.sent || (notes ? comments() : []), at = back?.when || sent.map(moment), typed = back ? back.typed : text;
-    if ((!text && !attachments.length && !sent.length) || busy) return;
+    if ((!text && !attachments.length && !sent.length) || busy || asking) return;
+    if (!back && !sent.length && !markup) { // a new Short says what it takes before it starts
+      asking = true; let price = null, yes = true;
+      try { if (claudeMode() === 'server' && !creditsNow()) await refreshCredits(); price = newShort(p, text || tr('Make a short from my clips'), { pick, attachments }); if (price?.models.some(x => x.enough)) yes = await askPrice(price); } finally { asking = false; }
+      if (gone) return;
+      if (!yes) { if (!pick) input.value = text; for (const a of attachments) if (!pendingAtts.includes(a)) pendingAtts.push(a); renderAtts(); autosize(); updSend(); renderEngineTag(); input.focus(); return; } // it waits in the box
+      renderEngineTag();
+    }
     if (back) { /* its words are complete */ } else if (sent.length) text = `${text ? text + '\n\n' : ''}${tr('My comments on the video:')}\n${sent.map((c, i) => `${i + 1}. [${when(at[i])}] ${c.text}`).join('\n')}`;
     else if (!text) text = tr('Make a short from my clips');
     busy = true; updSend();
@@ -744,7 +751,7 @@ export function mountVibe(root, { home, studio }) {
   const pend = localStorage.getItem('zhorts.pending.' + p.id);
   if (pend) setTimeout(() => { // left again before it went out, or taken by another tab: it is not sent from here, and the first keeps it for the next visit
     if (gone || !localStorage.getItem('zhorts.pending.' + p.id)) return;
-    localStorage.removeItem('zhorts.pending.' + p.id); const { text, attachments } = JSON.parse(pend); doSend(text, attachments || []);
+    localStorage.removeItem('zhorts.pending.' + p.id); const { text, attachments } = JSON.parse(pend); input.value = text; doSend(text, attachments || []);
   }, 250);
   else if (p.chat.at(-1)?.role === 'user' && jobOf(p.id)) goOn(false);
   else setTimeout(() => input.focus(), 50);

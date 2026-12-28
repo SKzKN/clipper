@@ -398,6 +398,17 @@ a { color: inherit; text-decoration: none; }
 .cap-pick { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line2); background: var(--bg2); color: var(--text); font-size: 12px; text-align: left; }
 .cap-pick:hover { border-color: #55555f; }
 .cap-pick span { color: var(--muted); font-size: 11px; white-space: nowrap; }
+/* what a new Short takes, by model (askPrice in js/ui.js) */
+.prices { display: grid; gap: 8px; margin: 0 0 16px; }
+.prices label { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--line2); border-radius: 14px; cursor: pointer; }
+.prices label:has(:checked) { border-color: #FF4F8B; box-shadow: inset 0 0 0 1px #FF4F8B; }
+.prices label:has(:disabled) { opacity: .55; cursor: default; }
+.prices label:has(:focus-visible) { outline: 3px solid #FF4F8B; outline-offset: 2px; }
+.prices input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: #FF4F8B; }
+.prices span { flex: 1; min-width: 0; }
+.prices b, .prices small { display: block; }
+.prices small { color: var(--muted); font-size: 13px; }
+.prices em { flex: none; font-style: normal; font-weight: 700; white-space: nowrap; }
 .modal .cap-g { margin: 18px 0 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .cap-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; }
 .cap-tile { padding: 0; border: 1px solid var(--line2); border-radius: 12px; overflow: hidden; background: var(--bg2); color: var(--text); font-size: 12.5px; text-align: left; cursor: pointer; }
