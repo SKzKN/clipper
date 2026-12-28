@@ -144,7 +144,7 @@ export function noteRun(r) {
   const failed = r.steps.filter(s => !s.ok).length;
   note('run', {
     run: r.id, ...(r.job ? { job: r.job } : {}), by: r.editor, secs: r.secs, took: Math.round((Date.now() - r.at) / 1000), credits: r.credits, ...(r.error ? { error: clean(r.error) } : {}), ...(failed ? { failed } : {}),
-    ops: r.ops, ...(r.cut ? { cut: { parts: r.cut.parts, kept: r.cut.kept } } : {}), style: r.style ? r.style.split(' ')[0] : null, graphics: r.graphics?.length || 0, source: r.source?.map(s => s.seconds),
+    ops: r.ops, ...(r.cut ? { cut: { parts: r.cut.parts, kept: r.cut.kept, ...(r.cut.shape ? { shape: r.cut.shape } : {}) } } : {}), style: r.style ? r.style.split(' ')[0] : null, graphics: r.graphics?.length || 0, source: r.source?.map(s => s.seconds),
     steps: r.steps.map(s => { const n = plain(s.out); return { step: s.step, model: s.model || s.asked, ok: !!s.ok, secs: s.secs, credits: s.credits, ...(s.req ? { req: s.req } : {}), ...(s.error ? { error: clean(s.error, 200) } : {}), ...(n ? { note: n } : {}) }; }).slice(0, 60),
   }, r.error ? 'error' : failed ? 'warn' : 'info', { p: r.projectId });
 }

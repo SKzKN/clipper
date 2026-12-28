@@ -4,6 +4,8 @@
 export const LONG = 180;     // a clip longer than this many seconds is searched for shorts first
 export const SHORT_MAX = 60; // a short is never longer, unless the user asks for a longer one
 const HOW_MANY = 5;
+// Every short has three parts, in this order, and each range of its cut says which one it is (part):
+// 'hook' (the line that makes a stranger stay, often moved up from later), 'point' and 'closing' (the line it ends on).
 
 const spoken = m => m?.transcript?.status === 'done' && m.transcript.segments?.length ? m.transcript.segments : [];
 export const isLong = m => m?.type === 'video' && m.duration > LONG && spoken(m).length >= 8;
@@ -29,6 +31,8 @@ export const wantsList = text => wantsSearch(text) || /\b(another|other|more|nex
 // ---- a clip shorter than this is the user's own take: all of it stays in, pauses too, until they ask for a cut
 export const KEEP_WHOLE = 120;
 export const isTake = m => m?.type === 'video' && m.duration > 0 && m.duration < KEEP_WHOLE;
+// Anything longer can be searched for shorts. Up to LONG seconds the best one is made at once; of a longer clip they choose.
+export const canSearch = m => m?.type === 'video' && m.duration >= KEEP_WHOLE && spoken(m).length >= 8;
 const L = '[\\p{L}]*', NOT_FOOTAGE = `(?:graphic|text|title|caption|subtitle|anim|motion|transition|zoom|music|beat|logo|graafik|tekst|pealkir|subtiit|animats|üleminek|muusik)`;
 // "don't cut", "no jump cuts", "ära hakka lõikama", "ilma lõigeteta": taken out before the text is read for a cut that is asked for
 const NO_CUT = new RegExp([
@@ -190,6 +194,8 @@ export const lasts = (ranges, mediaOf, tight = true) => ranges.reduce((n, r) => 
 // Ranges that last at most `max` seconds: whole ranges first, then the last one ends where a sentence does.
 export function capRanges(ranges, max, mediaOf, tight = true) {
   if (lasts(ranges, mediaOf, tight) <= max + 0.5) return ranges;
+  const last = ranges[ranges.length - 1], room = max - lasts([last], mediaOf, tight);
+  if (ranges.length > 1 && last.part === 'closing' && room >= max * 0.35) return [...capRanges(ranges.slice(0, -1), room - 0.5, mediaOf, tight), last]; // the point gets shorter, not the closing
   const out = []; let used = 0;
   for (const r of ranges) {
     const d = lasts([r], mediaOf, tight);
@@ -205,7 +211,7 @@ export function capRanges(ranges, max, mediaOf, tight = true) {
 }
 // The part of `ranges` that lies inside `inside` (both of one clip), in the order of `ranges`.
 export function within(ranges, inside) {
-  return ranges.flatMap(r => inside.map(k => ({ ...r, start: Math.max(r.start, k.start), end: Math.min(r.end, k.end) })).filter(x => len(x) >= 0.4));
+  return ranges.flatMap(r => inside.map(k => ({ ...r, ...(k.part ? { part: k.part } : {}), start: Math.max(r.start, k.start), end: Math.min(r.end, k.end) })).filter(x => len(x) >= 0.4));
 }
 export function merged(ranges, gap = 0) {
   const out = [];
@@ -214,13 +220,15 @@ export function merged(ranges, gap = 0) {
 }
 // The chosen moment as it is cut: all of it, from its first word to its last, because its beginning explains the rest.
 // Of what the editor left out (own = what it kept) only short stretches inside stay out: a repeat, a false start, an aside.
+// The hook and the closing stay as they were chosen, and so do the first and the last words of the point.
 export function wholeMoment(moment, own) {
   const kept = merged(own, 0.05), gaps = [];
   moment.forEach((r, i) => {
-    let at = r.start;
+    if (r.part === 'hook' || r.part === 'closing') return;
+    const first = i === 0 || moment[i - 1].part === 'hook', last = i === moment.length - 1 || moment[i + 1].part === 'closing'; let at = r.start;
     for (const k of [...kept.filter(x => x.end > r.start && x.start < r.end), { start: r.end, end: r.end }]) {
       const g = { i, start: at, end: Math.min(k.start, r.end) };
-      if (len(g) > 0.3 && !(i === 0 && g.start <= r.start) && !(i === moment.length - 1 && g.end >= r.end)) gaps.push(g);
+      if (len(g) > 0.3 && !(first && g.start <= r.start) && !(last && g.end >= r.end)) gaps.push(g);
       at = Math.max(at, k.end);
     }
   });
@@ -232,43 +240,69 @@ export function wholeMoment(moment, own) {
     return [...parts, { ...r, start: at }].filter(x => len(x) >= 0.25);
   });
 }
+// A chosen moment that only has to be shorter: the editor shortens the point, and the hook and the closing stay as they were chosen.
+export const withEnds = (moment, own) => (moment[0]?.part === 'hook' ? [...moment.filter(r => r.part === 'hook'), ...own.filter(r => r.part === 'point'), ...moment.filter(r => r.part === 'closing')] : own);
 // The message asks for a cut of its own ("make short 2, but only 20 seconds", "without the part about the bank").
 export const wantsOwnCut = (text, title = '') => { const t = String(text).replace(title, ' '); return wantedSeconds(t) != null || /\b(only|just|without|except|shorter|shorten|trim|cut|skip|leave out|drop|start (at|with|from)|end (at|with)|ainult|ilma|lühem\w*|välja)\b|(^|\s)(lõika|lühenda|kärbi|jäta välja|alusta|lõpeta)(?=\s|$)/i.test(t); };
 export const phrasesIn = (m, ranges) => spoken(m).filter(s => ranges.some(r => Math.min(s.end, r.end) - Math.max(s.start, r.start) >= Math.min(0.3, (s.end - s.start) / 2)));
 
 // ---------------------------------------------------------------- the search
-export const findPrompt = max => `You find the shorts inside a long recording. You get everything that is said in it, as numbered phrases: "number|second it starts|words". Read ALL of it, to the last phrase, then choose the ${HOW_MANY} moments that work best as separate vertical shorts for people who have never heard of the speaker. Fewer if the recording does not hold ${HOW_MANY} good ones; never the same moment twice; look in every part of the recording, not only its beginning.
+export const howMany = m => Math.max(1, Math.min(HOW_MANY, Math.floor(m.duration / 45)));
+export const findPrompt = (max, many = HOW_MANY) => `You find the shorts inside a long recording. You get everything that is said in it, as numbered phrases: "number|second it starts|words". Read ALL of it, to the last phrase, then choose the ${many === 1 ? 'moment that works' : `${many} moments that work`} best as ${many === 1 ? 'a vertical short' : 'separate vertical shorts'} for people who have never heard of the speaker.${many === 1 ? '' : ` Fewer if the recording does not hold ${many} good ones; never the same moment twice; look in every part of the recording, not only its beginning.`}
 
-A good short:
-- makes ONE point, story or piece of advice, and is complete without the rest of the recording: hook, substance, payoff;
-- holds everything needed to understand it: what "it", "this" or "that" stands for is said in the short;
-- opens on a line that makes a stranger stop: a claim, a number, a question, a tension. Not a greeting, housekeeping or "so, as I said";
-- ends on the last word of a sentence that lands. The full stops are the machine's guess: read the next phrase too, and include it when it finishes the thought;
-- lasts ${Math.round(max * 0.5)}–${max} seconds, NEVER over ${max}. Check it: the second its last phrase ends minus the second its first phrase starts, added up over its parts.
-A short is one stretch of phrases, or 2–3 stretches ("parts") when leaving out what is between them makes it better. The parts play in the order you give them. Never join parts so that the meaning changes.
+Every short has the three parts that keep people watching on social media. ALWAYS all three, heard in this order:
+1. "hook": the line that makes a stranger stop, one or two whole sentences, 1 to ${Math.max(3, Math.min(8, Math.round(max * 0.25)))} seconds: a claim, a number, a question, a tension, the surprising end of the story. Nothing is heard before it, so it must be understood by itself. Never a greeting, housekeeping, "so, as I said" or a half sentence. If the moment does not begin with such a line, take the strongest one from later in it, or from elsewhere in the recording when it is about the same thing, and it is heard first. It is not heard a second time: the point must still make sense where it was taken out, or choose another line.
+2. "point": ONE point, story or piece of advice that gives what the hook promised, complete without the rest of the recording. It begins where the explanation or the story begins, not by saying the hook again.
+3. "closing": the line it ends on, one or two whole sentences, 1 to ${Math.max(3, Math.min(10, Math.round(max * 0.3)))} seconds: the payoff, the lesson, the answer to the hook, or what the viewer is asked to do. Never a line that opens something new or trails off.
+A moment without a line for each of the three is not a short: choose another one.
+
+Also:
+- What "it", "this", "he" or "that" stands for is said in the short, before it is needed.
+- The full stops are the machine's guess: read the next phrase too, and include it when it finishes the thought.
+- It lasts ${Math.round(max * 0.5)}–${max} seconds, NEVER over ${max}. Check it: for each stretch the second its last phrase ends minus the second its first phrase starts, added up over the hook, the point and the closing.
+- The point is one stretch of phrases, or 2–3 stretches when leaving out what is between them makes it better. They play in the order you give them. Never join stretches so that the meaning changes. No phrase is used twice.
 If the request names a subject, a person or a kind of moment, only choose moments that fit it.
 The transcript was made by a machine and may hold misheard words: judge by the sense.
 
 Best one first. "title": at most 7 words, in the language of the recording, true to what is said. "why": at most 14 words, in the language of the request, on why people would watch it.
-Answer with "reply": "" and "ops" = exactly one operation: {"op": "shorts", "args": {"items": [{"title": "…", "why": "…", "parts": [[41, 58], [63, 66]]}]}} where [41, 58] means phrases 41 to 58, both included.`;
+Answer with "reply": "" and "ops" = exactly one operation: {"op": "shorts", "args": {"items": [{"title": "…", "why": "…", "hook": [57, 58], "point": [[41, 52], [59, 63]], "closing": [64, 66]}]}} where [41, 52] means phrases 41 to 52, both included.`;
 export const findRequest = (m, text) => `Request: ${text}\n\nThe recording “${m.name}” is ${Math.round(m.duration)} seconds long.\n\n${spoken(m).map((s, i) => `${i + 1}|${Math.round(s.start)}|${s.text}`).join('\n')}`;
 
-// What came back, as shorts that can really be cut: [{ n, title, why, at, secs, ranges: [{ id, start, end }] }]
-export function readShorts(ops, m, max) {
-  const items = (ops || []).find(o => o.op === 'shorts')?.items, segs = spoken(m), of = () => m, out = [];
+// What came back, as shorts that can really be cut: [{ n, title, why, hook, at, secs, ranges: [{ id, start, end, part }] }]
+// hook: the words it opens with. A part the answer left out is taken from the point: its first phrase, its last phrase.
+export function readShorts(ops, m, max, many = HOW_MANY) {
+  const items = (ops || []).find(o => o.op === 'shorts')?.items, segs = spoken(m), of = () => m, out = []; let spare = null;
+  const pair = x => { if (Array.isArray(x?.[0])) x = x[0]; const a = Math.round(+x?.[0]), b = Math.min(segs.length, Math.round(+x?.[1])); return a >= 1 && b >= a ? [a, b] : null; };
+  const list = x => (Array.isArray(x) ? (Array.isArray(x[0]) ? x : [x]) : []).map(pair).filter(Boolean);
+  const less = (parts, [a, b]) => parts.flatMap(([x, y]) => (b < x || a > y ? [[x, y]] : [[x, a - 1], [b + 1, y]].filter(q => q[1] >= q[0])));
   for (const it of Array.isArray(items) ? items : []) {
-    let ranges = (Array.isArray(it?.parts) ? it.parts : []).map(x => {
-      const a = Math.round(+x?.[0]), b = Math.round(+x?.[1]);
-      return a >= 1 && b >= a && segs[a - 1] ? { id: m.id, start: +Math.max(0, segs[a - 1].start - 0.1).toFixed(2), end: +Math.min(m.duration, segs[Math.min(b, segs.length) - 1].end + 0.15).toFixed(2) } : null;
-    }).filter(Boolean);
-    ranges = ranges.filter((r, i) => !ranges.slice(0, i).some(q => Math.min(q.end, r.end) - Math.max(q.start, r.start) > 0.5));
-    if (!ranges.length || !String(it.title || '').trim()) continue;
+    if (!String(it?.title || '').trim()) continue;
+    let hook = pair(it.hook), closing = pair(it.closing), point = list(it.point ?? it.parts).reduce((all, q) => [...all, ...all.reduce(less, [q])], []); // no phrase twice
+    if (hook && closing && closing[0] <= hook[1] && closing[1] >= hook[0]) closing = null;
+    for (const q of [hook, closing]) if (q) point = less(point, q);
+    if (!hook && point.length) { hook = [point[0][0], point[0][0]]; point = less(point, hook); }
+    if (!closing && point.length) { const y = point[point.length - 1][1]; closing = [y, y]; point = less(point, closing); }
+    if (!hook || !closing || !point.length) continue;
+    // a little air around each part, never a piece of the phrase next to it; parts that follow on from each other touch
+    const all = [[...hook, 'hook'], ...point.map(q => [...q, 'point']), [...closing, 'closing']], seam = b => (segs[b - 1].end + segs[b].start) / 2, from = a => Math.max(0, segs[a - 1].start - 0.1, a > 1 ? seam(a - 1) : 0), to = b => Math.min(m.duration, segs[b - 1].end + 0.15, segs[b] ? seam(b) : 1e9);
+    let ranges = all.map(([a, b, part], i) => ({ id: m.id, start: +(all[i - 1]?.[1] === a - 1 ? seam(a - 1) : from(a)).toFixed(2), end: +(all[i + 1]?.[0] === b + 1 ? seam(b) : to(b)).toFixed(2), part }));
     ranges = capRanges(ranges, max, of);
     const secs = lasts(ranges, of);
     if (secs < Math.min(8, max * 0.4)) continue;
     if (out.some(o => sum(ranges.flatMap(r => within([r], o.ranges))) > 0.5 * Math.min(sum(ranges), sum(o.ranges)))) continue; // the same moment again
-    out.push({ n: out.length + 1, title: String(it.title).replace(/\*/g, '').trim().slice(0, 80), why: String(it.why || '').trim().slice(0, 140), at: ranges[0].start, secs: Math.round(secs), ranges });
-    if (out.length === HOW_MANY) break;
+    const found = { n: out.length + 1, title: String(it.title).replace(/\*/g, '').trim().slice(0, 80), why: String(it.why || '').trim().slice(0, 140), hook: segs.slice(hook[0] - 1, hook[1]).map(x => x.text.trim()).join(' ').slice(0, 160), at: (ranges[1] && ranges[0].end !== ranges[1].start ? ranges[1] : ranges[0]).start, // a hook from elsewhere is not where the moment is
+       secs: Math.round(secs), ranges };
+    if (!ranges.some(r => r.part === 'point') || ranges[ranges.length - 1].part !== 'closing') { spare ||= found; continue; } // no room for all three parts
+    out.push(found); if (out.length === many) break;
   }
+  return out.length || !spare ? out : [{ ...spare, n: 1 }];
+}
+// What is missing in a cut that should have the three parts, for the reviewer (js/ai.js qaCut)
+export function shapeFaults(ranges) {
+  const out = [], is = k => ranges.filter(r => r.part === k);
+  if (ranges[0]?.part !== 'hook') out.push(is('hook').length ? 'The hook is not the first thing heard.' : 'No part is marked as the hook.');
+  if (!is('point').length) out.push('No part is marked as the point.');
+  if (ranges[ranges.length - 1]?.part !== 'closing') out.push(is('closing').length ? 'The closing is not the last thing heard.' : 'No part is marked as the closing.');
+  if (sum(is('hook')) > 12) out.push(`The hook lasts ${sum(is('hook')).toFixed(1)} s: that is too long for a hook.`);
   return out;
 }
