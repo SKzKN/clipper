@@ -1,5 +1,5 @@
 // The clip on the public pages. Someone talks to the camera for eighteen seconds, and the same take runs through the whole site: raw,
-// and after each request. The person and the week are drawn here (the filmed sample is in js/sample.js); the layout is the one Zhorts really
+// and after each request. The person and the week are drawn here (js/film.js puts a filmed one in the first video); the layout is the one Zhorts really
 // uses: a two-line headline on top, the speaker in a frame, captions, and a drawing that takes the frame while the speaker moves to
 // the corner. Its words are in English here and go through tr() when they are drawn.
 import { drawBlockCaption, fontHere } from './graphics.js';
@@ -21,7 +21,7 @@ export const letters = () => lettersOnce ||= (() => {
 // Every small video on a page: only what is on screen is painted, all of them in one loop. A page clears its own when it goes.
 export const Live = (() => {
   const items = new Set(); let raf = 0;
-  const seen = new IntersectionObserver(es => es.forEach(e => { const it = e.target._live; if (!it) return; it.seen = e.isIntersecting; if (it.seen) { if (!it.drawn) it.still(); kick(); } }), { rootMargin: '120px' });
+  const seen = new IntersectionObserver(es => es.forEach(e => { const it = e.target._live; if (!it) return; it.seen = e.isIntersecting; it.eye?.(it.seen); if (it.seen) { if (!it.drawn && !(it.eye && it.playing)) it.still(); kick(); } }), { rootMargin: '120px' });
   const sized = new ResizeObserver(es => es.forEach(e => { const it = e.target._live; if (it?.fit()) it.redraw(); }));
   const kick = () => { if (!raf) raf = requestAnimationFrame(tick); };
   function tick(now) {
@@ -30,9 +30,10 @@ export const Live = (() => {
     if (any) raf = requestAnimationFrame(tick);
   }
   // o: show() → the pieces in order [{ d: seconds, … }], draw(x, W, H, it, i, lt), still: [piece, seconds] for a picture that stands,
-  // play: false for one that waits, fps, from: where a playing one starts, ratio: height by width ('box' = fills its box), on(it, i, t) after every frame
+  // play: false for one that waits, fps, from: where a playing one starts, ratio: height by width ('box' = fills its box), on(it, i, t) after every frame,
+  // film: a filmed speaker (js/film.js), whose own time the video follows while it plays
   function add(canvas, o) {
-    const it = { canvas, x: canvas.getContext('2d'), playing: false, seen: false, ready: false, drawn: false, last: 0, t: 0, from: 0, gap: 1000 / (o.fps || 30) - 2 };
+    const it = { canvas, x: canvas.getContext('2d'), playing: false, seen: false, ready: false, drawn: false, last: 0, t: 0, from: 0, gap: 1000 / (o.fps || 30) - 2, eye: o.film?.see };
     const before = i => it.show.slice(0, i).reduce((n, p) => n + p.d, 0);
     it.build = () => { it.show = o.show(); it.total = before(it.show.length); };
     it.fit = () => {
@@ -45,13 +46,13 @@ export const Live = (() => {
     it.where = t => { let i = 0; while (i < it.show.length - 1 && t >= it.show[i].d) { t -= it.show[i].d; i++; } return [i, t]; };
     it.still = () => { if (!it.ready) return; it.fit(); const i = Math.max(0, it.show.findIndex(p => p.i >= o.still[0])); it.t = before(i) + o.still[1]; it.paint(i, o.still[1]); o.on?.(it, i, it.t); };
     it.redraw = () => { if (!it.ready) return; if (it.playing || it.drawn) it.paint(...it.where(it.t)); else it.still(); };
-    it.frame = now => { if (!it.from) it.from = now - it.t * 1000; it.t = ((now - it.from) / 1000) % it.total; const [i, lt] = it.where(it.t); it.paint(i, lt); o.on?.(it, i, it.t); };
+    it.frame = now => { const led = o.film?.clock(); if (led != null) it.from = now - led * 1000; else if (!it.from) it.from = now - it.t * 1000; it.t = ((now - it.from) / 1000) % it.total; const [i, lt] = it.where(it.t); it.paint(i, lt); o.on?.(it, i, it.t); };
     it.seek = t => { it.playing = false; it.t = cl(t, 0, it.total - .001); const [i, lt] = it.where(it.t); if (it.ready) it.paint(i, lt); o.on?.(it, i, it.t); };
     it.to = (i, lt) => { const t = before(i) + lt; if (it.playing) { it.t = t; it.from = 0; } else it.seek(t); };
-    it.dispose = () => { it.gone = true; items.delete(it); seen.unobserve(canvas); sized.unobserve(canvas); canvas._live = null; };
+    it.dispose = () => { it.gone = true; o.film?.end(); items.delete(it); seen.unobserve(canvas); sized.unobserve(canvas); canvas._live = null; };
     canvas._live = it; items.add(it); seen.observe(canvas); sized.observe(canvas);
     it.build(); it.playing = o.play !== false && !calm.matches; it.t = it.playing ? o.from || 0 : 0;
-    letters().then(() => { if (it.gone) return; it.ready = true; if (it.playing) kick(); else if (it.seen) it.still(); });
+    Promise.all([letters(), o.film?.first]).then(() => { if (it.gone) return; it.ready = true; if (it.playing) kick(); else if (it.seen) it.still(); });
     return it;
   }
   return { add, items, clear(root) { for (const it of [...items]) if (root.contains(it.canvas)) it.dispose(); } };
@@ -157,7 +158,9 @@ function paintTake(x, W, H, st, p, lt) {
   if (dv > 0) { const r = { x: 22, y: mixN(22, 222, hv), w: 496, h: mixN(646, 446, hv) }; x.save(); x.globalAlpha = cl(dv * 2); x.translate(270, r.y + r.h / 2); x.scale(.9 + .1 * dv, .9 + .1 * dv); x.translate(-270, -r.y - r.h / 2); week(x, r, T); x.restore(); }
   // the speaker, cropped to the frame. With the pauses gone every sentence is a little closer or further away, as an editor would cut it
   const near = (st.cut ? [1, 1.16, 1.05][p.nth] || 1 : 1) * (st.near || 1), wide = Math.max(frame.w / 540, frame.h / 960), z = mixN(wide, 190 / 372, dv) * mixN(near, 1, dv);
-  x.save(); box(x, frame.x, frame.y, frame.w, frame.h, frame.r); x.clip(); x.translate(frame.x + frame.w / 2, frame.y + frame.h * mixN(mixN(.47, .5, hv), .53, dv)); x.scale(z, z); x.translate(-270, -mixN(mixN(451, 480, hv), 418, dv)); person(x, p.k === 'keep' ? lt : p.raw + lt, p); x.restore();
+  x.save(); box(x, frame.x, frame.y, frame.w, frame.h, frame.r); x.clip();
+  if (!st.film?.draw(x, p, frame, z)) { x.translate(frame.x + frame.w / 2, frame.y + frame.h * mixN(mixN(.47, .5, hv), .53, dv)); x.scale(z, z); x.translate(-270, -mixN(mixN(451, 480, hv), 418, dv)); person(x, p.k === 'keep' ? lt : p.raw + lt, p); }
+  x.restore();
   if (hv > 0) headline(x, own ? twoLines(own) : (st.title || ['Your week is', 'backwards']).map(tr), hv);
   if (st.caps > 0 && !p.quiet) { const w = (own || tr((p.k === 'keep' && st.lines?.[p.nth]) || p.t)).replace(/[.,…]+$/, '').split(' '), n = Math.max(1, Math.round(w.length / 2.6)), i = Math.min(n - 1, Math.floor(lt / p.d * n)), s = Math.ceil(w.length / n), t = lt - i * p.d / n, words = w.slice(i * s, i * s + s).join(' '), pop = Math.min(1, .72 + .28 * back(t / .16)) * (.4 + .6 * back(st.caps));
     const cy = mixN(mixN(.79, .87, hv), .853, dv) * 960, cx = mixN(270, 372, dv); x.save(); x.globalAlpha = cl(st.caps * 2); x.translate(cx, cy); x.scale(pop, pop); x.translate(-cx, -cy); drawBlockCaption(x, 540, 960, words, t, st.look ? { ...CAPT, cap: { ...CAPT.cap, ...st.look } } : CAPT, { capY: cy / 960, capX: cx / 540, capW: mixN(.9, .56, dv), wrap: dv > .5 }); x.restore(); }
@@ -185,15 +188,16 @@ export const THREE = [
   { on: DONE, still: [5, 2.4] },
 ];
 export function takeVideo(c, o = {}) {
-  const want = { cut: 0, caps: 0, hook: 0, draw: 0, short: 0, ...o.on }, run = { ...want }, st = { ...want, words: gist(o.words), look: o.look || null, title: o.title, lines: o.lines }; let last = 0;
+  const want = { cut: 0, caps: 0, hook: 0, draw: 0, short: 0, ...o.on }, run = { ...want }, st = { ...want, words: gist(o.words), look: o.look || null, title: o.title, lines: o.lines, film: o.film }; let last = 0;
   const aim = k => (st.words && k !== 'caps' ? +(k === 'hook') : want[k]); // with someone's own words the title is on, and the drawing of the week would not fit
-  const it = Live.add(c, { play: o.play, fps: o.fps || 60, from: o.from, ratio: o.ratio, on: o.time, still: o.still || [5, 2.4], show: () => (!want.cut ? TAKE : want.short ? KEPT.filter(p => p.nth !== 1) : KEPT),
+  const it = Live.add(c, { film: o.film, play: o.play, fps: o.fps || 60, from: o.from, ratio: o.ratio, on: o.time, still: o.still || [5, 2.4], show: () => (!want.cut ? TAKE : want.short ? KEPT.filter(p => p.nth !== 1) : KEPT),
     draw: (x, W, H, it, i, lt) => {
     const now = performance.now(), dt = Math.min(.05, (now - last) / 1000); last = now; st.cut = want.cut;
     for (const k of ['caps', 'hook', 'draw']) { const a = aim(k); run[k] = it.playing && !calm.matches ? run[k] + Math.sign(a - run[k]) * Math.min(dt / .45, Math.abs(a - run[k])) : a; st[k] = soft(run[k]); }
     paintTake(x, W, H, st, it.show[i], lt); o.over?.(x, W, H, st, it.show[i], lt);
   } });
-  const to = (piece, lt = 0) => it.to(Math.max(0, it.show.findIndex(p => p.i >= piece)), lt);
+  const to = (piece, lt = 0) => { it.to(Math.max(0, it.show.findIndex(p => p.i >= piece)), lt); o.film?.go(...o.film.place()); };
+  if (o.film) o.film.place = () => [it.t, !!want.cut, it.total];
   const set = (k, v) => { const [i, lt] = it.where(it.t), p = it.show[i]; want[k] = +v; if (k === 'cut' || k === 'short') { it.build(); const same = it.show.some(q => q.i === p.i); to(p.i, same ? lt : 0); } else if (!it.playing) it.redraw(); };
   return { it, st, want, aim, set, to, all: v => { Object.assign(want, v); it.build(); }, words: w => { st.words = gist(w); if (!it.playing) it.redraw(); } };
 }
