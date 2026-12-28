@@ -13,11 +13,20 @@ const RULES = `${OWN}, ${APP}`;
 let now = 'en', words = null, patterns = [], inside = [], memo = new Map(), names = new Set(), legal = null, asks = [], writes = null, months = null, steps = {};
 export const lang = () => now;
 const known = k => LANGS.some(([c]) => c === k);
+const save = code => { try { localStorage.setItem(KEY, code); } catch {} };
+// A first visit: the first language of the browser that is here. Many people in Estonia keep their phone in English, so with
+// English first it is Estonian when that is on their list too, or when their clock is set to Tallinn. Nothing is looked up or
+// sent anywhere for this. index.html has the same rule in short, to fetch the words early: change both.
+export function guess(langs, zone) {
+  const mine = langs.map(l => String(l).slice(0, 2).toLowerCase()), first = mine.find(known) || 'en';
+  return mine[0] === 'en' && (mine.includes('et') || zone === 'Europe/Tallinn') ? 'et' : first;
+}
 const wanted = () => {
   let saved = null; try { saved = localStorage.getItem(KEY); } catch {}
   if (known(saved)) return saved;
-  const mine = String((navigator.languages || [])[0] || navigator.language || '').slice(0, 2).toLowerCase(); // a first visit: the language of the browser
-  return known(mine) ? mine : 'en';
+  const langs = navigator.languages?.length ? navigator.languages : [navigator.language || '']; let zone = ''; try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch {}
+  const code = guess(langs, zone); if (code !== guess(langs, '')) save(code); // known by the clock only: kept, so the site doesn't change its language on a trip abroad
+  return code;
 };
 
 // ---------------------------------------------------------------- finding a translation
@@ -126,9 +135,10 @@ const mark = () => document.querySelectorAll('[data-lang]').forEach(b => b.setAt
 export async function setLang(code) {
   if (!known(code) || code === now) return;
   try { await load(code); } catch (e) { console.warn('language not loaded', e); return; }
-  try { localStorage.setItem(KEY, code); } catch {}
+  save(code);
   bus.emit('lang', code);
 }
 document.addEventListener('click', e => { const b = e.target.closest?.('[data-lang]'); if (b) setLang(b.dataset.lang); });
 // The first page waits for this, so it never appears in one language and jumps to the other.
-export const langReady = wanted() === 'en' ? Promise.resolve() : load(wanted()).catch(e => console.warn('language not loaded', e));
+const start = wanted();
+export const langReady = start === 'en' ? Promise.resolve() : load(start).catch(e => console.warn('language not loaded', e));
