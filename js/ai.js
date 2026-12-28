@@ -2033,7 +2033,8 @@ function talkOf(p, ctx) {
   const focus = focusOf(p, ctx), room = 7000, all = p.media.flatMap(m => (focus ? (focus[m.id] ? phrasesIn(m, focus[m.id]) : []) : m.transcript?.segments || []).map(s => s.text)), size = all.reduce((n, s) => n + s.length + 1, 0);
   const every = Math.ceil(size / room); return (every > 1 ? all.filter((_, i) => Math.floor(i / 6) % every === 0) : all).join(' ').slice(0, room);
 }
-// Before a new Short is started: how long it will be, about, and what each Zhorts model takes for it → { secs, models: [{ m, cost, enough }] },
+// Before a new Short is started: how long it will be, about, and what each Zhorts model takes for it → { secs, models: [{ m, cost, most, enough }] }
+// (most: when every part is drawn a second time, because faults were found in it; Max always does that, so its price has it already),
 // or null for a request that draws nothing new. Asked before the clip has been heard, so a clip that is still being listened to counts as talk.
 export function newShort(p, text, { pick, attachments = [] } = {}) {
   if (claudeMode() !== 'server' || aiSettings.get().draw === false || goesBack(text) || asksForPages(text)) return null;
@@ -2046,7 +2047,7 @@ export function newShort(p, text, { pick, attachments = [] } = {}) {
   if (chosen) secs = Math.min(wanted || chosen.secs, chosen.secs); else if (wanted) secs = Math.min(wanted, secs); else if (!placed && secs >= KEEP_WHOLE && !wantsWhole(text)) secs = Math.min(secs, SHORT_MAX);
   if (!(secs >= 6) || secs > DRAW_MOST) return null; // a longer one is put together from ready-made pieces
   const have = creditsNow()?.total;
-  return { secs: Math.round(secs), models: zhortsModels().map(m => ({ m, cost: priceOf(secs, m), enough: have == null || have >= Math.ceil((secs / 10 * m.per10 * 1.25 + 10) / 5) * 5 })) }; // enough: as whoDraws counts it
+  return { secs: Math.round(secs), models: zhortsModels().map(m => ({ m, cost: priceOf(secs, m), most: priceOf(secs, m) * (m.looks ? 1 : 2), enough: have == null || have >= Math.ceil((secs / 10 * m.per10 * 1.25 + 10) / 5) * 5 })) }; // enough: as whoDraws counts it
 }
 async function ownStyle(p, text, ctx) {
   if (!wantsOwnStyle(p, text) || goesBack(text)) return null;
