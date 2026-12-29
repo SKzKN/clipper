@@ -6,7 +6,7 @@ declare
   a uuid := gen_random_uuid(); b uuid := gen_random_uuid(); me text := current_user; ok boolean; o jsonb; before int; h bigint;
   d date := (now() at time zone 'Europe/Tallinn')::date;
 begin
-  insert into auth.users (id, email) values (a, 'admin-check-' || a || '@example.invalid'), (b, 'admin-check-' || b || '@example.invalid');
+  insert into auth.users (id, email, created_at) values (a, 'admin-check-' || a || '@example.invalid', now()), (b, 'admin-check-' || b || '@example.invalid', now());
   perform public.refresh_credits(a); perform public.refresh_credits(b);
   h := (public.hold_credits(b, 5)->>'hold_id')::bigint;
   perform public.settle_credits(h, 4, 'check', 'check-model', 1000, 200, 300, 0.02);
