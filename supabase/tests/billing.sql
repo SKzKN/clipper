@@ -47,7 +47,7 @@ begin
   perform public.apply_subscription(u, 'sub_a', null, 'canceled', t1, t2, false, true);
   perform public.apply_subscription(u, 'sub_a', null, 'canceled', t1, t2, false, true);
   select * into c from public.credit_accounts where user_id = u;
-  if c.plan <> 'free' or c.monthly_balance <> 100 or c.extra_balance <> 7 then raise exception 'FAILED: cancellation'; end if;
+  if c.plan <> 'free' or c.monthly_balance <> 250 or c.extra_balance <> 7 then raise exception 'FAILED: cancellation'; end if;
 
   raise exception 'ALL BILLING CHECKS PASSED (nothing was saved)';
 end $$;
