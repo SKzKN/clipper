@@ -16,7 +16,8 @@ import { initCloud, cloudEnabled, user, onAuthChange, rememberAfterLogin, passwo
 import { mountLogin } from './login.js';
 import { mountImport, mountClaim } from './handoff.js';
 import { mountDashboard, fillSide } from './dashboard.js';
-import { langReady } from './i18n.js';
+import { langReady, lang } from './i18n.js';
+import { countVisit } from './visit.js';
 import { onWoke } from './awake.js';
 
 const app = document.getElementById('app');
@@ -152,7 +153,7 @@ onAuthChange(u => {
 });
 bus.on('projects', () => fillSide(app));
 // The first screen is made of what is on this device; the account is asked behind it (js/cloud.js).
-Promise.all([langReady, openProjects(), initCloud()]).finally(() => { route(); syncBrands(); syncTaste(); });
+Promise.all([langReady, openProjects(), initCloud()]).finally(() => { route(); syncBrands(); syncTaste(); countVisit(lang()); });
 // The texts change by themselves (js/i18n.js); a page with pictures drawn in the old language is put up again, unless something was started on it.
 bus.on('lang', () => {
   if (/^#\/(p|studio|login|import|claim)\b/.test(location.hash)) return;

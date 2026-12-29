@@ -5,7 +5,7 @@ import { CONTACT_EMAIL, BILLING } from './config.js';
 import { headerHTML, footerHTML, bindHeader } from './marketing.js';
 import { legalPages, lang } from './i18n.js';
 
-const UPDATED = '27 December 2026';
+const UPDATED = '29 December 2026';
 // In another language the whole page comes from its dictionary (js/lang/et.js): change it there too.
 const translated = page => {
   const L = legalPages(); if (!L) return null;
@@ -30,6 +30,7 @@ const PRIVACY = () => `
     <li><b>Your taste.</b> What you say in the chat that you like or don't like, and the look of the videos you export, so that new videos suit you better. It is stored with your account, sent along with your AI edits, and you can see and remove it in AI settings.</li>
     <li><b>In your browser.</b> Projects and media are also kept in your browser's local storage and IndexedDB so the editor is fast and works offline. If you add your own Claude API key, it is stored only in your browser.</li>
   </ul>
+  <p>We count visits to the site: how many there were, to which page, in which language and from which site people came. These are plain numbers, kept without a cookie and without anything that points to you.</p>
   <p>We don't use advertising or analytics trackers, and we don't sell your data.</p>
 
   <h2>Who else handles your data</h2>
