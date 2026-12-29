@@ -428,10 +428,10 @@ export function mountEditors(root) {
 
 // ================================================================== #/pricing
 // Only what the app really does today. Every plan has the same editor; plans differ by AI credits and Zhorts Max (credit_plans in
-// supabase/migrations/0002_credits.sql). Prices come from Stripe (supabase/functions/billing); until paid plans are open
+// supabase/migrations: 0002, 0005 and 0010). Prices come from Stripe (supabase/functions/billing); until paid plans are open
 // the page says "Coming soon" and shows no price.
 const PLANS = [
-  { key: 'free', name: 'Free', credits: 100, blurb: 'Try vibe editing on your own videos.', cta: 'Start for free', feats: ['100 AI credits per month', 'Everything in the editor, below'] },
+  { key: 'free', name: 'Free', credits: 250, blurb: 'Try vibe editing on your own videos.', cta: 'Start for free', feats: ['250 AI credits per month', 'Everything in the editor, below'] },
   { key: 'creator', name: 'Creator', credits: 2500, blurb: 'For YouTubers turning videos into Shorts every week.', feats: ['2,500 AI credits per month', 'Zhorts Max, our strongest model', 'Everything in Free'] },
   { key: 'pro', name: 'Pro', credits: 4500, blurb: 'For editors who vibe edit and finish in their NLE.', feats: ['4,500 AI credits per month', 'Zhorts Max, our strongest model', 'Everything in Free'] },
   { key: 'team', name: 'Teams', credits: Infinity, blurb: 'For agencies and channels with a crew.', feats: ['Pooled AI credits for the team', 'Everything in Pro'] },
