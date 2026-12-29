@@ -128,7 +128,7 @@ export function normalizeKit(k = {}) {
     fonts: { head: font(k.fonts?.head) || 'Source Serif 4', body: font(k.fonts?.body) || 'IBM Plex Sans', label: font(k.fonts?.label) || 'IBM Plex Mono' },
     upper: !!k.upper, corners: clamp(+k.corners || 0, 0, 48), texture: ['dots', 'grid', 'lines', 'plain', 'noise', 'gradient'].includes(k.texture) ? k.texture : 'dots',
     rail: !!k.rail, frame: k.frame !== false,
-    caption: { shape: ['block', 'pill', 'outline', 'plain', 'glow', 'underline'].includes(cap.shape) ? cap.shape : 'block', bg: capBg, text: readable(hex(cap.text) || (lum(capBg) > 0.4 ? '#111111' : '#FFFFFF'), capBg, 4.5), upper: cap.upper !== false && cap.case !== 'sentence', font: font(cap.font) || null, stroke: clamp(+cap.stroke || 0, 0, 0.4) || null, y: cap.y != null && isFinite(+cap.y) ? clamp(+cap.y, 0.05, 0.95) : null, ...(+cap.size ? { size: clamp(+cap.size, 3.5, 11) } : {}), ...(['left', 'right'].includes(cap.align) ? { align: cap.align } : {}) },
+    caption: { shape: ['block', 'pill', 'outline', 'plain', 'glow', 'underline'].includes(cap.shape) ? cap.shape : 'block', bg: capBg, text: readable(hex(cap.text) || (lum(capBg) > 0.4 ? '#111111' : '#FFFFFF'), capBg, 4.5), upper: cap.upper !== false && cap.case !== 'sentence', font: font(cap.font) || null, stroke: clamp(+cap.stroke || 0, 0, 0.4) || null, y: cap.y != null && isFinite(+cap.y) ? clamp(+cap.y, 0.05, 0.95) : null, ...(+cap.size ? { size: clamp(+cap.size, 3.5, 11) } : {}), ...(['left', 'right'].includes(cap.align) ? { align: cap.align } : {}), ...(hex(cap.under) ? { under: hex(cap.under) } : {}) },
     title: k.title ? { color: hex(k.title.color) || null, outline: hex(k.title.outline) || null, width: clamp(+k.title.width || 0, 0, 40), size: clamp(+k.title.size || 0, 0, 220) || null, weight: +k.title.weight || null, leading: clamp(+k.title.leading || 0, 0, 2) || null, line2: hex(k.title.line2) || null, shadow: k.title.shadow !== false } : null,
     stage: Array.isArray(k.stage?.card) && k.stage.card.length === 4 ? { card: k.stage.card.map(v => clamp(+v || 0, 0, 1)), radius: clamp(+k.stage.radius || 0, 0, 80), dim: clamp(k.stage.dim == null ? 0.45 : +k.stage.dim || 0, 0, 1), strength: clamp(k.stage.strength == null ? 0.5 : +k.stage.strength || 0, 0, 1), tint: bg,
       // a paper stage: flat colour with a faint grid, and the footage as a bordered print held by tape
@@ -156,7 +156,7 @@ export function kitTheme(k, brandColor) {
     r: k.corners, texture: k.texture, rail: k.rail, upper: k.upper, end: k.end || null, design: k.design || null, lw: FONTS[k.fonts.label]?.w, grid: k.stage?.paper ? k.stage.grid : null,
     // on the stage (js/board.js) a paper look keeps its taped print, its two-colour headline and its torn labels
     print: k.stage?.paper ? { border: k.stage.border, color: k.stage.borderColor, tape: k.stage.tape, line2: k.title?.line2 || accent, label: k.end?.chip || accent } : null,
-    cap: { shape: k.caption.shape, bg: k.caption.bg, text: k.caption.text, upper: k.caption.upper, font: F(k.caption.font || k.fonts.body), weight: FONTS[k.caption.font || k.fonts.body]?.w || 700, y: k.caption.y ?? null, stroke: k.caption.stroke || null, size: k.caption.size || null, align: k.caption.align || null, mark: accent },
+    cap: { shape: k.caption.shape, bg: k.caption.bg, text: k.caption.text, upper: k.caption.upper, font: F(k.caption.font || k.fonts.body), weight: FONTS[k.caption.font || k.fonts.body]?.w || 700, y: k.caption.y ?? null, stroke: k.caption.stroke || null, size: k.caption.size || null, align: k.caption.align || null, under: k.caption.under || null, mark: accent },
   };
 }
 // a STYLES entry for a kit, so every part of the app can use it like a built-in style
@@ -824,7 +824,9 @@ export function drawBlockCaption(ctx, W, H, text, lt, T, pos = {}) {
   } else if (C.shape === 'outline') {
     ctx.lineJoin = 'round'; ctx.lineWidth = fs * (C.stroke || 0.2); ctx.strokeStyle = C.bg; ctx.strokeText(line, cx, cy + fs * 0.04);
   } else {
-    ctx.fillStyle = C.bg; rr(ctx, cx - bw / 2, cy - bh / 2, bw, bh, C.shape === 'pill' ? bh / 2 : (T?.r ? Math.min(T.r, 14) * u : 0)); ctx.fill();
+    const r = C.shape === 'pill' ? bh / 2 : (T?.r ? Math.min(T.r, 14) * u : 0);
+    if (C.under) { ctx.fillStyle = C.under; rr(ctx, cx - bw / 2, cy - bh / 2 + fs * 0.16, bw, bh, r); ctx.fill(); } // a second plate in another colour, peeking out below
+    ctx.fillStyle = C.bg; rr(ctx, cx - bw / 2, cy - bh / 2, bw, bh, r); ctx.fill();
   }
   const marks = T?.print && C.shape === 'plain' && pos.keywords?.length ? markWords(line.split(' '), pos.keywords).ids : [];
   if (marks.some(i => i >= 0)) { ctx.textAlign = 'left'; let x = cx - tw / 2; const sp = ctx.measureText(' ').width; line.split(' ').forEach((w, i) => { ctx.fillStyle = marks[i] >= 0 ? C.mark : ink; ctx.fillText(w, x, cy + fs * 0.04); x += ctx.measureText(w).width + sp; }); } // bare words: the key ones in the accent colour
