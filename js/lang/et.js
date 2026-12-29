@@ -378,6 +378,7 @@ const legal = {
     <li><b>Sinu maitse.</b> See, mida sa vestluses ütled, et sulle meeldib või ei meeldi, ja nende videote välimus, mille sa ekspordid, et uued videod sulle paremini sobiksid. Seda hoitakse sinu konto juures ja saadetakse koos AI-muudatustega; AI-seadetes saad seda vaadata ja eemaldada.</li>
     <li><b>Sinu brauseris.</b> Projekte ja faile hoitakse ka sinu brauseri kohalikus salvestusruumis (local storage ja IndexedDB), et redaktor oleks kiire ja töötaks ka ilma internetita. Kui lisad oma Claude’i API võtme, hoitakse seda ainult sinu brauseris.</li>
   </ul>
+  <p>Loeme saidi külastusi: mitu neid oli, millist lehte vaadati, mis keeles ja milliselt saidilt tuldi. Need on ainult arvud: küpsist me selleks ei kasuta ja sinuga neid siduda ei saa.</p>
   <p>Me ei kasuta reklaami- ega analüütikajälgijaid ega müü sinu andmeid.</p>
 
   <h2>Kes veel sinu andmeid töötleb</h2>

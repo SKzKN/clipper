@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Zhorts admin</title>
+<link rel="icon" href="assets/zhorts-icon.svg">
+<style>
+  :root { --page: #fff; --ink: #0b0b0d; --soft: #565661; --line: #dfdfe6; --panel: #f5f5f8; --pink: #FF4F8B; --orange: #FF8A3D; --blue: #3F6FE0; }
+  @media (prefers-color-scheme: dark) { :root { --page: #0b0b0d; --ink: #ededee; --soft: #a6a6b0; --line: #2b2b31; --panel: #18181b; --blue: #5B8CFF; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.5 system-ui, -apple-system, 'Segoe UI', sans-serif; }
+  header, main { max-width: 1180px; margin: 0 auto; padding: 0 20px; }
+  header { padding-top: 22px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  header img { width: 28px; height: 28px; }
+  h1 { margin: 0; font-size: 20px; flex: 1; }
+  h2 { font-size: 15px; margin: 30px 0 10px; }
+  h2 small, .note { color: var(--soft); font-weight: 400; font-size: 12.5px; }
+  select, button { background: var(--panel); color: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font: inherit; cursor: pointer; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; margin-top: 18px; }
+  .tile { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+  .tile .k { color: var(--soft); font-size: 12.5px; }
+  .tile .v { font-size: 26px; font-weight: 650; font-variant-numeric: tabular-nums; line-height: 1.25; }
+  .tile .s { color: var(--soft); font-size: 12.5px; }
+  .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 10px; }
+  .chart { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px 8px; position: relative; }
+  .chart b { font-size: 13px; } .chart .t { color: var(--soft); font-size: 12.5px; float: right; font-variant-numeric: tabular-nums; }
+  .chart svg { display: block; width: 100%; height: 120px; margin-top: 8px; overflow: visible; }
+  .chart rect.bar { fill: var(--blue); } .chart rect.hit { fill: transparent; } .chart g:hover rect.bar { fill: var(--ink); }
+  .chart line { stroke: var(--line); } .chart text { fill: var(--soft); font-size: 11px; }
+  .tip { position: absolute; pointer-events: none; background: var(--ink); color: var(--page); border-radius: 6px; padding: 3px 8px; font-size: 12px; white-space: nowrap; transform: translate(-50%, -100%); display: none; z-index: 2; }
+  .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 0 28px; }
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { text-align: left; padding: 6px 10px 6px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--soft); font-weight: 500; font-size: 12.5px; }
+  td.n, th.n { text-align: right; padding-right: 0; padding-left: 10px; }
+  td.n + td:not(.n), th.n + th:not(.n) { padding-left: 24px; }
+  .tag { border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; font-size: 12px; }
+  .msg { margin: 60px auto; max-width: 520px; text-align: center; color: var(--soft); }
+  .msg b { display: block; color: var(--ink); font-size: 17px; margin-bottom: 6px; }
+  a { color: inherit; }
+  footer { max-width: 1180px; margin: 30px auto; padding: 0 20px; color: var(--soft); font-size: 12.5px; }
+</style>
+</head>
+<body>
+<header>
+  <img src="assets/zhorts-icon.svg" alt="">
+  <h1>Zhorts admin</h1>
+  <span class="note" id="made"></span>
+  <select id="days" aria-label="Period"><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option><option value="365">Last 365 days</option></select>
+  <button id="again">Refresh</button>
+</header>
+<main id="main"><p class="msg">Loading…</p></main>
+<footer id="foot" hidden>Days are days in Estonia. Credits: 1 credit = $0.01 to the customer. AI cost is what the AI and speech services charge Zhorts, as worked out by the server from their list prices; their invoices are the final word. Income is plan list prices, before Stripe's fees and tax.</footer>
+<script src="js/vendor/supabase-2.120.0.js"></script>
+<script type="module">
+import { SUPABASE_URL, SUPABASE_ANON_KEY } from './js/config.js';
+
+const main = document.getElementById('main'), $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const num = n => Math.round(Number(n) || 0).toLocaleString('en');
+const short = n => { n = Number(n) || 0; return n >= 1e9 ? (n / 1e9).toFixed(1) + 'B' : n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : n >= 1e4 ? Math.round(n / 1e3) + 'k' : num(n); };
+const usd = (n, d = 2) => '$' + (Number(n) || 0).toLocaleString('en', { minimumFractionDigits: d, maximumFractionDigits: d });
+const day = s => new Date(s + 'T12:00').toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+const when = s => s ? new Date(s).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+const say = (title, text) => { main.innerHTML = `<p class="msg"><b>${title}</b>${text}</p>`; $('foot').hidden = true; };
+
+const sb = globalThis.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { flowType: 'pkce', detectSessionInUrl: false, persistSession: true, storageKey: 'zhorts.auth' } });
+
+const tile = (k, v, s = '') => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`;
+const table = (heads, rows, empty) => rows.length
+  ? `<div class="scroll"><table><tr>${heads.map(h => `<th${h[1] ? ' class="n"' : ''}>${h[0]}</th>`).join('')}</tr>${rows.map(r => `<tr>${r.map((c, i) => `<td${heads[i][1] ? ' class="n"' : ''}>${c}</td>`).join('')}</tr>`).join('')}</table></div>`
+  : `<p class="note">${empty}</p>`;
+
+// One measure per chart, bars from zero, the value of a day on hover.
+function chart(title, days, key, fmt) {
+  const W = 600, H = 120, base = 100, vals = days.map(d => Number(d[key]) || 0), max = Math.max(...vals, 0), step = W / days.length, bw = Math.max(1, Math.min(step - 2, 26));
+  const bars = days.map((d, i) => {
+    const h = max ? Math.round(vals[i] / max * (base - 8)) : 0, x = i * step + (step - bw) / 2;
+    return `<g data-tip="${esc(day(d.day))}: ${esc(fmt(vals[i]))}"><rect class="hit" x="${i * step}" y="0" width="${step}" height="${base}"/>${vals[i] ? `<rect class="bar" x="${x}" y="${base - Math.max(h, 2)}" width="${bw}" height="${Math.max(h, 2)}" rx="${Math.min(3, bw / 2)}"/>` : ''}</g>`;
+  }).join('');
+  const total = vals.reduce((a, b) => a + b, 0);
+  return `<div class="chart"><b>${title}</b><span class="t">${fmt(total)} in all · most in a day ${fmt(max)}</span>
+    <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(title)}, per day">${bars}<line x1="0" x2="${W}" y1="${base + .5}" y2="${base + .5}"/></svg>
+    <div class="note" style="display:flex;justify-content:space-between"><span>${day(days[0].day)}</span><span>${day(days[days.length - 1].day)}</span></div><div class="tip"></div></div>`;
+}
+
+function draw(o) {
+  const p = o.people, pd = o.paid, u = o.usage, v = o.visits, n = o.days_asked, per = `last ${n} days`;
+  const earned = u.period.credits / 100, counting = !!v.since;
+  main.innerHTML = `
+  <div class="tiles">
+    ${tile('Users', num(p.total), `+${num(p.period)} in the ${per} · +${num(p.today)} today`)}
+    ${tile('Paid members', num(pd.paying), `${usd(pd.monthly_usd, 0)} a month${pd.late ? ` · ${num(pd.late)} late with payment` : ''}${pd.leaving ? ` · ${num(pd.leaving)} leaving` : ''}`)}
+    ${tile('Visitors today', counting ? num(v.today_visitors) : '–', counting ? `${num(v.week_visitors)} in 7 days · ${num(v.period_visitors)} in the ${per}` : 'counting has not started')}
+    ${tile('Used AI this week', num(p.used_ai_week), `${num(p.came_back_week)} logged in · ${num(p.used_ai_period)} used AI in the ${per}`)}
+    ${tile('AI cost to you', usd(u.period.cost_usd), `${per} · ${usd(u.today.cost_usd)} today · ${usd(u.all.cost_usd)} ever`)}
+    ${tile('Credits used', num(u.period.credits), `${per} · worth ${usd(earned)} · ${u.period.cost_usd > 0 ? (earned / u.period.cost_usd).toFixed(1) + '× the cost' : ''}`)}
+    ${tile('Tokens', short(u.period.tokens_in + u.period.tokens_out), `${per} · ${short(u.period.tokens_in)} in (${short(u.period.tokens_cached)} cached) · ${short(u.period.tokens_out)} out`)}
+    ${tile('AI requests', num(u.period.requests), `${per} · ${num(u.today.requests)} today`)}
+  </div>
+
+  <h2>Day by day <small>${day(o.from)} to ${day(o.to)}</small></h2>
+  <div class="charts">
+    ${chart('Visitors', o.days, 'visitors', num)}
+    ${chart('New users', o.days, 'signups', num)}
+    ${chart('People using AI', o.days, 'people', num)}
+    ${chart('AI cost to you', o.days, 'cost_usd', x => usd(x))}
+  </div>
+
+  <h2>Paid members <small>${num(pd.total)} with a running subscription · ${num(pd.ended)} ended · plans in use: ${Object.entries(o.plans).map(([k, c]) => `${esc(k)} ${num(c)}`).join(', ') || 'none'}</small></h2>
+  ${table([['Email'], ['Plan'], ['Status'], ['Paid until'], ['Joined']], o.members.map(m => [esc(m.email), esc(m.plan), `<span class="tag">${esc(m.status)}</span>${m.leaving ? ' leaving' : ''}`, when(m.until), when(m.joined)]), 'Nobody has a paid plan yet.')}
+
+  <h2>AI use by model <small>${per}</small></h2>
+  ${table([['Service'], ['Model'], ['Requests', 1], ['Tokens in', 1], ['of them cached', 1], ['Tokens out', 1], ['Cost to you', 1], ['Credits charged', 1]],
+    o.models.map(m => [esc(m.provider), esc(m.model), num(m.requests), short(m.tokens_in), short(m.tokens_cached), short(m.tokens_out), usd(m.cost_usd, 3), num(m.credits)]), 'No AI requests in this period.')}
+
+  <h2>Who used the most <small>${per}, top 25</small></h2>
+  ${table([['Email'], ['Plan'], ['Requests', 1], ['Credits used', 1], ['Cost to you', 1], ['Credits left', 1], ['Last used']],
+    o.top.map(t => [esc(t.email), esc(t.plan), num(t.requests), num(t.credits), usd(t.cost_usd, 3), num(t.balance), when(t.last)]), 'Nobody used AI in this period.')}
+
+  <div class="cols">
+    <div><h2>Pages visited <small>${counting ? per : ''}</small></h2>
+      ${table([['Page'], ['Views', 1], ['Visitors', 1]], o.pages.map(x => [esc(x.page), num(x.views), num(x.visitors)]), 'No visits counted yet.')}</div>
+    <div><h2>Where visitors came from <small>${counting ? 'counted since ' + day(v.since) : ''}</small></h2>
+      ${table([['From'], ['Views', 1], ['Visitors', 1]], o.sources.map(x => [esc(x.source || 'straight to the site'), num(x.views), num(x.visitors)]), 'No visits counted yet.')}</div>
+    <div><h2>Other</h2>
+      ${table([['What'], ['', 1]], [
+        ['Projects in accounts', num(p.projects)],
+        ['Stored clips', `${(o.storage.bytes / 1e9).toFixed(2)} GB of 100 · ${num(o.storage.files)} files`],
+        ['Credits people still have', `${num(o.credits.monthly_left)} monthly · ${num(o.credits.extra_left)} extra`],
+        ['Credits you gave by hand', `${num(o.credits.given_by_hand)} in the ${per}`],
+        ['Credits on hold right now', num(o.credits.on_hold)],
+        ['Errors in the log, 7 days', `${num(o.log_week.errors)} for ${num(o.log_week.people)} of ${num(o.log_week.active)} people`],
+      ])}</div>
+  </div>`;
+  $('made').textContent = 'Updated ' + new Date(o.made).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  $('foot').hidden = false;
+}
+
+main.addEventListener('pointermove', e => {
+  const g = e.target.closest?.('g[data-tip]'), box = e.target.closest?.('.chart');
+  document.querySelectorAll('.tip').forEach(t => { if (!box || t.parentNode !== box || !g) t.style.display = 'none'; });
+  if (!g || !box) return;
+  const tip = box.querySelector('.tip'), r = box.getBoundingClientRect(), b = g.getBoundingClientRect();
+  tip.textContent = g.dataset.tip; tip.style.display = 'block';
+  tip.style.left = Math.min(Math.max(b.left + b.width / 2 - r.left, 60), r.width - 60) + 'px'; tip.style.top = (b.top - r.top - 2) + 'px';
+});
+main.addEventListener('pointerleave', () => document.querySelectorAll('.tip').forEach(t => { t.style.display = 'none'; }));
+
+async function load() {
+  const { data: s } = await sb.auth.getSession();
+  if (!s.session) return say('Log in first', 'Log in to <a href="./#/login">Zhorts</a> in this browser, then open this page again.');
+  const { data, error, status } = await sb.rpc('admin_overview', { p_days: +$('days').value });
+  if (error) {
+    if (error.code === '42501' || status === 403) return say('Not for this account', 'These numbers are only for the owner of Zhorts.');
+    if (error.code === 'PGRST202' || status === 404) return say('Not set up yet', 'The database part of this page has not been installed.');
+    return say('Could not load the numbers', esc(error.message || 'Try again in a moment.'));
+  }
+  draw(data);
+}
+$('days').onchange = load; $('again').onclick = load;
+globalThis.adminDraw = draw; // for trying the page with made-up numbers
+load().catch(e => say('Could not load the numbers', esc(e.message)));
+</script>
+</body>
+</html>
