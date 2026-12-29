@@ -311,7 +311,7 @@ export function drawCodeGraphic(ctx, W, H, g, lt, d, T, o = {}) {
   else if (d - lt < PUSH && q.soft & 2 && under && !o.next && !o.goesOn && !o.last) meetAt(S, under, ease(1 - (d - lt) / PUSH), inPlace(fr, q));
   else ctx.drawImage(S, 0, 0);
   if (!o.capsOn) return {}; let ground = null; for (const [at, col] of q.strip || []) if (drawnAt(q, now) >= at - 1e-3) ground = col; const s = Math.min(W / q.w, H / q.h);
-  return { capY: ((H - q.h * s) / 2 + stripOf(q).mid * s) / H, ...(ground ? { ground, on: ground } : {}) };
+  return { capY: ((H - q.h * s) / 2 + (q.capY ? q.capY * q.h : stripOf(q).mid) * s) / H, ...(ground ? { ground, on: ground } : {}) };
 }
 // Where the subtitles go in a drawing: a band the designer keeps free.
 export const stripOf = q => (q.h > q.w * 1.1 ? { top: q.h * 0.789, mid: q.h * 0.8125, end: q.h * 0.836 } : { top: q.h * 0.84, mid: q.h * 0.885, end: q.h * 0.93 });
@@ -325,6 +325,7 @@ export function normalizeCode(d) {
   if (d.say && typeof d.say === 'object') { const say = Object.entries(d.say).filter(([k, v]) => typeof v === 'string').slice(0, 60).map(([k, v]) => [str(k, 200), str(v, 200)]); if (say.length) out.say = Object.fromEntries(say); }
   const warp = pairs(d.warp, 2, 80); if (warp.length) out.warp = warp.map(x => [x[0], x[1], n(x[2], 1, 0, 10)]); // speed 0: it stands still
   const strip = pairs(d.strip, 1, 200).filter(x => /^#[0-9a-f]{6}$/i.test(x[1])); if (strip.length) out.strip = strip.map(x => [x[0], x[1]]);
+  if (typeof d.capY === 'number' && d.capY >= 0.1 && d.capY <= 0.95) out.capY = d.capY; // the drawing keeps its own band free for the subtitles
   for (const k of ['by', 'idea']) if (d[k]) out[k] = str(d[k], k === 'by' ? 60 : 400); for (const k of ['part', 'of']) if (isFinite(d[k])) out[k] = n(+d[k], 1, 1, 60); if ([1, 2, 3].includes(d.soft)) out.soft = d.soft;
   const texts = (Array.isArray(d.texts) ? d.texts : []).filter(x => Array.isArray(x) && x[0] && isFinite(x[1])).slice(0, 40).map(x => [str(x[0], 200), +x[1]]); if (texts.length) out.texts = texts;
   if (Array.isArray(d.face) && d.face.length === 4 && d.face.every(v => isFinite(+v))) out.face = d.face.map(Number);
