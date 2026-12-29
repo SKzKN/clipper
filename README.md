@@ -107,7 +107,7 @@ Before deleting a subscriber's account, cancel their subscription in Stripe.
 ### The numbers
 
 `admin.html` (not linked from anywhere) shows how many people have an account, who pays, what the AI costs, and how many visit the site.
-It needs `supabase/migrations/0010_admin.sql`, and your account in the list of admins: `select public.admin_add('you@example.com');`
+It needs `supabase/migrations/0011_admin.sql`, and your account in the list of admins: `select public.admin_add('you@example.com');`
 in the SQL Editor. Anybody else who opens the page is refused by the database. Visits are counted by `js/visit.js`: numbers only,
 no cookie and nothing about the visitor. A link you give out can say where it was put: `https://zhorts.pro/?utm_source=facebook`.
 Check the database part with `supabase/tests/admin.sql`.

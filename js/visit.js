@@ -1,4 +1,4 @@
-// Counts a visit: one more for today, this page, this language and the site the visitor came from (supabase/migrations/0010_admin.sql).
+// Counts a visit: one more for today, this page, this language and the site the visitor came from (supabase/migrations/0011_admin.sql).
 // Only numbers are kept: no cookie, no id, nothing about the person. The operator reads them on admin.html.
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from './config.js';
 

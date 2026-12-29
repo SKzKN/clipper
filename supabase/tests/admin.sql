@@ -1,4 +1,4 @@
--- Checks the operator's numbers and the visitor count (0010_admin.sql). Paste into Supabase → SQL Editor and run.
+-- Checks the operator's numbers and the visitor count (0011_admin.sql). Paste into Supabase → SQL Editor and run.
 -- It makes two temporary users, and the error at the end undoes everything:
 --   "ALL ADMIN CHECKS PASSED" = good. Any other message names the check that failed.
 do $$
