@@ -504,11 +504,25 @@ export function redo() {
   return r.label;
 }
 export const snapshotOf = snap;
+// "Undo that" in the chat: the last changes go, exactly as the arrow does it. The steps are not kept over a reload; then the
+// versions in the chat say what was there before. → { labels: what was taken back } or { version: the message whose version is back } or null
+const GONE = 'Restore version';
+export function takeBack(times = 1) {
+  const p = S.project, labels = [], last = p?.chat.filter(m => m.version).pop(), twice = last?.undid && S.undo[S.undo.length - 1]?.label === GONE; // went back to a version just now: one more goes further back
+  if (!twice) while (labels.length < times) { const l = undo(); if (!l) break; labels.push(l); }
+  if (labels.length) return { labels }; if (!p) return null;
+  const line = []; // the versions as they followed each other, without those that were taken back
+  for (const m of p.chat) if (m.version) { let i = m.undid || /^Reverted: /.test(m.edits?.[0] || '') ? line.length - 1 : -1; while (i >= 0 && !sameEdit(line[i].version, m.version)) i--; if (i >= 0) line.length = i + 1; else line.push(m); }
+  const now = line[line.length - 1]; if (!now) return null; const asSaved = sameEdit(now.version, snap(p)), to = line[Math.max(0, line.length - times - (asSaved ? 1 : 0))]; // changed by hand since: that goes first
+  if (!to || sameEdit(to.version, snap(p))) return null;
+  commit(GONE, q => { restoreSnapshot(q, to.version); }); return { version: to, undone: asSaved ? now.vlabel : null };
+}
 // Is the video after an edit just as it was (a snapshot from before)? The captions are made anew every time, so ids and the
 // order of clips don't count. Such an edit leaves nothing to undo either.
+const seen = json => { const { clips, ...rest } = JSON.parse(json); return JSON.stringify([rest, clips.map(({ id, ...c }) => JSON.stringify(c)).sort()]); };
+const sameEdit = (a, b) => a === b || seen(a) === seen(b);
 export function nothingNew(p, was) {
-  const seen = json => { const { clips, ...rest } = JSON.parse(json); return JSON.stringify([rest, clips.map(({ id, ...c }) => JSON.stringify(c)).sort()]); }, now = snap(p);
-  if (now !== was && seen(now) !== seen(was)) return false;
+  if (!sameEdit(snap(p), was)) return false;
   if (S.undo[S.undo.length - 1]?.json === was) S.undo.pop();
   return true;
 }

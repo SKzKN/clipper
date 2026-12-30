@@ -762,11 +762,13 @@ export function markWords(words, keywords) {
   return { colors: out, ids };
 }
 // "Glow" captions: heavy white caps on a soft shadow, the key words in a glowing colour; long lines break in two.
+// The middle of the subtitles, moved up or down as asked, and never off the frame
+export const capLine = (y, half, H, up = 0) => (up ? clamp(y - up * H, half + H * 0.02, H * 0.98 - half) : y);
 export function drawGlowCaption(ctx, W, H, text, lt, T, keywords, pos = {}) {
   const C = T.cap, words = String(text || '').split(/\s+/).filter(Boolean); if (!words.length) return null;
   const { colors, ids } = markWords(words, keywords), u = Math.min(W, H) / 1080;
   const ws = words.map((w, i) => ({ t: C.upper ? w.toUpperCase() : w, c: GLOW[colors[i]] || null, id: ids[i] }));
-  let fs = (W > H ? 60 : 76) * u; const maxW = W * 0.86, weight = Math.max(C.weight, 800);
+  let fs = (W > H ? 60 : 76) * u * (pos.size || 1); const maxW = W * 0.86, weight = Math.max(C.weight, 800);
   ctx.save(); ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
   const face = () => { ctx.font = `${weight} ${fs}px ${C.font}`; }; face();
   const wide = l => l.reduce((n, w) => n + ctx.measureText(w.t).width, 0) + ctx.measureText(' ').width * (l.length - 1);
@@ -777,7 +779,7 @@ export function drawGlowCaption(ctx, W, H, text, lt, T, keywords, pos = {}) {
     if (best) lines = [ws.slice(0, best.i), ws.slice(best.i)];
   }
   const over = Math.max(...lines.map(wide)) / maxW; if (over > 1) { fs /= over; face(); }
-  const sp = ctx.measureText(' ').width, lh = fs * 1.12, cx = (pos.capX ?? 0.5) * W, cy = (pos.capY ?? C.y ?? 0.68) * H, k = clamp(lt / 0.1, 0, 1), pop = 0.9 + 0.1 * (1 - (1 - k) ** 3);
+  const sp = ctx.measureText(' ').width, lh = fs * 1.12, cx = (pos.capX ?? 0.5) * W, cy = capLine((pos.capY ?? C.y ?? 0.68) * H, lh * lines.length / 2, H, pos.up), k = clamp(lt / 0.1, 0, 1), pop = 0.9 + 0.1 * (1 - (1 - k) ** 3);
   ctx.translate(cx, cy); ctx.scale(pop, pop); let maxL = 0;
   const each = fn => lines.forEach((l, n) => { const lw = wide(l); maxL = Math.max(maxL, lw); let x = -lw / 2; const y = (n - (lines.length - 1) / 2) * lh; for (const w of l) { fn(w, x, y); x += ctx.measureText(w.t).width + sp; } });
   ctx.shadowColor = 'rgba(0,0,0,.75)'; ctx.shadowBlur = 30 * u; ctx.fillStyle = '#FFFFFF'; each((w, x, y) => ctx.fillText(w.t, x, y));
@@ -799,19 +801,19 @@ export function drawBlockCaption(ctx, W, H, text, lt, T, pos = {}) {
   const C = T?.cap || { shape: 'block', bg: '#161614', text: '#FFFFFF', upper: true, font: SANS, weight: 700 };
   let line = String(text || '').split(/\s+/).filter(Boolean).join(' '); if (!line) return null;
   if (C.upper && !pos._line) line = line.toUpperCase();
-  const maxW = (pos.capW || 0.86) * W;
-  let fs = pos._line || (C.size ? C.size / 100 * Math.min(W, H) : (W > H ? 58 : 66) * u);
+  const maxW = (pos.capW || 0.86) * W, place = pos.capY ?? (W > H && C.y != null ? Math.max(C.y, 0.82) : C.y) ?? (W > H ? 0.86 : 0.76);
+  let fs = pos._line || (C.size ? C.size / 100 * Math.min(W, H) : (W > H ? 58 : 66) * u) * (pos.size || 1);
   ctx.save();
   ctx.font = `${C.weight} ${fs}px ${C.font}`;
   let tw = ctx.measureText(line).width;
   if (pos.wrap && !pos._line && tw > (maxW - fs) * 1.15 && line.includes(' ')) { // beside the small speaker: two lines rather than tiny type
     const ws = line.split(' '); let k = 1, best = 1e9; for (let i = 1; i < ws.length; i++) { const d = Math.abs(ctx.measureText(ws.slice(0, i).join(' ')).width - ctx.measureText(ws.slice(i).join(' ')).width); if (d < best) { best = d; k = i; } }
     const ls = [ws.slice(0, k).join(' '), ws.slice(k).join(' ')], z = Math.min(fs, fs * (maxW - fs) / Math.max(...ls.map(x => ctx.measureText(x).width)));
-    ctx.restore(); const y = pos.capY ?? 0.7, dy = z * 0.78 / H, a = drawBlockCaption(ctx, W, H, ls[0], lt, T, { ...pos, capY: y - dy, _line: z }), b = drawBlockCaption(ctx, W, H, ls[1], lt, T, { ...pos, capY: y + dy, _line: z });
+    ctx.restore(); const dy = z * 0.78 / H, y = capLine(place * H, z * 1.5, H, pos.up) / H, a = drawBlockCaption(ctx, W, H, ls[0], lt, T, { ...pos, up: 0, capY: y - dy, _line: z }), b = drawBlockCaption(ctx, W, H, ls[1], lt, T, { ...pos, up: 0, capY: y + dy, _line: z });
     return { x: Math.min(a.x, b.x), y: a.y, w: Math.max(a.w, b.w), h: b.y + b.h - a.y };
   }
   if (tw > maxW - fs) { fs *= (maxW - fs) / tw; ctx.font = `${C.weight} ${fs}px ${C.font}`; tw = ctx.measureText(line).width; }
-  const cy = (pos.capY ?? (W > H && C.y != null ? Math.max(C.y, 0.82) : C.y) ?? (W > H ? 0.86 : 0.76)) * H;
+  const cy = capLine(place * H, fs * 0.73, H, pos.up);
   const bw = tw + fs * (C.shape === 'pill' ? 1.3 : 0.9), bh = fs * 1.45;
   const cx = pos.capX != null ? pos.capX * W : C.align === 'left' ? W * 0.07 + bw / 2 : C.align === 'right' ? W * 0.93 - bw / 2 : W / 2;
   ctx.textBaseline = 'middle'; ctx.textAlign = 'center';

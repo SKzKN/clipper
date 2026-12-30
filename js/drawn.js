@@ -45,8 +45,8 @@ function loadFaces(names, sample) {
 }
 // The box has no fonts, so it is told how wide everything is: every text in the code, and every letter for what it puts together.
 let ruler = null;
-function widths(code, faces) {
-  ruler ||= document.createElement('canvas').getContext('2d'); const out = {}, texts = new Set();
+function widths(code, faces, more = []) { // more: words that were changed
+  ruler ||= document.createElement('canvas').getContext('2d'); const out = {}, texts = new Set(more);
   for (const m of code.matchAll(/'((?:[^'\\\n]|\\.){1,80})'|"((?:[^"\\\n]|\\.){1,80})"|`((?:[^`\\]|\\.){1,80})`/g)) { const s = (m[1] ?? m[2] ?? m[3]).replace(/\\(.)/g, '$1'); if (/[\p{L}\p{N}]/u.test(s) && !/^(#|rgba?\(|hsla?\()/.test(s)) { texts.add(s); s.split(/\s+/).forEach(w => w && texts.add(w)); } }
   const letters = new Set([...' ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.,!?:;-–—…%€$&+/()\'"“”„’', ...[...texts].flatMap(s => [...s, ...s.toUpperCase(), ...s.toLowerCase()])]), list = [...letters, ...[...texts].slice(0, 160)];
   for (const f of faces) for (const it of FACES[f].q.includes('ital') ? [0, 1] : [0]) for (const w of /wght/.test(FACES[f].q) ? [300, 400, 500, 600, 700, 800, 900] : [400]) {
@@ -92,13 +92,16 @@ function inside(DO, NUM, STR, MOST) {
     fill(p, r) { const own = p instanceof Path; put(code.fill, own ? p.id : -1, (own ? r : p) === 'evenodd' ? 1 : 0); }, clip(p, r) { const own = p instanceof Path; put(code.clip, own ? p.id : -1, (own ? r : p) === 'evenodd' ? 1 : 0); }, stroke(p) { put(code.stroke, p instanceof Path ? p.id : -1); },
     setLineDash(a) { put(code.setLineDash, ...[...(a || [])].slice(0, 16).map(num)); st.dash = [...(a || [])]; }, getLineDash() { return st.dash || []; },
     createLinearGradient(...a) { put(code.linear, made, ...a.slice(0, 4).map(num)); return new Gradient(made++); }, createRadialGradient(...a) { if (a[2] < 0 || a[5] < 0) throw new Error('createRadialGradient needs radii of 0 or more'); put(code.radial, made, ...a.slice(0, 6).map(num)); return new Gradient(made++); }, createConicGradient(...a) { put(code.conic, made, ...a.slice(0, 3).map(num)); return new Gradient(made++); },
-    measureText(s) { const { size } = fontOf(st.font), w = wide(s), al = st.textAlign, l = al === 'center' ? w / 2 : al === 'right' || al === 'end' ? w : 0; return { width: w, actualBoundingBoxLeft: l, actualBoundingBoxRight: w - l, actualBoundingBoxAscent: size * 0.72, actualBoundingBoxDescent: size * 0.2, fontBoundingBoxAscent: size * 0.95, fontBoundingBoxDescent: size * 0.27, emHeightAscent: size * 0.8, emHeightDescent: size * 0.2 }; },
+    measureText(s) { s = String(s); if (swapped(s)) asked.add(s); const { size } = fontOf(st.font), w = wide(said(s)) * room(s), al = st.textAlign, l = al === 'center' ? w / 2 : al === 'right' || al === 'end' ? w : 0; return { width: w, actualBoundingBoxLeft: l, actualBoundingBoxRight: w - l, actualBoundingBoxAscent: size * 0.72, actualBoundingBoxDescent: size * 0.2, fontBoundingBoxAscent: size * 0.95, fontBoundingBoxDescent: size * 0.27, emHeightAscent: size * 0.8, emHeightDescent: size * 0.2 }; },
   };
   for (const [k, count] of Object.entries(SHAPE)) { const op = code[k], shape = k === 'arc' || k === 'ellipse' ? k : null, at = { arc: [2], arcTo: [4], ellipse: [2, 3] }[k] || []; const run = a => { const v = a.slice(0, count).map(num); if (at.some(i => v[i] < 0)) throw new Error(`${k} needs a radius of 0 or more`); if (shape) { const i = count - 1; v[i] = a[i] ? 1 : 0; } return v; }; c[k] = (...a) => put(op, ...run(a)); Path.prototype[k] = function (...a) { put(code.pathDo, this.id, op, ...run(a)); }; }
   Path.prototype.roundRect = function (...a) { put(code.pathDo, this.id, code.roundRect, ...radii(...a)); };
   for (const [k, count] of Object.entries({ beginPath: 0, fillRect: 4, strokeRect: 4, clearRect: 4, translate: 2, rotate: 1, scale: 2, transform: 6 })) c[k] = (...a) => put(code[k], ...a.slice(0, count).map(num));
-  let say = {}; const said = s => (Object.prototype.hasOwnProperty.call(say, s) ? String(say[s]) : s);
-  for (const k of ['fillText', 'strokeText']) c[k] = (s, x, y, max) => put(code[k], text(said(String(s))), +x, +y, ...(max > 0 ? [+max] : []));
+  let say = {}; const asked = new Set(), swapped = s => Object.prototype.hasOwnProperty.call(say, s), said = s => (swapped(s) ? String(say[s]) : s);
+  // Words that were changed stay in their place: as wide as the frame allows where the code measures them, else about as wide as the old ones
+  const room = s => { if (!swapped(s)) return 1; const was = wide(s), is = wide(said(s)), most = asked.has(s) ? c.canvas.width * 0.86 : Math.max(was * 1.25, st.font ? fontOf(st.font).size * 2 : 0); return is > most && is > was ? Math.max(0.45, Math.max(most, was) / is) : 1; };
+  const write = (how, s, x, y, ...max) => { const z = room(s), f = st.font; if (z < 0.995) c.font = f.replace(/(\d*\.?\d+)px/, (_, n) => (n * z).toFixed(2) + 'px'); put(code[how], text(said(s)), +x, +y, ...max); if (z < 0.995) c.font = f; };
+  for (const k of ['fillText', 'strokeText']) c[k] = (s, x, y, max) => write(k, String(s), x, y, ...(max > 0 ? [+max] : []));
   NUM.forEach((k, i) => Object.defineProperty(c, k, { get: () => st[k], set: v => { v = +v; if (!isFinite(v) || (k === 'globalAlpha' && (v < 0 || v > 1)) || (k === 'shadowBlur' && v < 0) || (/Width|Limit/.test(k) && v <= 0)) return; st[k] = v; put(code.num, i, v); } }));
   STR.forEach((k, i) => Object.defineProperty(c, k, { get: () => st[k], set: v => { v = String(v); st[k] = v; put(code.str, i, text(v)); } }));
   Object.defineProperty(c, 'fillStyle', { get: () => st.fillStyle, set: v => { const x = paint(v, 0); if (x != null) st.fillStyle = x; } }); Object.defineProperty(c, 'strokeStyle', { get: () => st.strokeStyle, set: v => { const x = paint(v, 1); if (x != null) st.strokeStyle = x; } });
@@ -115,8 +118,8 @@ function inside(DO, NUM, STR, MOST) {
     round: (x, y, w, h, q = 0) => { c.beginPath(); c.roundRect(x, y, w, h, q); },
     film: ({ x = 0, y = 0, w = r.w, h = r.h, r: round = 0, zoom = 1, cx = 0.5, cy = 0.5, dim = 0, blur = 0, gray = 0, alpha = 1 } = {}) => put(code.film, ...[x, y, w, h, round, zoom, cx, cy, dim, blur, gray, alpha].map(num)),
     grain: (a = 0.12, x = 0, y = 0, w = r.w, h = r.h) => put(code.grain, ...[a, x, y, w, h, Math.floor(t * 12)].map(num)),
-    text: (s, o = {}) => { const { x = r.w / 2, y = r.h / 2, color = '#fff', align = 'left', alpha = 1 } = o; s = said(String(s)); c.save(); c.globalAlpha = Math.min(1, Math.max(0, st.globalAlpha * alpha)); set(o); c.textAlign = align; c.textBaseline = 'alphabetic'; c.fillStyle = color; put(code.fillText, text(s), +x, +y); const w = wide(s); c.restore(); return w; },
-    width: (s, o) => { c.save(); set(o); const w = wide(said(String(s))); c.restore(); return w; },
+    text: (s, o = {}) => { const { x = r.w / 2, y = r.h / 2, color = '#fff', align = 'left', alpha = 1 } = o; s = String(s); c.save(); c.globalAlpha = Math.min(1, Math.max(0, st.globalAlpha * alpha)); set(o); c.textAlign = align; c.textBaseline = 'alphabetic'; c.fillStyle = color; write('fillText', s, x, y); const w = wide(said(s)) * room(s); c.restore(); return w; },
+    width: (s, o) => { s = String(s); if (swapped(s)) asked.add(s); c.save(); set(o); const w = wide(said(s)) * room(s); c.restore(); return w; },
   });
   Math.random = () => { const x = Math.sin(seed++ * 91.7 + 17.3) * 43758.5453; return x - Math.floor(x); }; // the same picture every time it is asked for
   self.Path2D = Path;
@@ -132,7 +135,7 @@ function inside(DO, NUM, STR, MOST) {
       }
       if (m.do === 'drop') { reels.delete(m.reel); return; }
       const r = reels.get(m.reel); if (!r) return;
-      if (fonts !== r.fonts) { fonts = r.fonts; known.clear(); } say = r.say; c.canvas.width = r.w; c.canvas.height = r.h; n = 0; S = []; sx = new Map(); many = 0; made = 0; st = fresh(); stack = []; seed = 1; let err = r.err; const t0 = performance.now();
+      if (fonts !== r.fonts) { fonts = r.fonts; known.clear(); } say = r.say; asked.clear(); c.canvas.width = r.w; c.canvas.height = r.h; n = 0; S = []; sx = new Map(); many = 0; made = 0; st = fresh(); stack = []; seed = 1; let err = r.err; const t0 = performance.now();
       if (r.fn) try { r.fn(c, m.t, kit(r, m.t)); } catch (x) { err = String(x?.message || x).slice(0, 200); }
       const out = N.slice(0, n); port.postMessage({ reel: m.reel, i: m.i, n: out, s: S, err, ms: performance.now() - t0 }, [out.buffer]);
     };
@@ -179,7 +182,7 @@ function reelOf(q) {
   r = { id, q, frames: new Map(), at: 0, used: performance.now(), count: 0, bad: null, fonts: null, todo: new Set(), calls: [] }; reels.set(id, r);
   if (reels.size > 40) { const old = [...reels.values()].filter(x => x !== r && !x.calls.length && !x.todo.size).sort((a, b) => a.used - b.used)[0]; if (old) forget(old); }
   const faces = facesIn(q.code);
-  r.ready = loadFaces(faces, sampleOf(q)).then(() => { r.fonts = widths(q.code, faces); if (box()) load(r); else r.bad = 'there is no box to draw in'; for (const i of r.todo) want(r, i); r.todo.clear(); });
+  r.ready = loadFaces(faces, sampleOf(q)).then(() => { r.fonts = widths(q.code, faces, Object.values(q.say || {}).map(String)); if (box()) load(r); else r.bad = 'there is no box to draw in'; for (const i of r.todo) want(r, i); r.todo.clear(); });
   return r;
 }
 const sampleOf = q => { const s = new Set('aõäöüšžÕ'); for (const ch of q.code) if (ch > '\u007f') s.add(ch); return [...s].join('').slice(0, 300); };

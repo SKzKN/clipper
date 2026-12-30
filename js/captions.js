@@ -1,6 +1,6 @@
 // Subtitle themes: ready-made looks for the spoken words, each with its own type, colour and motion.
 // Word by word: a word lands when it is said (its time is estimated from its length inside the line).
-import { FONTS, loadFonts, contrast, readable, mix, markWords } from './graphics.js';
+import { FONTS, loadFonts, contrast, readable, mix, markWords, capLine } from './graphics.js';
 import { clamp, lerp, easeOut, easeInOut, bus } from './util.js';
 
 // font/accentFont: names from FONTS · size: × the normal caption size · show: word (as spoken) | line (all at once)
@@ -65,7 +65,7 @@ export function drawThemedCaption(ctx, W, H, id, text, lt, dur, T, keywords, pos
   const active = ws.reduce((a, w) => (w.at <= lt ? w.i : a), 0);
   if (C.prompt) ws[0].t = C.prompt + ws[0].t;
   if (C.single) ws = [ws[active]];
-  let fs = (W > H ? 62 : 76) * u * (C.size || 1);
+  let fs = (W > H ? 62 : 76) * u * (C.size || 1) * (pos.size || 1);
   const track = C.track || 0, font = (w, z) => `${(w.k?.font ? w.k.italic : C.italic) ? 'italic ' : ''}${w.k?.font ? 400 : weight} ${z * (w.k?.size || 1)}px ${w.k?.font ? FONTS[w.k.font].css : face}`;
   ctx.save(); ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
   const wide = (w, z = fs) => { ctx.font = font(w, z); return ctx.measureText(w.t).width + track * z * w.t.length; };
@@ -75,17 +75,17 @@ export function drawThemedCaption(ctx, W, H, id, text, lt, dur, T, keywords, pos
   const stack = !stage && C.stack && ws.length > 1 ? C.stack : null; let lines;
   if (stack) { lines = ws.length <= 3 ? ws.map(w => [w]) : breakLines(ws, full, 0, 2).flatMap(l => (l.length > 2 ? [l.slice(0, 1), l.slice(1)] : [l])); }
   else lines = breakLines(ws, full, maxW * (stage && !pos.wrap ? 1.2 : 1), 2);
-  const step = C.scraps ? 1.6 : C.plate ? 1.32 : 1.24; if (stage && lines.length > 1) fs = Math.min(fs, 160 * u / (2 * step)); // two lines still fit between the speaker and the panel
+  const step = C.scraps ? 1.6 : C.plate ? 1.32 : 1.24; if (stage && lines.length > 1) fs = Math.min(fs, 160 * u * Math.max(1, pos.size || 1) / (2 * step)); // two lines still fit between the speaker and the panel
   const scale = lines.map((l, n) => {
     const w = full(l);
     if (stack === 'justify') return clamp((Math.min(maxW, 620 * u)) / w, 0.6, 2.1);
     if (stack === 'mixed') return Math.min(l.some(x => x.k) ? 1.2 : n === 0 ? 1.5 : 1, maxW / w);
     return 1;
   });
-  if (stack) { const lh = stack === 'mixed' ? 0.98 : 1.14, h = scale.reduce((a, b) => a + b, 0) * fs * lh, most = 350 * u; if (h > most) fs *= most / h; } // a stack never towers over the face
+  if (stack) { const lh = stack === 'mixed' ? 0.98 : 1.14, h = scale.reduce((a, b) => a + b, 0) * fs * lh, most = 350 * u * Math.max(1, pos.size || 1); if (h > most) fs *= most / h; } // a stack never towers over the face
   else { const over = Math.max(...lines.map(full)) / maxW; if (over > 1) fs /= over; }
   const lead = fs * (stack === 'mixed' ? 0.98 : stack ? 1.14 : step), hs = scale.map(s => lead * s), tall = hs.reduce((a, b) => a + b, 0);
-  let cy = (pos.capY ?? (W > H ? 0.84 : 0.72)) * H; cy = Math.min(cy, H * (stack ? 0.93 : 0.97) - tall / 2);
+  let cy = capLine((pos.capY ?? (W > H ? 0.84 : 0.72)) * H, tall / 2, H, pos.up); cy = Math.min(cy, H * (stack ? 0.93 : 0.97) - tall / 2);
   const cx = (pos.capX ?? 0.5) * W, boxW = Math.max(...lines.map((l, n) => full(l) * scale[n])), intro = easeOut(clamp(lt / 0.2, 0, 1));
   ctx.translate(cx, cy); if (C.tilt) ctx.rotate(C.tilt * Math.PI / 180);
   if (C.anim === 'slide') { ctx.translate((intro - 1) * 60 * u, 0); ctx.globalAlpha = intro; }
