@@ -6,7 +6,8 @@ import { isDrawn, drawnWords, reword } from './drawn.js';
 import { openCaptionGallery } from './caption-ui.js';
 import { createTimeline, TL, dropItem } from './timeline.js';
 import { I, openSettings, exportMenu, dropdown, clipLoadCard, notYet } from './ui.js';
-import { finalize, syncCaptions, syncMusic, plan, applyOps, notFound } from './ai.js';
+import { finalize, syncCaptions, syncMusic, plan, applyOps, notFound, stepIn, takeStep, plainEdit } from './ai.js';
+import { saysYes } from './small-edits.js';
 import { ensureTranscripts } from './transcribe.js';
 import { stepLabel } from './progress.js';
 import { tr } from './i18n.js';
@@ -655,21 +656,23 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
     let res;
     const off = bus.on('ai', e => { const t = e.state === 'start' && stepLabel(e.step); if (t && t !== aiLabel) { aiLabel = t; aiRender(); } });
     try {
-      if (p.media.some(m => clipLoad(m.id))) { aiLabel = stepLabel('load'); aiRender(); bringAgain(p); }
-      const away = await clipsHere(p);
+      const step = stepIn(text) || plainEdit(p, text); // undo, redo: there is nothing to wait for
+      if (!step && p.media.some(m => clipLoad(m.id))) { aiLabel = stepLabel('load'); aiRender(); bringAgain(p); }
+      const away = step ? [] : await clipsHere(p);
       if (away.length) { aiIn.value = text; res = { ops: [], reply: `I couldn’t load “${away[0].name}” from your account, so I haven’t started and this edit cost nothing. Check your internet connection and send your request again: it’s still in the box.` }; }
-      else res = await plan(p, text, { selected: aiCtx() });
+      else { const asked = p.chat.filter(m => m.role !== 'user').pop()?.asks, yes = asked && saysYes(text); res = await plan(p, yes ? asked.text : text, { selected: aiCtx(), ...(yes ? { agreed: true } : {}) }); }
     } catch (err) { res = { ops: [], reply: 'Something went wrong: ' + err.message }; }
     off();
     let log = [];
-    if (res.ops.length === 1 && res.ops[0].op === 'undo') { const l = undo(); log = l ? [`Reverted: ${l}`] : []; res.reply ||= l ? 'Undone.' : 'Nothing to undo.'; }
-    else if (res.ops.length) {
+    const back = res.ops.find(o => o.op === 'undo' || o.op === 'redo'); let undone = [];
+    if (back) { const d = takeStep(back); undone = d.log; res.ops = res.ops.filter(o => o !== back); if (!res.ops.length) { log = d.log; res.reply = d.reply; } }
+    if (res.ops.length) {
       const was = snapshotOf(p);
       const ctx = {}; log = commit('AI: ' + text.slice(0, 40), pp => applyOps(pp, res.ops, ctx)) || [];
-      if (nothingNew(p, was)) { log = []; res.reply = notFound(ctx.unheard, true) || 'That didn’t change anything on this timeline.'; } // nothing is different, whatever was written about it
+      log = [...undone, ...log]; if (nothingNew(p, was)) { log = undone; res.reply = notFound(ctx.unheard, true) || 'That didn’t change anything on this timeline.'; } // nothing is different, whatever was written about it
       else if (ctx.unheard?.length) res.reply = [res.reply, notFound(ctx.unheard)].filter(Boolean).join('\n\n');
     }
-    p.chat.push({ role: 'assistant', ...(res.shorts ? { shorts: res.shorts } : {}), text: res.reply || (log.length ? 'Done.' : 'I couldn’t map that to an edit. Try “faster”, “cinematic”, “16:9” or “remove scene 2”.'), edits: log, version: log.length ? snapshotOf(p) : null, vlabel: text.slice(0, 38), time: Date.now() });
+    p.chat.push({ role: 'assistant', ...(res.shorts ? { shorts: res.shorts } : {}), text: res.reply || (log.length ? 'Done.' : 'I couldn’t map that to an edit. Try “faster”, “cinematic”, “16:9” or “remove scene 2”.'), edits: log, version: log.length ? snapshotOf(p) : null, ...(back?.op === 'undo' && !res.ops.length ? { undid: true } : {}), ...(res.asks ? { asks: res.asks } : {}), vlabel: text.slice(0, 38), time: Date.now() });
     saveProject(p);
     aiBusy = false; aiSend.disabled = false; aiRender();
   }

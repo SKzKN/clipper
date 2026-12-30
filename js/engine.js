@@ -3,7 +3,7 @@ import { STYLES, canvasSize, clipsOn, end, timelineDuration, mediaURL, mediaOf, 
 import { clamp, lerp, easeInOut, easeOut, bus, PHONE } from './util.js';
 import { MusicPlayer, musicLevel } from './music.js';
 import { Live, LIVE } from './sound.js';
-import { cover, drawGraphic, drawBlockCaption, drawGlowCaption, themeFor, fontsReady, drawProgress, paperGrid, hexOf, contrast } from './graphics.js';
+import { cover, drawGraphic, drawBlockCaption, drawGlowCaption, capLine, themeFor, fontsReady, drawProgress, paperGrid, hexOf, contrast } from './graphics.js';
 import { CAPTION_THEMES, drawThemedCaption } from './captions.js';
 import { boardFits, boardAt, modeOf, drawBoardGround, drawBoardFootage, drawBoardEdge, drawBoardTitle, drawBoardGraphic, boardClip } from './board.js';
 import { tr as word } from './i18n.js';
@@ -307,16 +307,16 @@ export function drawTitle(ctx, W, H, c, lt, p) {
 }
 
 export function drawCaption(ctx, W, H, c, lt, p, pos = {}) {
-  const style = p.settings.captions?.style || 'bold';
+  const { style = 'bold', size = 1, up = 0, y: own } = p.settings.captions || {}; pos = { ...pos, capY: c.text?.y ?? own ?? pos.capY, size, up }; // size, up: what they asked for in the chat (js/ai.js)
   if (style === 'block') {
     const T = themeFor(p, STYLES[p.settings.style]); if (pos.fade === 0) return; ctx.save(); ctx.globalAlpha *= pos.fade ?? 1;
-    const b = T?.cap?.shape === 'glow' ? drawGlowCaption(ctx, W, H, c.text?.content, lt, T, p.settings.keywords, { ...pos, capY: c.text?.y ?? pos.capY }) : drawBlockCaption(ctx, W, H, c.text?.content, lt, T, { ...pos, keywords: p.settings.keywords, capY: c.text?.y ?? pos.capY });
+    const b = T?.cap?.shape === 'glow' ? drawGlowCaption(ctx, W, H, c.text?.content, lt, T, p.settings.keywords, pos) : drawBlockCaption(ctx, W, H, c.text?.content, lt, T, { ...pos, wrap: pos.wrap || size > 1.01, keywords: p.settings.keywords });
     ctx.restore();
     if (b) hit('caption', c, b.x, b.y, b.w, b.h, c.text?.content || '');
     return;
   }
   if (CAPTION_THEMES[style]) {
-    const b = drawThemedCaption(ctx, W, H, style, c.text?.content, lt, c.duration, themeFor(p, STYLES[p.settings.style]), p.settings.keywords, { ...pos, capY: c.text?.y ?? pos.capY });
+    const b = drawThemedCaption(ctx, W, H, style, c.text?.content, lt, c.duration, themeFor(p, STYLES[p.settings.style]), p.settings.keywords, pos);
     if (b) hit('caption', c, b.x, b.y, b.w, b.h, c.text?.content || '');
     return;
   }
@@ -326,22 +326,26 @@ export function drawCaption(ctx, W, H, c, lt, p, pos = {}) {
   const n = words.length, active = Math.min(n - 1, Math.floor((lt / c.duration) * n));
   const pop = 0.85 + 0.15 * easeOut(clamp(lt / 0.12, 0, 1));
   const upper = style !== 'minimal';
-  const fs = (style === 'minimal' ? 54 : 78) * u * (W > H ? 0.85 : 1);
+  const fs = (style === 'minimal' ? 54 : 78) * u * (W > H ? 0.85 : 1) * size;
   ctx.save();
   ctx.font = `${style === 'minimal' ? 600 : 900} ${fs}px Inter, "Arial Black", sans-serif`;
   ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
   const ws = words.map(w => (upper ? w.toUpperCase() : w));
   const widths = ws.map(w => ctx.measureText(w).width), space = ctx.measureText(' ').width;
-  const total = widths.reduce((a, b) => a + b, 0) + space * (n - 1), mid = (pos.capX ?? 0.5) * W, room = (pos.capW ?? 1) * W / Math.max(1, total + fs * 0.6);
-  const y = (c.text?.y ?? pos.capY ?? (W > H ? 0.84 : 0.72)) * H;
-  hit('caption', c, W / 2 - total / 2 - fs * 0.3, y - fs * 0.75, total + fs * 0.6, fs * 1.5, words.join(' '));
+  const wide = (a, b) => widths.slice(a, b).reduce((x, w) => x + w, 0) + space * (b - a - 1), most = (pos.capW ?? 1) * W, mid = (pos.capX ?? 0.5) * W;
+  let cut = 0; // subtitles that were made bigger get a second line instead of shrinking back
+  if (size > 1.01 && n > 1 && wide(0, n) + fs * 0.6 > most) for (let i = 1, best = Infinity; i < n; i++) { const w = Math.max(wide(0, i), wide(i, n)); if (w < best) { best = w; cut = i; } }
+  const rows = cut ? [[0, cut], [cut, n]] : [[0, n]], total = Math.max(...rows.map(r => wide(...r))), room = most / Math.max(1, total + fs * 0.6), lh = fs * 1.24, tall = fs * 1.5 + lh * (rows.length - 1);
+  const y = capLine((pos.capY ?? (W > H ? 0.84 : 0.72)) * H, tall / 2, H, up);
+  hit('caption', c, W / 2 - total / 2 - fs * 0.3, y - tall / 2, total + fs * 0.6, tall, words.join(' '));
   ctx.translate(mid, y); ctx.scale(pop * Math.min(1, room), pop * Math.min(1, room));
-  let x = -total / 2;
+  let x = 0;
   if (style === 'minimal') {
-    ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.beginPath(); ctx.roundRect(x - fs * 0.4, -fs * 0.75, total + fs * 0.8, fs * 1.5, fs * 0.2); ctx.fill();
+    ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.beginPath(); ctx.roundRect(-total / 2 - fs * 0.4, -tall / 2, total + fs * 0.8, tall, fs * 0.2); ctx.fill();
   }
+  ctx.translate(0, -lh * (rows.length - 1) / 2);
   ws.forEach((w, i) => {
-    const on = i === active;
+    const on = i === active, row = rows.findIndex(r => r[0] === i); if (row >= 0) { x = -wide(...rows[row]) / 2; if (row) ctx.translate(0, lh); }
     if (style === 'karaoke' && on) { ctx.fillStyle = '#7c3aed'; ctx.beginPath(); ctx.roundRect(x - fs * 0.15, -fs * 0.62, widths[i] + fs * 0.3, fs * 1.24, fs * 0.2); ctx.fill(); }
     if (style === 'bold' || style === 'karaoke') { ctx.lineJoin = 'round'; ctx.lineWidth = fs * 0.16; ctx.strokeStyle = '#000'; ctx.strokeText(w, x, 0); }
     if (style === 'neon' && pos.ground && contrast('#FFFFFF', pos.ground) < 4) { ctx.lineJoin = 'round'; ctx.lineWidth = fs * 0.3; ctx.strokeStyle = '#14101F'; ctx.strokeText(w, x, 0); }

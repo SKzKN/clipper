@@ -2,7 +2,8 @@
 import { esc, fmt, toast, $, $$, bus, clamp, modal, pageLetters } from './util.js';
 import { S, commit, undo, redo, setClipLength, scenes, end, ASPECTS, STYLES, importFile, saveProject, saveState, snapshotOf, nothingNew, restoreSnapshot, mediaOf, canvasSize, saveProjectNow, mediaURL, clipLoad, clipsHere, bringAgain } from './store.js';
 import { engine, collectHits } from './engine.js';
-import { plan, newShort, applyOps, notFound, HELP, HELP_SHORT, aiSettings, finalize, claudeMode, aiName, goesBack } from './ai.js';
+import { plan, newShort, applyOps, notFound, HELP, HELP_SHORT, aiSettings, finalize, claudeMode, aiName, stepIn, takeStep, plainEdit } from './ai.js';
+import { saysYes, claims } from './small-edits.js';
 import { creditsNow, refreshCredits, onCredits, fmtCredits, user } from './cloud.js';
 import { ensureTranscripts, awaitTranscripts, txStatus, retranscribe, transcribeMedia, askLanguage, unheard, SPEECH_LANGS } from './transcribe.js';
 import { I, askPrice, openSettings, exportMenu, modelMenu, dropdown, clipLoadCard, clipsLoading } from './ui.js';
@@ -120,6 +121,7 @@ export function mountVibe(root, { home, studio }) {
         <p data-free>${md(m.text)}</p>
         ${m.shorts ? m.shorts.list.map(s => `<div class="version found"><span class="vbadge">${s.n}</span><div><b translate="no">${esc(s.title)}</b><p translate="no">${esc(s.why)}</p>${s.hook ? `<p>Opens with: <span translate="no">${esc(s.hook)}</span></p>` : ''}<small>${s.secs} s · from ${fmt(s.at)}</small></div><button type="button" class="btn sm primary" data-short="${i}:${s.n}">Make</button></div>`).join('') : ''}
         ${m.deaf && i === p.chat.length - 1 ? '<button type="button" class="btn sm" data-nowords>Edit without the words</button>' : ''}
+        ${m.asks && i === p.chat.length - 1 ? '<button type="button" class="btn sm" data-yes>Yes, draw them again</button>' : ''}
         ${m.edits?.length ? `<details class="edits" ${i === p.chat.length - 1 ? 'open' : ''}><summary>${m.edits.length} edit${m.edits.length > 1 ? 's' : ''} ${IC.chev}</summary><ul>${m.edits.map((e, k) => `<li style="animation-delay:${k * 70}ms"><span class="ck">${I.check}</span>${esc(e)}</li>`).join('')}</ul></details>` : ''}
         ${m.version ? `<div class="version"><span class="vbadge">v${v}</span><b${/^(\d+ comments|Restore: )/.test(m.vlabel) ? '' : ' translate="no"'}>${esc(m.vlabel || 'Edit')}</b>${i === lastVersionIdx() ? '<small>Current</small>' : `<button type="button" class="btn sm" data-restore="${i}">Restore</button>`}</div>` : ''}`);
     }).join('');
@@ -136,7 +138,9 @@ export function mountVibe(root, { home, studio }) {
     text = text.trim();
     const sent = back?.sent || (notes ? comments() : []), at = back?.when || sent.map(moment), typed = back ? back.typed : text;
     if ((!text && !attachments.length && !sent.length) || busy || asking) return;
-    if (!back && !sent.length && !markup) { // a new Short says what it takes before it starts
+    const step = !attachments.length && !sent.length && !(back ? back.markup : markup) ? stepIn(text) : null, plain = !step && !attachments.length && !sent.length && !pick && !(back ? back.markup : markup) ? plainEdit(p, text) : null, free = !!(step || plain); // undo, redo, bigger subtitles: done here, at once
+    const asked = p.chat.filter(m => m.role !== 'user').pop()?.asks, agreed = asked && saysYes(text) ? asked : null; // “yes” to what a change costs: then that change is made
+    if (!back && !sent.length && !markup && !free && !agreed) { // a new Short says what it takes before it starts
       asking = true; let price = null, yes = true;
       try { if (claudeMode() === 'server' && !creditsNow()) await refreshCredits(); price = newShort(p, text || tr('Make a short from my clips'), { pick, attachments }); if (price?.models.some(x => x.enough)) yes = await askPrice(price); } finally { asking = false; }
       if (gone) return;
@@ -164,21 +168,21 @@ export function mountVibe(root, { home, studio }) {
     const ctx = { job: { id: job.id, had: job.had, back: !!back, time: job.time }, selected: mk ? mk.scene : back ? back.selected : selected, attachments, markup: mk, ...(pick ? { pick } : {}), ...(sent.length ? { typed, comments: sent.map((c, i) => ({ text: c.text, ...at[i], ...(c.point ? { point: c.point, targets: c.targets, img: c.img } : {}) })) } : {}) };
     // the clips have to be here first
     let away = [];
-    if (p.media.some(m => clipLoad(m.id))) {
+    if (!free && p.media.some(m => clipLoad(m.id))) {
       const say = () => { const s = clipsLoading(p); live?.step('load', s ? `Loading your clip (${s.percent}%)` : ''); }, offLoad = bus.on('media', say);
       bringAgain(p); say(); away = await clipsHere(p); offLoad();
     }
     // let the AI hear the clips: try again where the words are missing, and wait for any transcription still running
-    const deaf = () => !away.length && claudeMode() === 'server' && !goesBack(text) && unheard(p).length > 0;
+    const deaf = () => !away.length && claudeMode() === 'server' && !free && unheard(p).length > 0;
     if (deaf()) unheard(p).forEach(m => transcribeMedia(p, m, m.transcript.lang));
-    ensureTranscripts(p);
-    const listening = p.media.filter(m => txStatus(m.id)).map(m => m.id);
+    if (!free) ensureTranscripts(p);
+    const listening = free ? [] : p.media.filter(m => txStatus(m.id)).map(m => m.id);
     if (listening.length) await awaitTranscripts(p, listening, t => live.step('listen', t));
-    let res;
+    let res = step ? { ops: [step], engine: 'app' } : plain;
     // no paid edit on words that make no sense: ask for the language first, and keep the request ready to send again
-    const unclear = !away.length && claudeMode() === 'server' ? p.media.find(m => askLanguage(m)) : null;
+    const unclear = !free && !away.length && claudeMode() === 'server' ? p.media.find(m => askLanguage(m)) : null;
     if (gone && (away.length || unclear || deaf())) return leave(); // nobody is here to read why it can’t start: it is taken up again when the project is opened
-    if (away.length) {
+    if (res) { /* no need to ask anybody */ } else if (away.length) {
       res = { ops: [], reply: `I couldn’t load “${away[0].name}” from your account, so I haven’t started and this edit cost nothing. Check your internet connection and send your request again: it’s still in the box.` };
       if (!sent.length) { input.value = typed; autosize(); }
       pendingAtts.push(...attachments); renderAtts();
@@ -194,7 +198,7 @@ export function mountVibe(root, { home, studio }) {
       if (!sent.length) { input.value = typed; autosize(); }
       pendingAtts.push(...attachments); renderAtts();
     } else try {
-      if (!planning.has(job.id)) planning.set(job.id, plan(p, text, ctx).finally(() => planning.delete(job.id)));
+      if (!planning.has(job.id)) planning.set(job.id, plan(p, agreed?.text || text, agreed ? { ...ctx, agreed: true } : ctx).finally(() => planning.delete(job.id)));
       res = await planning.get(job.id);
       if (back) await refreshCredits(); // answers from before carry the balance of before
     } catch (e) {
@@ -209,22 +213,23 @@ export function mountVibe(root, { home, studio }) {
     let log = [];
     // the first change to a video that was already there keeps that video as "Original", so there is always a way back
     const before = p.clips.length && !p.chat.some(m => m.version) ? snapshotOf(p) : null;
-    if (res.ops.length === 1 && res.ops[0].op === 'undo') {
-      const l = undo(); log = l ? [`Reverted: ${l}`] : []; res.reply = l ? 'Undone.' : 'Nothing to undo.';
-    } else if (res.ops.length) {
+    const back1 = res.ops.find(o => o.op === 'undo' || o.op === 'redo'), rest = res.ops.filter(o => o !== back1); let undone = [];
+    if (back1) { const d = takeStep(back1); undone = d.log; if (!rest.length) { log = d.log; res.reply = d.reply; } else res.ops = rest; }
+    if (rest.length) {
       const was = snapshotOf(p);
       log = commit('AI: ' + text.slice(0, 40), pp => applyOps(pp, res.ops, ctx)) || [];
-      if (nothingNew(p, was)) { log = []; res.reply = notFound(ctx.unheard, true) || NO_CHANGE; } // whatever was written about it: nothing is different
+      log = [...undone, ...log]; if (nothingNew(p, was)) { log = undone; res.reply = notFound(ctx.unheard, true) || NO_CHANGE; } // whatever was written about it: nothing is different
       else { res.warning = [res.warning, notFound(ctx.unheard)].filter(Boolean).join('\n') || undefined; if (!log.length) res.reply ||= NO_CHANGE; }
     }
+    if (!res.ops.length && !back1 && !log.length && !res.shorts && !res.asks && !res.deaf && !away.length && claims(res.reply)) res.reply = NO_CHANGE;
     if (sent.length && !log.length) p.comments = [...sent, ...comments()]; // nothing was changed: keep them, to reword and send again
-    if (before && log.length) p.chat.splice(p.chat.length - 1, 0, { role: 'assistant', original: true, text: '', version: before, vlabel: 'Original', time: Date.now() });
+    if (before && log.length && !back1) p.chat.splice(p.chat.length - 1, 0, { role: 'assistant', original: true, text: '', version: before, vlabel: 'Original', time: Date.now() });
     const thought = ((performance.now() - t0) / 1000).toFixed(0);
     const generated = res.ops.some(o => o.op === 'generate' || o.op === 'use_media');
     const helpedBefore = p.chat.some(m => m.role === 'assistant' && m.text === HELP);
     const reply = res.reply || (!log.length ? (helpedBefore ? HELP_SHORT : HELP) : generated ? GEN_INTROS[Math.floor(Math.random() * GEN_INTROS.length)] : INTROS[Math.floor(Math.random() * INTROS.length)]);
     const now = creditsNow()?.total, spent = back && res.charged != null && job.had != null && now != null ? Math.max(res.charged, job.had - now) : res.charged; // with what was paid before it was cut off
-    p.chat.push({ role: 'assistant', text: reply, edits: log, thought: Math.max(1, +thought), engine: res.engine, engineName: res.engineName, cost: spent, warning: res.warning, version: log.length ? snapshotOf(p) : null, ...(res.shorts ? { shorts: res.shorts } : {}), ...(res.deaf ? { deaf: true } : {}), vlabel: short(sent.length ? (sent.length > 1 ? `${sent.length} comments` : sent[0].text) : text), time: Date.now() });
+    p.chat.push({ role: 'assistant', text: reply, edits: log, thought: Math.max(1, +thought), engine: res.engine, engineName: res.engineName, cost: spent, warning: res.warning, version: log.length ? snapshotOf(p) : null, ...(res.shorts ? { shorts: res.shorts } : {}), ...(res.deaf ? { deaf: true } : {}), ...(res.asks ? { asks: res.asks } : {}), ...(back1?.op === 'undo' && !rest.length ? { undid: true } : {}), vlabel: short(sent.length ? (sent.length > 1 ? `${sent.length} comments` : sent[0].text) : text), time: Date.now() });
     leave(); busy = true;
     if (log.length) updateThumb();
     saveProjectNow(p).then(() => dropJob(p.id, job.id));
@@ -297,6 +302,7 @@ export function mountVibe(root, { home, studio }) {
       return doSend(tr(`Make short ${n}: “${s.title}”`), [], false, { media: from.media, n });
     }
     if (e.target.closest('[data-goon]')) return goOn(true);
+    if (e.target.closest('[data-yes]')) return doSend(tr('Yes, draw them again'), []);
     if (e.target.closest('[data-nowords]')) {
       if (busy) return;
       unheard(p).forEach(m => { m.transcript.skip = true; });
