@@ -32,6 +32,28 @@ export function transformAt(c, lt) {
   return out;
 }
 
+// A pause taken out of a shot that fills the screen makes the person hop a little, and that looks like a stutter. So at such a
+// cut (the same clip in the same framing, somewhat further on) every other piece is drawn a step closer, and the cut reads as
+// meant. Nothing is written into the project: it follows the edit, and settings.cutZoom === false turns it off.
+const CLOSER = 1.14, ROUND = [0.5, 0.3]; // the point that stays where it is when nobody knows where the face is
+const sameView = (a, b) => ['x', 'y'].every(k => Math.abs((a[k] || 0) - (b[k] || 0)) <= 0.05) && Math.abs((a.scale || 1) / (b.scale || 1) - 1) <= 0.03 && Math.abs((a.rotation || 0) - (b.rotation || 0)) < 1;
+const asFilmed = c => c.type === 'video' && !!c.mediaId && !c.step && (c.motion || 'none') === 'none' && !['x', 'y', 'scale', 'rotation'].some(k => c.keyframes?.[k]?.length); // not moved or zoomed by anybody
+export function closerAt(p, c, W, H) {
+  if (p.settings.cutZoom === false || !asFilmed(c) || roleTrack(p, 'main')?.id !== c.trackId) return null;
+  const f = p.clips.find(x => x.type === 'graphic' && !x.disabled && x.graphic?.draw?.face)?.graphic.draw.face; // where the drawings were told the face is, in percent
+  if (H / W < 1.2 && !f) return null; // a wide video may well be a recording of a screen
+  let near = false, was = null;
+  for (const k of clipsOn(p, c.trackId)) {
+    if (k.disabled) continue;
+    const plain = asFilmed(k), on = was && plain && was.mediaId === k.mediaId && Math.abs(end(was) - k.start) < 0.05 && sameView(was.transform || {}, k.transform || {});
+    if (!on || (k.transition?.type || 'cut') !== 'cut') near = false; // another picture, or a soft change: nothing hops
+    else if (Math.abs((k.in || 0) - (was.in || 0) - was.duration * (was.speed || 1)) > 0.05) near = !near; // divided where nothing was taken out: it goes on as it was
+    if (k === c) break;
+    was = plain ? k : null;
+  }
+  return near ? { by: CLOSER, x: f ? clamp((f[0] + f[2] / 2) / 100, 0.2, 0.8) : ROUND[0], y: f ? clamp((f[1] + f[3] / 2) / 100, 0.1, 0.7) : ROUND[1] } : null;
+}
+
 // colour wheel puck → rgb offset vector
 export function wheelRGB(w) {
   const r = Math.hypot(w.x, w.y), a = Math.atan2(-w.y, w.x);
@@ -851,7 +873,9 @@ export class Engine {
     lc.clearRect(0, 0, W, H);
     const tf = transformAt(c, lt);
     const gr = gradeFor(this.p.settings.look, c.color);
-    const applyTf = () => { lc.translate(W / 2 + tf.x * W, H / 2 + tf.y * H); lc.rotate((tf.rotation * Math.PI) / 180); lc.scale(tf.scale, tf.scale); lc.translate(-W / 2, -H / 2); };
+    const kit = STYLES[this.p.settings.style]?.kit, Z = c.mediaId && !this._board && !kit?.stage ? closerAt(this.p, c, W, H) : null, inside = !!kit?.design; // a designed window stays where it is, the picture in it comes closer
+    const closer = (x, y, w, h) => { const cx = x + Z.x * w, cy = y + Z.y * h; lc.translate(cx, cy); lc.scale(Z.by, Z.by); lc.translate(-cx, -cy); };
+    const applyTf = () => { if (Z && !inside) closer(0, 0, W, H); lc.translate(W / 2 + tf.x * W, H / 2 + tf.y * H); lc.rotate((tf.rotation * Math.PI) / 180); lc.scale(tf.scale, tf.scale); lc.translate(-W / 2, -H / 2); };
     const B = c.mediaId ? this._board : null;
     lc.save(); lc.filter = gr.filter; if (!B) applyTf();
     if (c.type === 'scene') { const r = drawScene(lc, W, H, c, lt, this.p); if (r && this._frame) Object.assign(this._frame.cap, r); }
@@ -869,7 +893,7 @@ export class Engine {
       const media = mediaOf(this.p, c.mediaId);
       const stage = STYLES[this.p.settings.style]?.kit?.stage;
       const st = STYLES[this.p.settings.style], T = st?.kit?.design ? themeFor(this.p, st) : null;
-      const put = (el, w, h) => B ? drawBoardFootage(lc, W, H, B, B.T, el, tf.scale * B.punch * (m === 'push' ? 1 + 0.06 * prog : 1), c.crop) : T ? drawDesignFootage(lc, W, H, T, (x, y, bw, bh) => cover(lc, el, x, y, bw, bh, 0.42), lt) : stage ? drawStaged(lc, el, w, h, W, H, stage, c.crop, this.layer('S', 54, 96)) : drawCover(lc, el, w, h, W, H);
+      const put = (el, w, h) => B ? drawBoardFootage(lc, W, H, B, B.T, el, tf.scale * B.punch * (m === 'push' ? 1 + 0.06 * prog : 1), c.crop) : T ? drawDesignFootage(lc, W, H, T, (x, y, bw, bh) => { lc.save(); if (Z) closer(x, y, bw, bh); cover(lc, el, x, y, bw, bh, 0.42); lc.restore(); }, lt) : stage ? drawStaged(lc, el, w, h, W, H, stage, c.crop, this.layer('S', 54, 96)) : drawCover(lc, el, w, h, W, H);
       const way = clipLoad(c.mediaId)?.state;
       if (way === 'loading' || way === 'failed') { const im = this.poster(media); if (im?.naturalWidth) put(im, im.naturalWidth, im.naturalHeight); else { lc.fillStyle = '#111'; lc.fillRect(0, 0, W, H); } }
       else if (!mediaURL[c.mediaId]) drawOffline(lc, W, H, media?.name);

@@ -9,7 +9,7 @@ import { EDITOR_MODELS, DEFAULT_EDITOR, routeFor, pipelineOf, STRONG, DRAW_MOST,
 import { canvasSize, STYLES, LOOKS, MOODS, TRANSITIONS, CAPTION_STYLES, ASPECTS, makeClip, scenes, mainTrack, roleTrack, reflowMain, setClipLength, splitClip, end, timelineDuration, clipsOn, mediaOf, mediaURL, listKits, kitById, saveKit, registerKit, adoptStyle, mediaStore, clipPicture } from './store.js';
 import { openPictures } from './pictures.js';
 import { LIBRARY, libraryKit, fromLibrary } from './style-library.js';
-import { transformAt } from './engine.js';
+import { transformAt, closerAt } from './engine.js';
 import { clamp, snapFrame, uid, bus, numberFor, chance, seedChance } from './util.js';
 import { noteRun, doing } from './journal.js';
 import { brandKit, brandForAI, keepBrand } from './brand.js';
@@ -787,6 +787,7 @@ export function applyOps(p, ops, ctx = {}) {
           log.push(level >= 1 ? `Music back to full from ${mmss(from)} to ${mmss(to)}` : `${level ? `Music down to ${Math.round(level * 100)}%` : 'Faded the music out'} ${to >= dur - 0.7 ? `from ${mmss(from)}` : `from ${mmss(from)} to ${mmss(to)}`}`); break;
         }
         case 'zoom': {
+          if (typeof o.cuts === 'boolean') { if (o.cuts) delete p.settings.cutZoom; else p.settings.cutZoom = false; log.push(o.cuts ? 'The picture steps a little closer at every other cut' : 'The picture stays the same size at the cuts'); break; }
           const n = moments.get(o).filter(m => zoomClip(p, m, clamp(+o.scale || 1.35, 1, 3), o.x, o.y)).length;
           if (n) log.push(+o.scale === 1 ? `Took the zoom out from ${mmss(+o.from)} to ${mmss(+o.to)}` : `Zoomed in from ${mmss(+o.from)} to ${mmss(+o.to)}`); break;
         }
@@ -1026,7 +1027,7 @@ const OPS_DOC = `Operations (each item: {"op": name, "args_json": "<JSON object 
 - captions {on: bool, style?} — subtitle styles: block (the template's or client style's own subtitles, the normal choice), bold, karaoke, minimal, neon, ${Object.entries(CAPTION_THEMES).map(([k, t]) => `${k} (${t.use})`).join(', ')}. Change the style only when the user asks about the subtitles; pick the closest one to what they describe and name it in your reply
 - music {on: bool, mood?: ${Object.keys(MOODS).join('|')}, volume?: 0–1, bpm?} — music is off; never add it unless the user asks for music in words
 - music_range {from, to? (timeline seconds; no to = until the end), volume: 0–1} — the music steps back for part of the video, with soft fades; 0 = silent there, 1 = back to normal
-- zoom {from, to (timeline seconds), scale: 1.1–2, x?, y?} — the picture punches in on that stretch and comes back; x, y = the spot to go to, as fractions of the frame (0.5, 0.35 is usually a face); scale 1 takes a zoom out again. Only when the user asks for a zoom
+- zoom {from, to (timeline seconds), scale: 1.1–2, x?, y?} — the picture punches in on that stretch and comes back; x, y = the spot to go to, as fractions of the frame (0.5, 0.35 is usually a face); scale 1 takes a zoom out again. Only when the user asks for a zoom. A full-screen speaker already steps slightly closer at every other cut by itself, so a removed pause doesn't look like a stutter: zoom {cuts: false} turns that off when the user doesn't want it, zoom {cuts: true} turns it on again
 - cut_range {from, to} — take out exactly those timeline seconds and close the gap, keeping everything else. For "cut this pause", "remove this part". Times in zoom and cut_range are those of the current timeline, before any of your changes
 - look {look: ${Object.keys(LOOKS).join('|')}}
 - transitions {type: ${Object.keys(TRANSITIONS).join('|')}}
@@ -1445,7 +1446,9 @@ async function shotsOf(p, times, w, h) {
   for (const t of times) {
     const c = scenes(p).find(x => t >= x.start && t < end(x)) || scenes(p).pop(), url = c?.mediaId && mediaURL[c.mediaId], cv = document.createElement('canvas'); cv.width = w; cv.height = h; const cx = cv.getContext('2d'); cx.fillStyle = '#26262b'; cx.fillRect(0, 0, w, h); const shot = { t, canvas: cv }; out.push(shot); if (c?.type !== 'video') continue; if (!url) { shot.blank = true; continue; }
     const q = await (films[c.mediaId] ||= openPictures({ url, file: () => mediaStore.get(c.mediaId) })).at((c.in || 0) + (t - c.start) * (c.speed || 1)); if (!q) { shot.blank = true; continue; }
-    const z = Math.max(w / q.w, h / q.h), vw = q.w * z, vh = q.h * z; cx.drawImage(q.src, (w - vw) / 2, (h - vh) * 0.42, vw, vh);
+    const z = Math.max(w / q.w, h / q.h), vw = q.w * z, vh = q.h * z, Z = closerAt(p, c, w, h); cx.save();
+    if (Z) { cx.translate(Z.x * w, Z.y * h); cx.scale(Z.by, Z.by); cx.translate(-Z.x * w, -Z.y * h); } // as it will be seen, a step closer at every other cut
+    cx.drawImage(q.src, (w - vw) / 2, (h - vh) * 0.42, vw, vh); cx.restore();
   }
   for (const f of Object.values(films)) f.close();
   return out;
