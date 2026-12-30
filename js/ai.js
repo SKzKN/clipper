@@ -1160,6 +1160,10 @@ const OPS_DOC = `Operations (each item: {"op": name, "args_json": "<JSON object 
 - adjust_style {colors?, fonts?, caption?, title?, stage?, end?} — change parts of the CURRENT style and keep everything else. current_style.parts lists what this style has and its values; send ONLY the fields that change, in the same shape: {"title":{"line2":"#1D4ED8"}} recolours the second title line, {"colors":{"bg":"#F4EFE6"}} the background, {"caption":{"text":"#0B3D91"}} the captions. Use it for every "make X blue", "change the colour", "another font", "bigger titles" request on a video that has a current_style. design_style is only for a whole new look.
 - rename {name}`;
 
+// What the editor is told only when somebody drew on the frame or pinned comments to it
+const MARKUP_NOTE = `If the project has a "markup" entry, the user drew on the frame shown in the attached image (the scene number is markup.scene). Their strokes mark what "this", "here" or "that" refers to; "marked_elements" lists what the app found under the strokes, best match first, and "region" is the marked area as fractions of the frame. Apply the change to that element of that scene only, unless they ask for more.`;
+const COMMENTS_NOTE = `If the project has "comments", the user pinned notes to moments of the video. Carry out EVERY comment, each one only where it points: "at" (and "until" for a stretch) are timeline seconds, "point" is the spot on the frame as fractions, "on_elements" what is drawn there, best match first. Zooming on a moment = zoom, taking a stretch out = cut_range, music at a moment = music_range. Leave the rest of the video as it is. If you can't do one of them, say which one and why.`;
+
 // The editing playbook: what the user's own edits taught (client shorts and long-form, samples, reviews).
 const PLAYBOOK = `EDITING PLAYBOOK — learned from this user's own approved edits. Follow it unless the user asks otherwise.
 
@@ -1345,12 +1349,19 @@ async function routed(step, ...args) {
   let result = null; bus.emit('ai', { step, state: 'start' });
   try { return result = await viaRoute(step, ...args); } finally { bus.emit('ai', { step, state: 'done', result }); }
 }
+// The server turns down instructions of more than 30,000 characters (supabase/functions/ai). What is over goes along at the start of the first message.
+const MOST_SYSTEM = 29500;
+function fitting(body) {
+  const { system, messages } = body; if (!(system?.length > MOST_SYSTEM) || !messages?.length) return { ...body };
+  const at = Math.max(system.lastIndexOf('\n\n', MOST_SYSTEM), 0) || MOST_SYSTEM, rest = `Further instructions, as binding as the ones before:\n${system.slice(at).trim()}\n\n`, [first, ...more] = messages; console.warn('instructions too long:', system.length);
+  return { ...body, system: system.slice(0, at), messages: [{ ...first, content: typeof first.content === 'string' ? rest + first.content : [{ type: 'text', text: rest }, ...first.content] }, ...more] };
+}
 // Down its route: try each model in turn until one answers and passes `good`.
 async function viaRoute(step, body, note, good, models = route(step)) {
   let last = null, err = null;
   if (models.some(m => STRONG.includes(m))) { const can = (await abilities()).draw || [], left = models.filter(m => !STRONG.includes(m) || can.includes(m)); if (left[0] !== models[0]) { under ||= 'off'; stepNote(step, 'the server does not have ' + models[0]); } models = left; }
   for (let i = 0; i < models.length; i++) {
-    const b = { ...body }; delete b.model; if (models[i]) b.model = models[i];
+    const b = fitting(body); delete b.model; if (models[i]) b.model = models[i];
     try { last = await aiStep(step, b, note); last.asked = models[i]; if (err && STRONG.includes(models[0])) under ||= 'failed'; err = null; if (!good || good(last)) return last; stepNote(step, 'nothing usable' + (i < models.length - 1 ? ', trying the next model' : '')); }
     catch (e) {
       err = e; const cheaper = e.code === 'no_credits' && STRONG.includes(models[i]) ? models.findIndex((m, k) => k > i && !STRONG.includes(m)) : -1;
@@ -2357,7 +2368,7 @@ async function planEdit(p, text, ctx) {
   const ownNote = ctx.own?.story ? '\n\nThe look, the pictures, the drawings and the title of this video are made in a later step from the cut you choose, so leave them out: never use graphics, add_title, use_style, design_style, set_style, adjust_style, frame or zoom. Your job is what is seen of the footage (clip_ranges: a clip under 2 minutes whole; of longer ones a hook, a point and a closing, as in B), captions and what else they ask for. Keep a moment where the footage itself shows something. In your reply say nothing about the look. One exception: when they ask for one or two plain things only (subtitles, a cut, music, zooms, another format, a colour grade) and for nothing that would be designed or drawn, do just that and add the op plain {}: then nothing is drawn. A request for a video, a short or an edit is never plain.' : ctx.own?.kit ? `\n\nA style was just designed for this video from what is said in it, and it is already on (current_style): “${ctx.own.name}”. ${ctx.own.idea} It has its own page layouts, so write for it: short headlines that fit big type, a kicker only when it says something. It replaces J: never use use_style, design_style, set_style, adjust_style or frame. The client is told about the style separately, so leave it out of your reply.` : '';
   const look = !ctx.own && !ctx.short ? drawnLook(p) : null, drawnNow = p.clips.some(isDrawn);
   const drawnNote = look ? `\n\nThe pictures of this video are drawn from scratch by a designer ${drawnNow ? '(graphics with "drawn": true). They stay on the video whatever the cut: they follow it by themselves, and footage that a longer cut adds gets its drawing in the same look. So for a change to the cut only the cut is needed' : `, but they are not on it now: version ${look.n} has them. When the client wants the pictures of before, the first ones, or the same ones again, use bring_back with the version they mean`}. Choose the smallest operation that does what they ask; the first ones are done at once and cost nothing: other words → change_words · another colour → recolor · one picture away → remove_graphics with its at · another moment, or longer on screen → move_graphic · one picture as it was in an earlier version → bring_back with version and at. Only for what these cannot do (another size, place, shape or idea in a picture) use redraw {"ask": "what to change, in one or two plain sentences", "from": seconds, "to": seconds}: a designer draws it anew, which costs credits, so give the from and to of that one picture; leave them out only when they want every picture drawn anew. For a new picture at a moment ("add a sticker when he says …") use draw_more {"ask": "what they want there", "heard": "the words that are said there"}, or without heard for everything that is still plain. The subtitles are not part of the pictures: their size and place → captions, their colour and font → adjust_style {"caption": …}; never redraw for them. Never use graphics, add_title, headlines, design_style or use_style here, unless they ask for a saved style by its name; remove_graphics without at only when they want no pictures at all. A photo or clip of theirs goes in with cutaways. In your reply tell only what your operations do; never describe the pictures.` : '';
-  const userMsg = `Current project:\n${projectSummary(p, ctx)}\n\nRequest: ${text}${shortNote}${takeNote(p, text, ctx)}${ownNote}${drawnNote}${tasteForEditor(p, ctx.job?.time)}${WORDS}`;
+  const userMsg = `Current project:\n${projectSummary(p, ctx)}\n\nRequest: ${text}${shortNote}${takeNote(p, text, ctx)}${ownNote}${drawnNote}${tasteForEditor(p, ctx.job?.time)}${ctx.markup ? '\n\n' + MARKUP_NOTE : ''}${ctx.comments?.length ? '\n\n' + COMMENTS_NOTE : ''}${WORDS}`;
   if (merged.length && merged[merged.length - 1].role === 'user') merged[merged.length - 1].content += '\n\n' + userMsg; else merged.push({ role: 'user', content: userMsg });
   if (ctx.markup?.img) {
     const last = merged[merged.length - 1];
@@ -2380,10 +2391,6 @@ ${OPS_DOC}
 The user's uploaded clips come with transcripts (media_library[].transcript, "[start-end] text" in seconds of that clip). When the user says "this", "that" or "it" next to an attached clip, they mean what is said in the clip: use the transcript as the topic and source material. Never ask what a clip is about when its transcript is there.
 
 ${PLAYBOOK}
-
-If the project has a "markup" entry, the user drew on the frame shown in the attached image (the scene number is markup.scene). Their strokes mark what "this", "here" or "that" refers to; "marked_elements" lists what the app found under the strokes, best match first, and "region" is the marked area as fractions of the frame. Apply the change to that element of that scene only, unless they ask for more.
-
-If the project has "comments", the user pinned notes to moments of the video. Carry out EVERY comment, each one only where it points: "at" (and "until" for a stretch) are timeline seconds, "point" is the spot on the frame as fractions, "on_elements" what is drawn there, best match first. Zooming on a moment = zoom, taking a stretch out = cut_range, music at a moment = music_range. Leave the rest of the video as it is. If you can't do one of them, say which one and why.
 
 Reply with: "reply" — one or two friendly sentences to the user describing what you changed (or a question if the request is unclear, with no ops); "ops" — the operations to apply, in order. Only use operations listed above.`;
 
