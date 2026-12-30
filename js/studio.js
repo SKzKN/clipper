@@ -491,7 +491,7 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
         for (const j of jobs) {
           j.status = 'Rendering';
           const r = renderVideo(engine, { scale: j.scale, bitrate: j.bitrate, onProgress: f => { j.progress = f; drawQueue(); } });
-          try { const { blob, ext } = await r.done; download(`${j.name}.${ext}`, blob); j.status = 'Complete'; j.progress = 1; } catch { j.status = 'Cancelled'; }
+          try { const { blob, ext } = await r.done; download(`${j.name}.${ext}`, blob); j.status = 'Complete'; j.progress = 1; } catch (err) { j.status = err.message === 'cancelled' ? 'Cancelled' : 'Failed'; if (j.status === 'Failed') toast(err.message, 'error', 8000); }
           drawQueue();
         }
       }
