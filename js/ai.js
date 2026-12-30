@@ -2183,16 +2183,17 @@ function toLength(p, ops, text, ctx) {
 // No piece opens on the last word or two of a sentence or stops on the first ones of the next, or on "but". The sentence it opens
 // in comes back whole when the video has it and there is room (fits).
 const JOINS = /^(?:and|but|or|so|because|to|the|an?|of|which|who|if|ja|ning|aga|kuid|või|sest|et)$/i;
-// What was lost inside a sentence that is kept comes back: up to three words between two pieces of it, its end when that is short,
-// and the end of the last sentence of the video when it takes no more than `room` seconds. Only what is in the video now.
+// What was lost inside a sentence that is kept comes back: up to three words between two pieces of it, its end when at least half
+// of it is there and the end takes 4 seconds at most, and the end of the last sentence of the video when it takes no more than `room` seconds. Only what is in the video now.
 function mended(p, rs, of, room, text, ctx) {
   const out = rs.map(r => ({ ...r })), mid = w => (w.start + w.end) / 2; let done = false;
   out.forEach((r, n) => {
+    const inside = w => out.some(y => y.id === r.id && mid(w) >= y.start && mid(w) < y.end);
     if (!spoken(of(r.id))) return; const { words } = sentencesOf(of(r.id)), k = words.findLastIndex(w => mid(w) < r.end), s = saidIn(of(r.id)).find(x => k >= x.from && k < x.to - 1); if (!s) return;
     const first = y => (y.id === r.id ? words.findIndex(w => mid(w) >= y.start && mid(w) < y.end) : -1), later = out.filter(y => y !== r && first(y) > k && first(y) < s.to), next = out[n + 1], to = later.length ? first(next || {}) : s.to, lost = words.slice(k + 1, Math.max(0, to));
     if (!lost.length || later.length && (!later.includes(next) || lost.length > 3 || later.some(y => first(y) < to)) || lost.every(w => FILLER.test(w.w.replace(/[^\p{L}]+/gu, '')))) return;
     const from = Math.max(r.start, words[k].end), had = scenes(p).filter(c => c.mediaId === r.id).map(c => [Math.max(from, c.in || 0), Math.min(later.length ? next.start : lost.at(-1).end + 0.08, (c.in || 0) + c.duration * (c.speed || 1))]).filter(([a, b]) => b - a > 0.05);
-    if (!lost.every(w => had.some(([a, b]) => mid(w) >= a && mid(w) <= b)) || had.reduce((t, [a, b]) => t + b - a, 0) > (n === out.length - 1 ? room : 2.5)) return;
+    if (!lost.every(w => had.some(([a, b]) => mid(w) >= a && mid(w) <= b)) || had.reduce((t, [a, b]) => t + b - a, 0) > (n === out.length - 1 ? room : words.slice(s.from, s.to).filter(w => inside(w)).length >= lost.length ? 4 : 0)) return;
     r.end = later.length ? next.start : lost.at(-1).end + 0.08; done = true;
   });
   return done ? asItIs(p, [{ op: 'clip_ranges', ranges: out }], text, ctx)[0].ranges : rs;
