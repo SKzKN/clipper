@@ -2154,7 +2154,8 @@ function asItIs(p, ops, text, ctx) {
   }
   const ranges = out.filter(r => r.end - r.start > 0.12); return ranges.length ? ops.map((o, k) => (k === i ? { ...o, ranges } : o)) : ops;
 }
-// ---- "A 30 second version" is that long from the first picture to the end of the end card. Whole sentences leave the middle for it.
+// ---- "A 30 second version" is that long from the first picture to the end of the end card. Whole sentences leave the middle for it,
+// those with a number in them last.
 const saidIn = m => {
   const { words, list } = sentencesOf(m), out = []; // without full stops a pause before a capital letter is one
   for (const s of list) { let from = s.from; for (let i = s.from + 1; i <= s.to; i++) if (i === s.to || s.end - s.start > 9 && words[i].start - words[i - 1].end > 0.35 && /^["“„]?\p{Lu}/u.test(words[i].w) && !/^I(?:['’]|$)/.test(words[i].w)) { out.push({ start: words[from].start, end: words[i - 1].end, from, to: i }); from = i; } }
@@ -2162,21 +2163,40 @@ const saidIn = m => {
 };
 const minus = (rs, id, a, b) => rs.flatMap(r => (r.id !== id || r.end <= a || r.start >= b ? [r] : [{ ...r, end: a }, { ...r, start: b }].filter(x => x.end - x.start > 0.4)));
 const cardOf = p => p.clips.filter(c => c.atEnd && isPicture(c)).reduce((n, c) => Math.max(n, c.duration), 0);
+// They named a length for a video that is there: the times are worked out here, and no second AI cuts it again (it cut off the last
+// sentence and opened on a stray word).
+const givenLength = (p, text, ctx) => !!wantedSeconds(text) && !ctx.short && !ctx.own && scenes(p).length > 0 && asksCut(text);
 function toLength(p, ops, text, ctx) {
-  const want = wantedSeconds(text), i = ops.findIndex(o => o.op === 'clip_ranges'), of = mediaIn(p); if (!want || i < 0 || ctx.short || ctx.own || !scenes(p).length || !asksCut(text)) return ops;
-  const tight = ops[i].tighten !== false, card = cardOf(withOps(p, ops.filter(o => ['remove_graphics', 'bring_back'].includes(o.op)))), long = rs => lasts(rs, of, tight) + card; let rs = withLeadIn(ops[i].ranges.map(r => ({ ...r, start: +r.start, end: +r.end })), of);
-  for (let turn = 0; turn < 3 && long(rs) > want * 1.05; turn++) {
-    const all = []; for (const id of new Set(rs.map(r => r.id))) if (spoken(of(id))) { const list = saidIn(of(id)); list.forEach((s, k) => { const till = list[k + 1]?.start ?? s.end, on = rs.findIndex(r => r.id === id && Math.min(r.end, s.end) - Math.max(r.start, s.start) > Math.min(0.4, (s.end - s.start) * 0.4)); if (on >= 0) all.push({ id, a: s.start, b: till, on, part: rs[on].part }); }); }
+  const want = wantedSeconds(text), i = ops.findIndex(o => o.op === 'clip_ranges'), of = mediaIn(p); if (i < 0 || !givenLength(p, text, ctx)) return ops;
+  const tight = ops[i].tighten !== false, card = cardOf(withOps(p, ops.filter(o => ['remove_graphics', 'bring_back'].includes(o.op)))), long = rs => lasts(rs, of, tight) + card;
+  const shorter = rs => { for (let turn = 0; turn < 3 && long(rs) > want * 1.05; turn++) {
+    const all = []; for (const id of new Set(rs.map(r => r.id))) if (spoken(of(id))) { const list = saidIn(of(id)), { words } = sentencesOf(of(id)); list.forEach((s, k) => { const till = list[k + 1]?.start ?? s.end, on = rs.findIndex(r => r.id === id && Math.min(r.end, s.end) - Math.max(r.start, s.start) > Math.min(0.4, (s.end - s.start) * 0.4)); if (on >= 0) all.push({ id, a: s.start, b: till, on, part: rs[on].part, number: words.slice(s.from, s.to).some(w => /\d/.test(w.w)) }); }); }
     all.sort((x, y) => x.on - y.on || x.a - y.a); const mid = all.slice(1, -1).filter(s => s.part !== 'hook' && s.part !== 'closing'); let best = null;
-    for (let x = 0; x < mid.length; x++) for (let y = x, cut = rs; y < Math.min(mid.length, x + 8); y++) { cut = minus(cut, mid[y].id, mid[y].a, mid[y].b); const n = long(cut); if (n < want * 0.86) break; const off = Math.abs(n - want) + (y - x) * 0.05; if (!best || off < best.off) best = { off, cut }; }
+    for (let x = 0; x < mid.length; x++) for (let y = x, cut = rs; y < Math.min(mid.length, x + 8); y++) { cut = minus(cut, mid[y].id, mid[y].a, mid[y].b); const n = long(cut); if (n < want * 0.86) break; const off = Math.abs(n - want) + (y - x) * 0.05, cost = off + mid.slice(x, y + 1).filter(s => s.number).length * 1.5; if (!best || cost < best.cost) best = { off, cost, cut }; }
     if (!best || best.off >= long(rs) - want - 0.3) break; rs = best.cut;
-  }
+  } return rs; };
+  const asked = withLeadIn(ops[i].ranges.map(r => ({ ...r, start: +r.start, end: +r.end })), of), full = mended(p, asked, of, want * 0.25, text, ctx); let rs = shorter(full);
+  if (full !== asked && long(rs) > want * 1.15) rs = shorter(asked); // no room for it after all
   rs = cleanEdges(p, rs, of, list => long(list) <= want * 1.05, text, ctx);
   return ops.map((o, k) => (k === i ? { ...o, ranges: rs } : o));
 }
 // No piece opens on the last word or two of a sentence or stops on the first ones of the next, or on "but". The sentence it opens
 // in comes back whole when the video has it and there is room (fits).
-const JOINS = /^(?:and|but|or|so|because|ja|ning|aga|kuid|või|sest|et)$/i;
+const JOINS = /^(?:and|but|or|so|because|to|the|an?|of|which|who|if|ja|ning|aga|kuid|või|sest|et)$/i;
+// What was lost inside a sentence that is kept comes back: up to three words between two pieces of it, its end when that is short,
+// and the end of the last sentence of the video when it takes no more than `room` seconds. Only what is in the video now.
+function mended(p, rs, of, room, text, ctx) {
+  const out = rs.map(r => ({ ...r })), mid = w => (w.start + w.end) / 2; let done = false;
+  out.forEach((r, n) => {
+    if (!spoken(of(r.id))) return; const { words } = sentencesOf(of(r.id)), k = words.findLastIndex(w => mid(w) < r.end), s = saidIn(of(r.id)).find(x => k >= x.from && k < x.to - 1); if (!s) return;
+    const first = y => (y.id === r.id ? words.findIndex(w => mid(w) >= y.start && mid(w) < y.end) : -1), later = out.filter(y => y !== r && first(y) > k && first(y) < s.to), next = out[n + 1], to = later.length ? first(next || {}) : s.to, lost = words.slice(k + 1, Math.max(0, to));
+    if (!lost.length || later.length && (!later.includes(next) || lost.length > 3 || later.some(y => first(y) < to)) || lost.every(w => FILLER.test(w.w.replace(/[^\p{L}]+/gu, '')))) return;
+    const from = Math.max(r.start, words[k].end), had = scenes(p).filter(c => c.mediaId === r.id).map(c => [Math.max(from, c.in || 0), Math.min(later.length ? next.start : lost.at(-1).end + 0.08, (c.in || 0) + c.duration * (c.speed || 1))]).filter(([a, b]) => b - a > 0.05);
+    if (!lost.every(w => had.some(([a, b]) => mid(w) >= a && mid(w) <= b)) || had.reduce((t, [a, b]) => t + b - a, 0) > (n === out.length - 1 ? room : 2.5)) return;
+    r.end = later.length ? next.start : lost.at(-1).end + 0.08; done = true;
+  });
+  return done ? asItIs(p, [{ op: 'clip_ranges', ranges: out }], text, ctx)[0].ranges : rs;
+}
 function cleanEdges(p, rs, of, fits, text, ctx) {
   let out = rs; const mid = w => (w.start + w.end) / 2, inside = (list, id, w) => list.some(r => r.id === id && r.start <= mid(w) && r.end > mid(w));
   for (let r of rs) {
@@ -2487,7 +2507,7 @@ Reply with: "reply" — one or two friendly sentences to the user describing wha
     if (!whole) { const kept = keepTakes(p, ops, text, ctx); if (kept.whole) stepNote('edit', 'a clip under 2 minutes stays whole'); ops = kept.ops; whole = kept.whole; if (kept.held) warn = KEPT_WHOLE; }
     // quality control on the cut, before anything is built on it; and never longer than a short, unless they asked
     if (!whole) ops = fitCut(p, ops, text, ctx);
-    if (qaOn() && !whole && ops.some(o => o.op === 'clip_ranges')) { try { ops = fitCut(p, await qaCut(p, ops, text, maxOf(p, text, ctx), ctx), text, ctx); } catch (e) { console.warn('cut QA failed', e.message); } }
+    if (qaOn() && !whole && !givenLength(p, text, ctx) && ops.some(o => o.op === 'clip_ranges')) { try { ops = fitCut(p, await qaCut(p, ops, text, maxOf(p, text, ctx), ctx), text, ctx); } catch (e) { console.warn('cut QA failed', e.message); } }
     if (!whole) ops = toLength(p, asItIs(p, soundCut(p, ops, text, ctx), text, ctx), text, ctx);
     // a video that is drawn from scratch stays that: nothing ready-made goes on it
     const kept = look ? keepDrawing(p, ops, text, look) : { ops, other: true }, stays = !!look && !kept.other; ops = kept.ops;
