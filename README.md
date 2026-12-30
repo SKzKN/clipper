@@ -48,6 +48,7 @@ No build step and no dependencies. Projects and media are saved in IndexedDB.
 ## Export
 
 - Render: real-time MP4 (H.264/AAC) or WebM via MediaRecorder.
+- When the browser stops the recorder before the end (its graphics process restarts, the encoder fails), the export starts again, twice at most, and then ends with an error: a cut-off file is never handed over. Its line in the log says `stops` (the seconds it got to) and `why`.
 - Timelines: DaVinci Resolve (FCPXML 1.10), Premiere Pro (FCP7 XML), CMX3600 EDL, OpenTimelineIO, plus a WAV music stem. Media is referenced by file name, so relink after import. AI scenes and captions come across as text titles.
 
 ## Code map

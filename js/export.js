@@ -3,7 +3,7 @@ import { themeFonts } from './captions.js';
 import { drawnReady } from './drawn.js';
 import { canvasSize, clipsOn, end, timelineDuration, mediaOf, mediaStore, roleTrack } from './store.js';
 import { slug, download, tc, bus } from './util.js';
-import { note, doing } from './journal.js';
+import { note, doing, crumb, clean } from './journal.js';
 import { renderMusicWav } from './music.js';
 import { Placed, STILL } from './sound.js';
 import { keepAwake, onWoke } from './awake.js';
@@ -256,9 +256,11 @@ async function appleLabel(blob) {
   return hit ? new Blob([b, blob.slice(n)], { type: blob.type }) : blob;
 }
 // Records the video while it plays, so a phone that sleeps in the middle leaves a hole in it, and so does a sound card that stops for a
-// moment (a call, headphones gone): then it is recorded again from the start (onAgain, with true when it was the sound).
+// moment (a call, headphones gone): then it is recorded again from the start (onAgain, with 'sleep' or 'sound').
+// The browser can also end the recording by itself, when its graphics process starts anew or the encoder fails. What there is by then is
+// only the beginning of the video, so it is never handed over: once more from the start ('stopped'), and after RETRIES times it is an error.
 // The clock starts a moment before the video (LEAD): by the time it begins, the sound card, the first player and the recorder are all under way.
-const LEAD = 0.35, JOIN = 0.1;
+const LEAD = 0.35, JOIN = 0.1, RETRIES = 2;
 export function renderVideo(engine, { scale = 1, bitrate = 12e6, onProgress, onAgain } = {}) {
   let cancel;
   const done = new Promise((resolve, reject) => {
@@ -266,20 +268,26 @@ export function renderVideo(engine, { scale = 1, bitrate = 12e6, onProgress, onA
     engine.pause(); engine.rate = 1; engine.resize(scale); engine.ensureAudio(); engine.unlock(); engine.loop = false; engine.live.rest();
     const sound = engine.placed = new Placed(engine.ac, id => mediaStore.get(id), id => engine.trackGain(id));
     sound.look(p.clips.filter(c => c.type === 'audio'), id => mediaOf(p, id)?.duration || Infinity);
-    const stream = engine.canvas.captureStream(fps);
-    engine.recordDest.stream.getAudioTracks().forEach(t => stream.addTrack(t));
+    let stream; const capture = () => { stream?.getVideoTracks().forEach(t => t.stop()); stream = engine.canvas.captureStream(fps); engine.recordDest.stream.getAudioTracks().forEach(t => stream.addTrack(t)); };
+    capture();
     const mimeType = pickMime();
-    let rec, chunks, joined, cancelled = false, run = 0; const release = keepAwake(), over = doing('export'), since = Date.now();
-    const told = (how, size, level) => { over(); note('export', { how, secs: Math.round(engine.duration()), took: Math.round((Date.now() - since) / 1000), ...(size ? { mb: +(size / 1e6).toFixed(1) } : {}), type: mimeType, scale, ...(run > 1 ? { starts: run } : {}) }, level, { p: p.id }); };
+    let rec, chunks, joined, whole = false, closed = false, run = 0, fails = 0, why; const stops = [], release = keepAwake(), over = doing('export'), since = Date.now();
+    const told = (how, size, level = stops.length ? 'warn' : 'info') => { over(); note('export', { how, secs: Math.round(engine.duration()), took: Math.round((Date.now() - since) / 1000), ...(size ? { mb: +(size / 1e6).toFixed(1) } : {}), type: mimeType, scale, ...(run > 1 ? { starts: run } : {}), ...(stops.length ? { stops, why } : {}) }, level, { p: p.id }); };
     const off = engine.onTime(t => {
-      if (engine.playing && cuts < 3 && (ran ? sound.still > STILL : sound.runs())) { cuts++; ran = true; return again(true); } // it stopped, or has only now begun
+      if (engine.playing && cuts < 3 && (ran ? sound.still > STILL : sound.runs())) { cuts++; ran = true; return again('sound'); } // it stopped, or has only now begun
       if (engine.playing) join(engine.t); onProgress?.(t / Math.max(0.01, engine.duration()));
     });
-    const finish = ok => { off(); offWoke(); release(); engine.onEnded = engine.placed = null; engine.resize(prevScale); engine.refresh(); if (!ok) reject(new Error('cancelled')); };
-    const stopped = async () => { const size = chunks.reduce((n, b) => n + b.size, 0); told(size ? 'done' : 'empty', size, size ? 'info' : 'error'); finish(true); resolve({ blob: await appleLabel(new Blob(chunks, { type: mimeType.split(';')[0] })), ext: mimeType.includes('mp4') ? 'mp4' : 'webm' }); bus.emit('exported', p); };
-    const drop = () => { engine.onEnded = null; engine.pause(); rec.onstop = rec.ondataavailable = null; try { rec.stop(); } catch {} };
-    cancel = () => { if (cancelled) return; cancelled = true; told('cancelled'); drop(); finish(false); };
-    const again = sound => { drop(); onAgain?.(sound); start(); }, offWoke = onWoke(() => again(false));
+    const finish = error => { closed = true; off(); offWoke(); release(); engine.onEnded = engine.placed = null; engine.resize(prevScale); engine.refresh(); if (error) reject(new Error(error)); };
+    const stopped = async () => { const size = chunks.reduce((n, b) => n + b.size, 0); if (!whole || !size) return lost(whole ? 'the file is empty' : 'stopped by the browser'); told('done', size); finish(); resolve({ blob: await appleLabel(new Blob(chunks, { type: mimeType.split(';')[0] })), ext: mimeType.includes('mp4') ? 'mp4' : 'webm' }); bus.emit('exported', p); };
+    const drop = () => { engine.onEnded = null; engine.pause(); if (!rec) return; rec.onstop = rec.onerror = rec.ondataavailable = null; try { rec.stop(); } catch {} };
+    cancel = () => { if (closed) return; told('cancelled'); drop(); finish('cancelled'); };
+    const again = reason => { drop(); if (reason === 'stopped') capture(); onAgain?.(reason); start(); }, offWoke = onWoke(() => { fails = 0; again('sleep'); }); // a sleep can stop the recorder too: that is no reason to give up
+    // The recorder is gone before the video was over. e: what the browser says about it
+    const lost = e => {
+      why = clean(e.name ? `${e.name} ${e.message}` : e); stops.push(+Math.max(0, engine.t).toFixed(1)); crumb(`export stopped at ${stops.at(-1)} s: ${why}`);
+      if (fails++ < RETRIES) return again('stopped');
+      drop(); told('failed', 0, 'error'); finish('The browser stopped the export before the end. Reload the page and try again.');
+    };
     // start only once the opening shot is decoded and parked on its frame, so the file never opens on black
     let t0 = 0, late = 0, cuts = 0, ran = false, faces = false, drawn = 0; themeFonts(p.settings.captions?.style).then(() => { faces = true; }); // and with the subtitle's own fonts
     const ready = () => faces && drawnReady(engine.p.clips, 0) && engine.p.clips.every(c => {
@@ -297,26 +305,26 @@ export function renderVideo(engine, { scale = 1, bitrate = 12e6, onProgress, onA
       q.asked = performance.now(); el.requestVideoFrameCallback((_, m) => { q.shows = m.mediaTime; }); el.currentTime = at + 0.002 * (q.tries % 2); return false;
     };
     const begin = me => {
-      if (cancelled || me !== run) return;
+      if (closed || me !== run) return;
       const waited = performance.now() - t0, read = sound.ready(), runs = sound.runs(), there = ready(); if (!runs) engine.ensureAudio();
       engine.draw(); drawn = there ? drawn + 1 : 0; // in Safari a player that has just been moved can still give its last picture: the recorder would open on it
       if (waited < 400 || (drawn < 3 && waited < 6000) || (!read && waited < 20000) || (!runs && (ran || waited < 6000))) return setTimeout(begin, 50, me); // a sound card that has run will run again
       ran ||= runs;
       if (p.clips.every(c => c.type !== 'audio' || c.disabled || sound.has(c))) for (const [id] of engine.players('AUDIO')) engine.close(id); // not needed now, and a phone has little memory
-      engine.onEnded = () => setTimeout(() => rec.state !== 'inactive' && rec.stop(), 150);
-      if (rec.state === 'inactive') { rec.start(250); rec.pause(); }
+      engine.onEnded = () => { if (rec.state === 'inactive') return lost('stopped by the browser'); whole = true; setTimeout(() => rec.state !== 'inactive' && rec.stop(), 150); };
+      if (rec.state === 'inactive') { try { rec.start(250); rec.pause(); } catch (e) { return lost(e); } }
       engine.play(LEAD);
     };
     // The recorder comes in just before the video begins. If the page was held up at that very moment, the beginning would be missing: then once more.
     const join = t => {
       if (joined || t < -JOIN) return;
       if (t > -0.02 && late++ < 5) { engine.onEnded = null; engine.pause(); engine.seek(0); t0 = performance.now(); drawn = 0; proof.clear(); return begin(++run); }
-      joined = true; rec.resume();
+      joined = true; if (rec.state === 'paused') rec.resume(); // or it is gone, and lost() is on its way
     };
     function start() {
-      const parts = chunks = []; joined = false;
-      rec = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: bitrate, audioBitsPerSecond: 192000 });
-      rec.ondataavailable = e => e.data.size && parts.push(e.data); rec.onstop = stopped;
+      const parts = chunks = []; joined = whole = false;
+      try { rec = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: bitrate, audioBitsPerSecond: 192000 }); } catch (e) { return lost(e); }
+      rec.ondataavailable = e => e.data.size && parts.push(e.data); rec.onstop = stopped; rec.onerror = e => lost(e.error || 'recorder error');
       engine.ensureAudio(); engine.seek(0); t0 = performance.now(); drawn = 0; proof.clear(); begin(++run);
     }
     start();

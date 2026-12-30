@@ -207,6 +207,7 @@ export function notYet(p = S.project) {
   const s = clipsLoading(p); toast(s.failed ? 'Your clip hasn’t loaded. Check your internet connection and press “Try again”.' : `Your clip is still loading (${s.percent}%).`, s.failed ? 'error' : undefined); return true;
 }
 
+const AGAIN = { sound: 'The sound was cut off for a moment, so the export started again.', sleep: 'The screen went dark, so the export started again.', stopped: 'The browser stopped the export, so it started again.' };
 export function renderDialog({ scale = 1, bitrate = 12e6, name } = {}) {
   const p = S.project;
   if (notYet(p)) return;
@@ -220,11 +221,14 @@ export function renderDialog({ scale = 1, bitrate = 12e6, name } = {}) {
   `, {
     width: 420,
     onMount(m) {
-      job = renderVideo(engine, { scale, bitrate, onProgress: f => { m.querySelector('#bar').style.width = (f * 100).toFixed(1) + '%'; m.querySelector('#pct').textContent = Math.round(f * 100) + '%'; }, onAgain: sound => toast(sound ? 'The sound was cut off for a moment, so the export started again.' : 'The screen went dark, so the export started again.', 'info', 6000) });
+      job = renderVideo(engine, { scale, bitrate, onProgress: f => { m.querySelector('#bar').style.width = (f * 100).toFixed(1) + '%'; m.querySelector('#pct').textContent = Math.round(f * 100) + '%'; }, onAgain: why => toast(AGAIN[why], 'info', 6000) });
       m.querySelector('#cancel').onclick = () => { job.cancel(); close(); };
       // a click beside the dialog closes it: stop the render too, or it keeps playing and downloads out of sight
       m.parentNode.addEventListener('mousedown', e => { if (e.target === m.parentNode) job.cancel(); });
-      job.done.then(({ blob, ext }) => { download(`${name || slug(p.name)}.${ext}`, blob); toast('Render complete — downloaded'); close(); }).catch(() => {});
+      job.done.then(({ blob, ext }) => { download(`${name || slug(p.name)}.${ext}`, blob); toast('Render complete — downloaded'); close(); }).catch(e => {
+        if (e.message === 'cancelled') return;
+        m.querySelector('p').textContent = e.message; m.querySelector('.progress').remove(); m.querySelector('#pct').remove(); m.querySelector('#cancel').textContent = 'Close'; // it stays until it is read
+      });
     },
   });
   return job;
