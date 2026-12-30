@@ -2171,7 +2171,38 @@ function toLength(p, ops, text, ctx) {
     for (let x = 0; x < mid.length; x++) for (let y = x, cut = rs; y < Math.min(mid.length, x + 8); y++) { cut = minus(cut, mid[y].id, mid[y].a, mid[y].b); const n = long(cut); if (n < want * 0.86) break; const off = Math.abs(n - want) + (y - x) * 0.05; if (!best || off < best.off) best = { off, cut }; }
     if (!best || best.off >= long(rs) - want - 0.3) break; rs = best.cut;
   }
+  rs = cleanEdges(p, rs, of, list => long(list) <= want * 1.05, text, ctx);
   return ops.map((o, k) => (k === i ? { ...o, ranges: rs } : o));
+}
+// No piece opens on the last word or two of a sentence or stops on the first ones of the next, or on "but". The sentence it opens
+// in comes back whole when the video has it and there is room (fits).
+const JOINS = /^(?:and|but|or|so|because|ja|ning|aga|kuid|või|sest|et)$/i;
+function cleanEdges(p, rs, of, fits, text, ctx) {
+  let out = rs; const mid = w => (w.start + w.end) / 2, inside = (list, id, w) => list.some(r => r.id === id && r.start <= mid(w) && r.end > mid(w));
+  for (let r of rs) {
+    if (!spoken(of(r.id))) continue; const { words } = sentencesOf(of(r.id)), list = saidIn(of(r.id)), has = i => inside(out, r.id, words[i]), put = (...now) => { out = out.flatMap(x => (x === r ? now : [x])); r = now.at(-1); };
+    const i = words.findIndex(w => mid(w) >= r.start), s = list.find(x => i > x.from && i < x.to); if (i < 0 || mid(words[i]) >= r.end) continue;
+    if (s && !has(i - 1)) {
+      let j = i; while (j < s.to && has(j)) j++;
+      if (j === s.to && j - i <= 2) {
+        const back = i - s.from <= 10 ? asItIs(p, [{ op: 'clip_ranges', ranges: [{ ...r, start: Math.max(0, words[s.from].start - 0.05) }] }], text, ctx)[0].ranges : [];
+        if (back.length && words.slice(s.from, i).every(w => inside(back, r.id, w)) && fits(out.flatMap(x => (x === r ? back : [x])))) put(...back);
+        else if (words[j]?.start < r.end - 0.3) put({ ...r, start: Math.max(r.start, words[j].start - 0.05) }); else { put(); continue; }
+      }
+    }
+    const k = words.findLastIndex(w => mid(w) < r.end), t = list.find(x => k >= x.from && k < x.to - 1); if (!t || has(k + 1)) continue;
+    let a = k, e = k; while (a > t.from && has(a - 1)) a--; if (a === t.from && k - a < 2) e = a - 1; else while (e > a && JOINS.test(words[e].w.replace(/[^\p{L}]+/gu, ''))) e--;
+    if (e < k) { if (e >= 0 && words[e].end > r.start + 0.3) put({ ...r, end: Math.min(r.end, words[e].end + 0.08) }); else put(); }
+  }
+  return out.length ? out : rs;
+}
+// The editor wrote its reply for the cut it chose. When a good part of that cut went out afterwards, the reply would name things
+// that are not in the video: then it says what is there now.
+function saysTheCut(p, ops, chosen, reply) {
+  const now = ops.find(o => o.op === 'clip_ranges')?.ranges, on = (list, id, t) => list.some(r => r.id === id && +r.start <= t && +r.end > t), of = mediaIn(p); if (!chosen || !now) return reply;
+  const had = scenes(p).map(c => ({ id: c.mediaId, start: c.in || 0, end: (c.in || 0) + c.duration * (c.speed || 1) })), went = [...new Set(chosen.map(r => r.id))].filter(id => spoken(of(id))).reduce((n, id) => n + sentencesOf(of(id)).words.filter(w => { const t = (w.start + w.end) / 2; return on(chosen, id, t) && on(had, id, t) && !on(now, id, t); }).length, 0); if (went < 8) return reply;
+  const q = withOps(p, ops), ws = heardWords(q).map(x => x.w), bare = x => x.join(' ').replace(/[.,;:!?…]+$/, ''); if (ws.length < 14) return reply;
+  return `The video is now about ${Math.round(wholeLength(q))} seconds long. It opens with “${bare(ws.slice(0, 7))} …” and ends with “… ${bare(ws.slice(-7))}”.`;
 }
 // "increased the force …" gets its "So we've" back: a piece that lost the first words of its sentence (not just a "so" or "and")
 const FILLER = /^(?:so|and|but|well|now|okay|ok|um|uh|er|yeah|yes|no|like|then|also|ja|aga|no|nii|noh|siis|ehk|et|ee|okei|nüüd|jah|või)$/i;
@@ -2452,6 +2483,7 @@ Reply with: "reply" — one or two friendly sentences to the user describing wha
     const tpl = !ctx.own?.kit && !p.brand?.style && cfg.template && (STYLES[cfg.template] || libraryKit(cfg.template)) ? cfg.template : null;
     if (tpl && ops.some(o => o.op === 'clip_ranges' || o.op === 'generate' || o.op === 'use_style' || o.op === 'design_style' || o.op === 'set_style'))
       ops = [{ op: 'use_style', id: tpl }, ...ops.filter(o => !['use_style', 'design_style', 'set_style'].includes(o.op))];
+    const chosen = ops.find(o => o.op === 'clip_ranges')?.ranges;
     if (!whole) { const kept = keepTakes(p, ops, text, ctx); if (kept.whole) stepNote('edit', 'a clip under 2 minutes stays whole'); ops = kept.ops; whole = kept.whole; if (kept.held) warn = KEPT_WHOLE; }
     // quality control on the cut, before anything is built on it; and never longer than a short, unless they asked
     if (!whole) ops = fitCut(p, ops, text, ctx);
@@ -2511,7 +2543,7 @@ Reply with: "reply" — one or two friendly sentences to the user describing wha
         if (q) { ops = q.ops; if (q.reply) reply = q.reply; }
       } catch (e) { console.warn('quality check failed', e.message); }
     }
-    if (ops.some(o => CUTS.includes(o.op)) && scenes(p).length && !ctx.short) reply = trueLength(reply, wantedSeconds(text), wholeLength(withOps(p, ops)));
+    if (ops.some(o => CUTS.includes(o.op)) && scenes(p).length && !ctx.short) reply = trueLength(whole || told ? reply : saysTheCut(p, ops, chosen, reply), wantedSeconds(text), wholeLength(withOps(p, ops)));
     return { reply, ops, charged: (r.credits?.charged || 0) + extra + spentQA(), ...(warn ? { warning: warn } : {}) };
   }
   bus.emit('ai', { step: 'edit', state: 'start' });
