@@ -41,7 +41,8 @@ No build step and no dependencies. Projects and media are saved in IndexedDB.
 
 ## AI
 
-- Built-in engine (offline, rule-based): understands common editing requests and writes template scripts.
+- Built-in engine (offline, rule-based): understands common editing requests and writes template scripts. It does not step in when the AI fails on a video with footage: then nothing is changed and the chat says so.
+- A small sticker that the AI adds or changes is looked at once by the model that sees footage (about 1 to 2 credits): when it lies on somebody's head, the designer moves it once.
 - Claude: add an Anthropic API key under ⚙ Settings. Uses `@anthropic-ai/sdk` in the browser with structured JSON output, and defaults to `claude-opus-5-5`.
 
 ## Export

@@ -1569,6 +1569,7 @@ async function shotsOf(p, times, w, h) {
     const q = await (films[c.mediaId] ||= openPictures({ url, file: () => mediaStore.get(c.mediaId) })).at((c.in || 0) + (t - c.start) * (c.speed || 1)); if (!q) { shot.blank = true; continue; }
     const z = Math.max(w / q.w, h / q.h), vw = q.w * z, vh = q.h * z, Z = closerAt(p, c, w, h); cx.save();
     if (Z) { cx.translate(Z.x * w, Z.y * h); cx.scale(Z.by, Z.by); cx.translate(-Z.x * w, -Z.y * h); } // as it will be seen, a step closer at every other cut
+    const f = transformAt(c, t - c.start); cx.translate(w / 2 + (f.x || 0) * w, h / 2 + (f.y || 0) * h); cx.rotate((f.rotation || 0) * Math.PI / 180); cx.scale(f.scale || 1, f.scale || 1); cx.translate(-w / 2, -h / 2); // and moved or zoomed as the clip is: a wide recording shows the side where the person stands
     cx.drawImage(q.src, (w - vw) / 2, (h - vh) * 0.42, vw, vh); cx.restore();
   }
   for (const f of Object.values(films)) f.close();
@@ -1593,6 +1594,8 @@ const spokenLang = p => { const langs = [...new Set(p.media.filter(m => m.transc
 const DREW = 'zhorts.drew'; // in this browser: what was drawn lately, so the next video looks like nothing before
 const drewLately = () => { try { const d = JSON.parse(localStorage.getItem(DREW)) || {}; return d.job && d.job === RUN?.job ? { had: d.before } : d; } catch { return {}; } }; // not what this same work drew before it was cut off
 const drawSpent = () => spentOn('draw') + spentOn('draw_look');
+// The model that looks at footage, asked about a sheet of finished pictures. '' when it is switched off.
+const lookAt = async (system, url) => { const m = /^data:(image\/[\w+.-]+);base64,(.+)$/.exec(url || ''); if (!m || aiSettings.get().vision === false) return ''; const r = await routed('draw_look', { task: 'describe', system, messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'base64', media_type: m[1], data: m[2] } }] }] }, r => (r.text || '').slice(0, 160), r => !!(r.text || '').trim(), route('vision')); return r?.text || ''; };
 const askToDraw = async (system, content, good, step, models) => {
   const r = await routed(step, { system, messages: [{ role: 'user', content }], effort: 'medium', task: 'draw' }, x => (x.ops || []).map(o => o.op).join(', ') || 'nothing', good, models);
   return { reply: r?.reply || '', ops: r?.ops || [], model: r?.model, asked: r?.asked };
@@ -1615,7 +1618,7 @@ async function drawStory(p, ops, text, ctx, keep = null) {
   const r = await D.drawVideo({
     words, secs, w: size.w, h: size.h, designers, request: [ctx.short?.request, ctx.short ? `a short called “${ctx.short.title}”` : text].filter(Boolean).join(' / '), language: spokenLang(p),
     seen: p.media.map(m => m.vision?.text).filter(Boolean).join(' ').slice(0, 600), palette: [...new Set(p.media.flatMap(m => m.palette || []))].slice(0, 6), brand: p.brand || null, brandText: p.brand ? brandText(p.brand) : '', taste: tasteInShort(p, ctx.job?.time), liked: keep ? '' : tasteInFull(p, ctx.job?.time),
-    had: keep ? [] : lately.had || [], keep: keep && before ? { name: kitOf(p)?.name || '', code: before.code } : null, ask: askToDraw, shotsOf: (times, w, h) => shotsOf(q, times, w, h), sheetOf, note: stepNote,
+    had: keep ? [] : lately.had || [], keep: keep && before ? { name: kitOf(p)?.name || '', code: before.code } : null, ask: askToDraw, look: lookAt, shotsOf: (times, w, h) => shotsOf(q, times, w, h), sheetOf, note: stepNote,
   });
   if (p.brand && !keep) r.kit.brand = p.brand.id;
   if (!keep) try { localStorage.setItem(DREW, JSON.stringify({ had: [`${r.plan.name}: ${r.plan.about}`.slice(0, 160), ...(lately.had || [])].slice(0, 5), ...(RUN?.job ? { job: RUN.job, before: lately.had || [] } : {}) })); } catch {}
@@ -1658,6 +1661,8 @@ function plainIn(p, least = LEAST) {
 function newIn(q, [a, b], was) {
   let all = 0, had = 0; for (const c of mainShape(q)) { const x = Math.max(a, c.start), y = Math.min(b, c.start + c.duration); if (y <= x) continue; const s0 = c.a + (x - c.start) * c.speed, s1 = c.a + (y - c.start) * c.speed; all += s1 - s0; for (const w of was) if (w.mediaId === c.mediaId) had += Math.max(0, Math.min(s1, w.a + w.duration * w.speed) - Math.max(s0, w.a)); } return all ? 1 - Math.min(1, had / all) : 0;
 }
+// What is added to a drawing that is on screen comes with the words and stays to be read: at least 2.6 s where the drawing is that long
+const staysIn = (c, from, to) => { const z = end(c) - 0.05, a = Math.max(c.start, Math.min(from, z - 1)), b = Math.min(z, Math.max(to > from ? to : 0, a + 3)); return { from: +Math.max(c.start, Math.min(a, Math.max(a - 0.8, b - 2.6))).toFixed(2), to: +b.toFixed(2) }; };
 // Draws what has no drawing yet, in the look the video has: what was asked for (op draw_more), and the footage a longer cut added.
 // Also changes a drawing that is brought back in the same request. → { ops, charged, warn, say }: an op `drawings` when anything was made.
 async function drawnToo(p, ops, text, look) {
@@ -1667,7 +1672,7 @@ async function drawnToo(p, ops, text, look) {
   // a moment that was asked for gets its few seconds where there is room; where a drawing stands already, that one is changed
   const spot = o => { const a = +o.from, z = o.to != null && +o.to > a ? +o.to : a + (brief ? 3 : 5), room = plainIn(q, 1.5).map(([x, y]) => [Math.max(x, a - 0.8), Math.min(y, Math.max(z, a + 2.6) + 0.8), x, y]).filter(([s, e]) => e - s >= 1.5).sort((u, v) => Math.abs(u[0] - a) - Math.abs(v[0] - a))[0]; if (!room) return null; const s = Math.max(room[2], a - 1.1, Math.min(Math.max(room[0], a - 0.15), room[3] - 2.6)); return room[3] - s < 1.5 ? [Math.max(room[2], room[3] - 1.5), room[3]] : [s, Math.min(room[3], Math.max(z, s + 2.6))]; }; const at = [];
   const few = asks.filter(o => o.from != null && isFinite(+o.from) && (brief || !plainIn(q).some(([x, y]) => (+o.to > +o.from ? +o.to : +o.from + 5) > x && +o.from < y))), spots = few.map(o => [o, spot(o)]);
-  for (const [o, s] of spots) if (!s) { if (q.clips.some(c => isDrawn(c) && !c.atEnd && c.start < +o.from + 1 && end(c) > +o.from - 0.5)) wishes.push({ op: 'redraw', ask: `Add this to the picture that is there, and keep what it shows: ${o.ask || text}`, from: +o.from, to: +o.from + 0.5 }); asks.splice(asks.indexOf(o), 1); } const swapped = few.length > 0 && !asks.length;
+  for (const [o, s] of spots) if (!s) { const on = q.clips.filter(c => isDrawn(c) && !c.atEnd && c.start < +o.from + 1 && end(c) > +o.from - 0.5).sort((x, y) => Math.abs((x.start + end(x)) / 2 - o.from) - Math.abs((y.start + end(y)) / 2 - o.from))[0]; if (on) wishes.push({ op: 'redraw', ask: `Add this to the picture that is there, and keep what it shows. The new thing comes in at the first of the seconds given here and stays on screen until the last one, so that it can be read: ${o.ask || text}`, ...staysIn(on, +o.from, +o.to) }); asks.splice(asks.indexOf(o), 1); } const swapped = few.length > 0 && !asks.length;
   if (wishes.length) { const d = await redraw(q, wishes, text), it = d.ops.find(o => o.op === 'redrawn'); if (it) { applyOps(q, [it], {}); changed = true; say = d.say; at.push(...it.items.map(x => q.clips.find(c => c.id === x.id)?.start).filter(x => x != null)); } else warn.push(d.poor ? poorNote(d.poor) : FAILED); }
   const plain = plainIn(q), long = plain.reduce((n, [a, b]) => n + b - a, 0), gone = ops.some(o => o.op === 'remove_graphics'); let want = [];
   for (const o of asks) { const a = +o.from, b = +o.to; if (o.from == null || !isFinite(a)) { want = plain; break; } const own = spots.find(x => x[0] === o)?.[1]; if (own) { want.push(own); continue; } const z = o.to != null && b > a ? b : a + 5; for (const [x, y] of plain) if (z > x && a < y) { let s = Math.max(x, a - 0.5), e = Math.min(y, Math.max(z + 0.5, s + LEAST + 1)); s = Math.max(x, Math.min(s, e - LEAST - 1)); if (s - x < LEAST / 2) s = x; if (y - e < LEAST / 2) e = y; want.push([s, e]); } }
@@ -1687,7 +1692,7 @@ async function drawnToo(p, ops, text, look) {
       const r = await D.drawVideo({
         words: all, secs, w: size.w, h: size.h, designers, request: [text, ...asked.filter(a => a !== text)].join(' / '), language: spokenLang(p), seen: p.media.map(m => m.vision?.text).filter(Boolean).join(' ').slice(0, 600), palette: [], brand: p.brand || null, brandText: p.brand ? brandText(p.brand) : '',
         on: { parts, code: model ? model.graphic.draw.code : look.code, ...(model ? { sticker: true } : {}), name: kit?.name || '', about: kit?.mood || '', world: kit?.direction || '', kit, face: look.face, shown: q.clips.filter(isDrawn).map(c => String(c.graphic.draw.idea || '').slice(0, 160)).filter((x, i, l) => x && l.indexOf(x) === i).slice(0, 8) },
-        ask: askToDraw, shotsOf: (times, w, h) => shotsOf(q, times, w, h), sheetOf, note: stepNote,
+        ask: askToDraw, look: lookAt, shotsOf: (times, w, h) => shotsOf(q, times, w, h), sheetOf, note: stepNote,
       });
       const tt = roleTrack(q, 'titles'); for (const it of r.items) { const draw = normalizeDraw(it.draw); if (draw) { q.clips.push(makeClip('graphic', tt.id, it.at, it.duration, { name: String(it.about).slice(0, 40), graphic: { kind: 'infographic', layout: 'full', draw }, volume: 0 })); added += it.duration; at.push(it.at); } }
       if (r.items.some(x => x.draw.by !== designers[0].id)) under ||= 'failed'; if (r.missing) warn.push(r.missing === 1 ? 'One part of the drawing did not work out, so your footage is shown plain there.' : 'Some parts of the drawing did not work out, so your footage is shown plain there.');
@@ -1712,7 +1717,7 @@ async function redraw(p, ops, text) {
   const same = c => all.filter(x => x.graphic.draw.code === c.graphic.draw.code), wishes = wishesOf(p, asked, text);
   const { designers, needs } = await whoDraws(), able = designers.map(d => d.id), need = needs(wishes.size, true), have = await purse();
   if (!able.length || !wishes.size) return { ops: rest, failed: true }; if (have != null && have < need) return { ops: rest, failed: true, poor: { need, have: Math.floor(have) } };
-  const D = await import('./designer.js'), before = drawSpent(), theme = kitTheme(kitOf(p) || normalizeKit(BARE)), done = await Promise.all([...wishes].map(([c, w]) => D.changeDrawing([c], [...new Set([...w, `In the client's own words: ${text}`])].join('\n'), { ask: askToDraw, theme, language: spokenLang(p), shotsOf: (times, a, b) => shotsOf(p, times, a, b), sheetOf, models: able }).catch(e => { console.warn('changing a drawing failed', e.message); return { changed: [], say: '' }; })));
+  const D = await import('./designer.js'), before = drawSpent(), theme = kitTheme(kitOf(p) || normalizeKit(BARE)), done = await Promise.all([...wishes].map(([c, w]) => D.changeDrawing([c], [...new Set([...w, `In the client's own words: ${text}`])].join('\n'), { ask: askToDraw, look: lookAt, theme, language: spokenLang(p), shotsOf: (times, a, b) => shotsOf(p, times, a, b), sheetOf, models: able }).catch(e => { console.warn('changing a drawing failed', e.message); return { changed: [], say: '' }; })));
   const items = done.flatMap(d => d.changed).flatMap(([id, draw]) => same(all.find(c => c.id === id)).map(c => {
     const { soft, ...own } = c.graphic.draw, now = (draw.soft || 0) | cutSoft(p, c); return { id: c.id, draw: { ...own, code: draw.code, strip: draw.strip, texts: draw.texts, ...(now ? { soft: now } : {}) } };
   }));
@@ -2152,14 +2157,14 @@ function asItIs(p, ops, text, ctx) {
 // ---- "A 30 second version" is that long from the first picture to the end of the end card. Whole sentences leave the middle for it.
 const saidIn = m => {
   const { words, list } = sentencesOf(m), out = []; // without full stops a pause before a capital letter is one
-  for (const s of list) { let from = s.from; for (let i = s.from + 1; i <= s.to; i++) if (i === s.to || s.end - s.start > 9 && words[i].start - words[i - 1].end > 0.35 && /^["“„]?\p{Lu}/u.test(words[i].w) && !/^I(?:['’]|$)/.test(words[i].w)) { out.push({ start: words[from].start, end: words[i - 1].end }); from = i; } }
+  for (const s of list) { let from = s.from; for (let i = s.from + 1; i <= s.to; i++) if (i === s.to || s.end - s.start > 9 && words[i].start - words[i - 1].end > 0.35 && /^["“„]?\p{Lu}/u.test(words[i].w) && !/^I(?:['’]|$)/.test(words[i].w)) { out.push({ start: words[from].start, end: words[i - 1].end, from, to: i }); from = i; } }
   return out;
 };
 const minus = (rs, id, a, b) => rs.flatMap(r => (r.id !== id || r.end <= a || r.start >= b ? [r] : [{ ...r, end: a }, { ...r, start: b }].filter(x => x.end - x.start > 0.4)));
 const cardOf = p => p.clips.filter(c => c.atEnd && isPicture(c)).reduce((n, c) => Math.max(n, c.duration), 0);
 function toLength(p, ops, text, ctx) {
   const want = wantedSeconds(text), i = ops.findIndex(o => o.op === 'clip_ranges'), of = mediaIn(p); if (!want || i < 0 || ctx.short || ctx.own || !scenes(p).length || !asksCut(text)) return ops;
-  const tight = ops[i].tighten !== false, card = cardOf(withOps(p, ops.filter(o => ['remove_graphics', 'bring_back'].includes(o.op)))), long = rs => lasts(rs, of, tight) + card; let rs = ops[i].ranges.map(r => ({ ...r, start: +r.start, end: +r.end }));
+  const tight = ops[i].tighten !== false, card = cardOf(withOps(p, ops.filter(o => ['remove_graphics', 'bring_back'].includes(o.op)))), long = rs => lasts(rs, of, tight) + card; let rs = withLeadIn(ops[i].ranges.map(r => ({ ...r, start: +r.start, end: +r.end })), of);
   for (let turn = 0; turn < 3 && long(rs) > want * 1.05; turn++) {
     const all = []; for (const id of new Set(rs.map(r => r.id))) if (spoken(of(id))) { const list = saidIn(of(id)); list.forEach((s, k) => { const till = list[k + 1]?.start ?? s.end, on = rs.findIndex(r => r.id === id && Math.min(r.end, s.end) - Math.max(r.start, s.start) > Math.min(0.4, (s.end - s.start) * 0.4)); if (on >= 0) all.push({ id, a: s.start, b: till, on, part: rs[on].part }); }); }
     all.sort((x, y) => x.on - y.on || x.a - y.a); const mid = all.slice(1, -1).filter(s => s.part !== 'hook' && s.part !== 'closing'); let best = null;
@@ -2167,6 +2172,15 @@ function toLength(p, ops, text, ctx) {
     if (!best || best.off >= long(rs) - want - 0.3) break; rs = best.cut;
   }
   return ops.map((o, k) => (k === i ? { ...o, ranges: rs } : o));
+}
+// "increased the force …" gets its "So we've" back: a piece that lost the first words of its sentence (not just a "so" or "and")
+const FILLER = /^(?:so|and|but|well|now|okay|ok|um|uh|er|yeah|yes|no|like|then|also|ja|aga|no|nii|noh|siis|ehk|et|ee|okei|nüüd|jah|või)$/i;
+function withLeadIn(rs, of) {
+  return rs.map(r => {
+    if (!spoken(of(r.id))) return r; const { words } = sentencesOf(of(r.id)), s = saidIn(of(r.id)).find(x => x.start < r.start - 0.05 && x.end > r.start + 0.3); if (!s) return r;
+    const lost = words.slice(s.from, s.to).filter(w => (w.start + w.end) / 2 < r.start); if (!lost.length || lost.length > 3 || lost.at(-1).end - s.start > 1.6 || r.start - lost.at(-1).end > 1.2 || lost.every(w => FILLER.test(w.w.replace(/[^\p{L}]+/gu, '')))) return r;
+    return rs.some(x => x !== r && x.id === r.id && x.start < r.start && x.end > s.start + 0.1) ? r : { ...r, start: Math.max(0, s.start - 0.05) };
+  });
 }
 // how long the video is with its end card
 const wholeLength = p => mainEnd(p) + cardOf(p);
@@ -2368,7 +2382,7 @@ async function planEdit(p, text, ctx) {
   const ownNote = ctx.own?.story ? '\n\nThe look, the pictures, the drawings and the title of this video are made in a later step from the cut you choose, so leave them out: never use graphics, add_title, use_style, design_style, set_style, adjust_style, frame or zoom. Your job is what is seen of the footage (clip_ranges: a clip under 2 minutes whole; of longer ones a hook, a point and a closing, as in B), captions and what else they ask for. Keep a moment where the footage itself shows something. In your reply say nothing about the look. One exception: when they ask for one or two plain things only (subtitles, a cut, music, zooms, another format, a colour grade) and for nothing that would be designed or drawn, do just that and add the op plain {}: then nothing is drawn. A request for a video, a short or an edit is never plain.' : ctx.own?.kit ? `\n\nA style was just designed for this video from what is said in it, and it is already on (current_style): “${ctx.own.name}”. ${ctx.own.idea} It has its own page layouts, so write for it: short headlines that fit big type, a kicker only when it says something. It replaces J: never use use_style, design_style, set_style, adjust_style or frame. The client is told about the style separately, so leave it out of your reply.` : '';
   const look = !ctx.own && !ctx.short ? drawnLook(p) : null, drawnNow = p.clips.some(isDrawn);
   const drawnNote = look ? `\n\nThe pictures of this video are drawn from scratch by a designer ${drawnNow ? '(graphics with "drawn": true). They stay on the video whatever the cut: they follow it by themselves, and footage that a longer cut adds gets its drawing in the same look. So for a change to the cut only the cut is needed' : `, but they are not on it now: version ${look.n} has them. When the client wants the pictures of before, the first ones, or the same ones again, use bring_back with the version they mean`}. Choose the smallest operation that does what they ask; the first ones are done at once and cost nothing: other words → change_words · another colour → recolor · one picture away → remove_graphics with its at · another moment, or longer on screen → move_graphic · one picture as it was in an earlier version → bring_back with version and at. Only for what these cannot do (another size, place, shape or idea in a picture) use redraw {"ask": "what to change, in one or two plain sentences", "from": seconds, "to": seconds}: a designer draws it anew, which costs credits, so give the from and to of that one picture; leave them out only when they want every picture drawn anew. For a new picture at a moment ("add a sticker when he says …") use draw_more {"ask": "what they want there", "heard": "the words that are said there"}, or without heard for everything that is still plain. The subtitles are not part of the pictures: their size and place → captions, their colour and font → adjust_style {"caption": …}; never redraw for them. Never use graphics, add_title, headlines, design_style or use_style here, unless they ask for a saved style by its name; remove_graphics without at only when they want no pictures at all. A photo or clip of theirs goes in with cutaways. In your reply tell only what your operations do; never describe the pictures.` : '';
-  const userMsg = `Current project:\n${projectSummary(p, ctx)}\n\nRequest: ${text}${shortNote}${takeNote(p, text, ctx)}${ownNote}${drawnNote}${tasteForEditor(p, ctx.job?.time)}${ctx.markup ? '\n\n' + MARKUP_NOTE : ''}${ctx.comments?.length ? '\n\n' + COMMENTS_NOTE : ''}${WORDS}`;
+  const userMsg = `Current project:\n${projectSummary(p, ctx)}${merged.length ? '\n\nThis is how the video is right now. A change the chat speaks of that is not in it was undone by the client since, so never answer that it is there already: when they ask for it again, make it again.' : ''}\n\nRequest: ${text}${shortNote}${takeNote(p, text, ctx)}${ownNote}${drawnNote}${tasteForEditor(p, ctx.job?.time)}${ctx.markup ? '\n\n' + MARKUP_NOTE : ''}${ctx.comments?.length ? '\n\n' + COMMENTS_NOTE : ''}${WORDS}`;
   if (merged.length && merged[merged.length - 1].role === 'user') merged[merged.length - 1].content += '\n\n' + userMsg; else merged.push({ role: 'user', content: userMsg });
   if (ctx.markup?.img) {
     const last = merged[merged.length - 1];
@@ -2549,6 +2563,7 @@ export async function plan(p, text, ctx) {
       done(null, e.message);
       console.warn(e);
       if (e.gaveUp && ctx.job) throw e; // no connection: it is taken up again later, not made by something else
+      if (e.code !== 'no_credits' && (scenes(p).length || p.media.some(m => m.type === 'video'))) return { reply: NO_ANSWER, ops: [], engine: 'claude', engineName: aiName() }; // the simple editor would only guess at a video it can't see
       const r = local(); r.ops = keepBrand(p, r.ops); r.engine = 'local';
       if (own?.kit && !own.story) wear(r, own);
       r.warning = e.code === 'no_credits' ? `${e.message} Used the built-in engine instead.` : `${aiName()} request failed (${e.message}) — used the built-in engine instead.`;
@@ -2560,5 +2575,6 @@ export async function plan(p, text, ctx) {
   return r;
 }
 
+const NO_ANSWER = 'The AI didn’t answer this time, so I left your video as it is. Please try again in a moment.';
 export const HELP_SHORT = `I couldn't turn that into an edit. Try other words, like “make it faster” or “add captions”, or connect Claude in Settings for open-ended requests.`;
 export const HELP = `I couldn't map that to an edit yet. Try things like: “make a 20s short about sleep”, “scene 2 headline "Drink water"”, “faster”, “cinematic style”, “16:9”, “add captions”, “upbeat music”, “teal and orange grade”, “whip transitions”, “remove scene 3”, “add a title "Day 1"” — or connect Claude in Settings for open-ended requests.`;
