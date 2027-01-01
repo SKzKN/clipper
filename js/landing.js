@@ -41,7 +41,6 @@ export const TEMPLATES = [
   { title: 'How to sleep better', prompt: 'How to sleep better in 4 steps, 25 seconds', style: 'lib_clinic', aspect: '4:5', by: 'health' },
 ];
 
-const SUGGEST = ['Explainer about black holes', 'Launch teaser for my app', 'Recap video from my clips', 'Top 3 tips for public speaking', 'Recipe short: 10-minute ramen'];
 const importBtn = () => `<label class="zb text" tabindex="0" title="Import project">${IMPORT_IC}<span>Import project</span><input type="file" class="imp" accept=".json" hidden></label>`;
 
 // ---------------------------------------------------------------- templates: every picture is drawn by the real engine
@@ -78,7 +77,7 @@ const playTpls = root => playCards([...root.querySelectorAll('[data-tpl]')], car
 
 // ---------------------------------------------------------------- the prompt box
 // There is no list of styles in it: every video gets a style of its own (js/ai.js). A ready-made one comes from the Styles page or a template.
-// Visitors get a calm box: clips, shape and the button, with the brand look behind one more.
+// Visitors get a calm box: clips, shape and the button, with the brand look behind one more. Signed in, the AI model is in it too, as in the editor's chat.
 const boxHTML = signedIn => `<div class="z-box" id="pb">
       <div class="attach-list" id="atts"></div>
       <textarea id="prompt" rows="2" aria-label="Describe the video you want" placeholder="Ask Zhorts to create a short about…"></textarea>
@@ -86,6 +85,7 @@ const boxHTML = signedIn => `<div class="z-box" id="pb">
         <button class="z-tool z-add" type="button" title="Attach clips, photos or audio" data-attach>${IC.plus}<span>Add clips</span></button>
         ${aspectHTML(Object.keys(ASPECTS))}
         ${signedIn ? '' : `<button class="z-tool z-looks" type="button" title="Brand look" aria-label="Brand look" aria-expanded="false" aria-controls="z-more" data-looks>${IC.sliders}</button>`}
+        ${signedIn && claudeMode() === 'server' ? `<button class="zsel model-btn" type="button" id="model" title="Model" aria-haspopup="menu"><b></b>${IC.chev}</button>` : ''}
         <button class="zb primary z-make" type="button" id="go">${signedIn ? '<span>Make it</span>' : '<span class="w">Make my Short</span><span class="n">Make it</span>'}${IC.right}</button>
       </div>
       ${signedIn ? '' : `<div class="z-more" id="z-more" hidden>${brandPillHTML()}</div>`}
@@ -112,7 +112,7 @@ function bindBox(root, { open }) {
   const addFiles = list => { for (const f of list) if (/^(video|image|audio)\//.test(f.type)) files.push(f); renderAtts(); };
   $('[data-attach]', root).onclick = () => $('#file', root).click();
   $('#file', root).onchange = e => { addFiles(e.target.files); e.target.value = ''; };
-  const modelBtn = $('#model', root), renderModel = () => { if (modelBtn) modelBtn.firstElementChild.textContent = aiName(); };
+  const modelBtn = $('#model', root), renderModel = () => { if (modelBtn) modelBtn.firstElementChild.innerHTML = aiName().replace(/^Zhorts /, '<i>$&</i>'); };
   if (modelBtn) modelBtn.onclick = () => modelMenu(modelBtn, () => ta.focus());
   renderModel(); const offs = [bus.on('model', renderModel), onCredits(renderModel)];
   const pick = t => {
@@ -152,7 +152,6 @@ function bindBox(root, { open }) {
     open(p.id);
   }
   go.onclick = () => create();
-  root.querySelectorAll('[data-sug]').forEach(b => (b.onclick = () => { ta.value = tr(b.dataset.sug); upd(); ta.focus(); }));
   bindAspect(root); bindPicks(root);
   // a style chosen in the gallery
   const wear = kit => { look = kit; ta.placeholder = kit ? `What should your ${kit.name} video be about? Or attach your clips with +` : 'Ask Zhorts to create a short about…'; renderAtts(); };
@@ -182,10 +181,7 @@ function mountStart(root, { open }) {
       <section class="z-start z-on">${zArt()}
         <h1 class="z-mega">${esc(firstName() ? `What should we make, ${firstName()}?` : 'What should we make?')}</h1>
         ${boxHTML(true)}
-        <div class="z-under">
-          <div class="z-try" role="group" aria-label="Ideas to start from">${SUGGEST.slice(0, 2).map(s => `<button type="button" data-sug="${esc(s)}">${esc(s)}</button>`).join('')}</div>
-          <div class="z-own">${brandPillHTML()}${claudeMode() === 'server' ? `<button class="zsel model-btn" type="button" id="model" aria-label="Model"><span></span>${IC.chev}</button>` : ''}</div>
-        </div>
+        <div class="z-own">${brandPillHTML()}</div>
       </section>
       <section class="z-row" id="projects"></section>
       <section class="z-row" id="templates">
