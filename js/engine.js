@@ -1,6 +1,6 @@
 // Canvas compositor + playback engine. Draws any frame of the timeline, plays media/music in sync.
 import { STYLES, canvasSize, clipsOn, end, timelineDuration, mediaURL, mediaOf, roleTrack, renewMedia, clipLoad, clipsComing, mediaStore } from './store.js';
-import { clamp, lerp, easeInOut, easeOut, bus, PHONE } from './util.js';
+import { clamp, lerp, easeInOut, easeOut, bus, PHONE, SAFARI } from './util.js';
 import { MusicPlayer, musicLevel } from './music.js';
 import { Live, LIVE } from './sound.js';
 import { cover, drawGraphic, drawBlockCaption, drawGlowCaption, capLine, themeFor, fontsReady, drawProgress, paperGrid, hexOf, contrast } from './graphics.js';
@@ -12,7 +12,8 @@ import { isDrawn, warm, drawnReady, framesAt, drawnAt } from './drawn.js';
 
 // Between the picture a player says it is at, the one it reports as shown, and the one that ends up in the video lie some milliseconds, in
 // Safari others than elsewhere: how late (in seconds) it says and reports to be when the picture is right. Measured with a clip that shows its own frame numbers.
-const SAFARI = /AppleWebKit/.test(navigator.userAgent) && !/Chrome|Chromium|Android/.test(navigator.userAgent), SAYS = SAFARI ? -0.035 : -0.008, SHOWS = SAFARI ? -0.006 : 0.024;
+const SAYS = SAFARI ? -0.035 : -0.008, SHOWS = SAFARI ? -0.006 : 0.024;
+const SOON = PHONE ? 4 : 9; // seconds before a cut its player is asked to be there: a slow computer needs some of them to find the picture
 const DRAG = SAFARI ? 0.15 : 0; // how late the players of the sound are taken to be until it is known
 
 const KF_PROPS = ['x', 'y', 'scale', 'rotation', 'opacity'];
@@ -88,11 +89,11 @@ export function gradeFor(look, col) {
   if (!isZero(W.gamma)) { const v = wheelRGB(W.gamma); ov.push({ m: 'soft-light', c: rgb(128 + v[0] * 160, 128 + v[1] * 160, 128 + v[2] * 160), a: 1 }); }
   if (!isZero(W.gain)) { const v = wheelRGB(W.gain); ov.push({ m: 'overlay', c: rgb(128 + v[0] * 127, 128 + v[1] * 127, 128 + v[2] * 127), a: 0.7 }); }
   if (!isZero(W.offset)) { const v = wheelRGB(W.offset); exp += W.offset.m * 0.3; ov.push({ m: 'soft-light', c: rgb(128 + v[0] * 127, 128 + v[1] * 127, 128 + v[2] * 127), a: 0.8 }); }
-  let filter = `brightness(${(1 + exp).toFixed(3)}) contrast(${con.toFixed(3)}) saturate(${sat.toFixed(3)})`;
+  let filter = [['brightness', 1 + exp], ['contrast', con], ['saturate', sat]].filter(([, v]) => v.toFixed(3) !== '1.000').map(([k, v]) => `${k}(${v.toFixed(3)})`).join(' '); // what changes nothing is left out: without a graphics card it takes a long time all the same
   if (hue) filter += ` hue-rotate(${hue}deg)`;
   if (gray) filter += ` grayscale(${gray})`;
   if (sepia) filter += ` sepia(${sepia})`;
-  return { filter, ov };
+  return { filter: filter.trim() || 'none', ov };
 }
 
 let grainCanvas;
@@ -410,6 +411,8 @@ export class Engine {
     this.lead = {}; this.drag = DRAG; // seconds, see pace()
     // who places the sound on the sound card's clock: an export (placed), playing in the app (live), and which of the two is at work (sound)
     this.placed = this.sound = null; this.live = this.liveSound();
+    this.film = null; // an export picture by picture (js/frames.js): it hands over the pictures of the clips, and no player is used
+    this._held = {}; this.missed = 0; // the last picture shown of each track · how often one was not there in time
   }
   liveSound() { return new Live(id => mediaStore.get(id), id => this.trackGain(id)); }
   onTime(fn) { this.timeFns.add(fn); return () => this.timeFns.delete(fn); }
@@ -418,7 +421,7 @@ export class Engine {
   emitState() { this.stateFns.forEach(f => f(this.playing)); }
 
   setProject(p) {
-    if (this.p !== p) { this.pause(); for (const id in this.els) this.close(id); this.t = 0; this.lead = {}; this.drag = DRAG; this.live.rest(); this.live = this.liveSound(); }
+    if (this.p !== p) { this.pause(); for (const id in this.els) this.close(id); this._held = {}; this.t = 0; this.lead = {}; this.drag = DRAG; this.live.rest(); this.live = this.liveSound(); }
     this.p = p; this.resize(); this.refresh();
   }
   resize(scale = this.scale) {
@@ -439,9 +442,9 @@ export class Engine {
   }
   // Reads the sound that comes next while nothing plays, so that it is there at the tap on play
   prepare() {
-    clearTimeout(this._prepare); if (!LIVE || this.placed || this.playing) return;
+    clearTimeout(this._prepare); if (!LIVE || this.placed || this.playing || this.film) return;
     this._prepare = setTimeout(async () => {
-      const live = this.live; if (!this.p || this.playing || this.placed) return;
+      const live = this.live; if (!this.p || this.playing || this.placed || this.film) return;
       await this.look();
       if (this.live !== live || this.playing || this.placed) return;
       this.sync(); for (const [id] of this.players('AUDIO')) if (!this.want.has(id)) this.close(id); // not needed any more
@@ -501,7 +504,7 @@ export class Engine {
     const tag = c.type === 'audio' ? 'AUDIO' : 'VIDEO', all = this.players(tag); let rec = null;
     if (all.length >= this.most()) {
       const idle = all.filter(([id]) => !this.want.has(id)), old = idle.find(([, r]) => r.mediaId === c.mediaId) || idle[0];
-      if (old) { delete this.els[old[0]]; rec = old[1]; rec.el.pause(); rec.early = null; } else if (!must) return null;
+      if (old) { delete this.els[old[0]]; rec = old[1]; rec.el.pause(); rec.early = null; if (rec.mediaId !== c.mediaId) this.keep(rec.el); } else if (!must) return null;
     }
     rec ||= this.newPlayer(tag);
     if (rec.mediaId !== c.mediaId) { rec.mediaId = c.mediaId; rec.el.src = url; }
@@ -518,9 +521,22 @@ export class Engine {
   }
   close(id) {
     const rec = this.els[id]; delete this.els[id]; if (!rec) return;
-    rec.mediaId = null; rec.g?.disconnect(); rec.el.pause(); rec.el.removeAttribute('src'); rec.el.load(); // gives its memory back at once
+    this.keep(rec.el); rec.mediaId = null; rec.g?.disconnect(); rec.el.pause(); rec.el.removeAttribute('src'); rec.el.load(); // gives its memory back at once
     for (const k in this._held) if (this._held[k] === rec.el) delete this._held[k];
   }
+  // A player that is moved has no picture for a moment, on a slow computer for a second and more. When its last one is what a track
+  // shows, a copy stays there until the next has come.
+  keep(el) {
+    for (const k in this._held) {
+      if (this._held[k] !== el || el.readyState < 2 || !el.videoWidth || this.film) continue;
+      const s = Math.min(1, Math.max(this.canvas.width, this.canvas.height) / Math.max(el.videoWidth, el.videoHeight)), c = (this._kept ||= {})[k] ||= document.createElement('canvas');
+      c.width = c.videoWidth = Math.round(el.videoWidth * s); c.height = c.videoHeight = Math.round(el.videoHeight * s); c.readyState = 4;
+      try { c.getContext('2d', { alpha: false }).drawImage(el, 0, 0, c.width, c.height); this._held[k] = c; } catch { /* then it shows its still */ }
+    }
+  }
+  move(rec, to) { this.keep(rec.el); try { rec.el.currentTime = to; } catch {} }
+  // what stands for the picture of a clip at this moment: a player, or what the export has decoded → or null while there is none
+  picture(c) { const el = this.film ? this.film.of(c) : this.els[c.id]?.el; return el && el.readyState >= 2 ? el : null; }
   // A phone lets a player start by itself only after a tap has started it once. So all that will be needed are started with
   // the tap on play (and stopped again at once), or the later cuts would have no sound.
   unlock() {
@@ -551,13 +567,13 @@ export class Engine {
     return Math.max(0, !this.playing && d > 0 && this.t >= d - 1e-6 ? d - 1 / (this.p.settings.fps || 30) : this.t);
   }
   sync() {
-    if (!this.p) return;
+    if (!this.p || this.film) return;
     const t = this.playing && this.t < 0 ? this.t : this.viewT(), later = [], now = [], early = new Set(), rate = this.rate || 1, own = this.playing ? this.sound : this.placed || this.live, lead = own ? this.lead[this.way()] : Math.max(0, this.lead.live - this.drag);
     for (const c of this.p.clips) {
       if (c.disabled || own?.has(c)) continue;
       if (this.playing && isDrawn(c) && c.start > t && c.start - t < 1.6) warm(c.graphic.draw, c.in || 0, 1); // the pictures of the next part, before it begins
       if (c.type !== 'video' && c.type !== 'audio' && !(c.type === 'graphic' && c.mediaId && mediaOf(this.p, c.mediaId)?.type === 'video')) continue;
-      if (t >= c.start && t < end(c)) now.push(c); else if (c.start > t && c.start - t < 4) later.push(c);
+      if (t >= c.start && t < end(c)) now.push(c); else if (c.start > t && c.start - t < SOON) later.push(c);
     }
     // a transition still shows the end of the shot before
     const fades = now.filter(c => c.type === 'video' && c.transition?.type && c.transition.type !== 'cut' && t - c.start < c.transition.duration).map(c => this.p.clips.find(x => x.type === 'video' && x.trackId === c.trackId && Math.abs(end(x) - c.start) < 0.05)).filter(Boolean);
@@ -569,14 +585,14 @@ export class Engine {
       el.playbackRate = fast * (this.playing ? this.pace(rec, c, t, target, fast) : 1);
       if (this.playing) {
         if (el.paused) {
-          if (Math.abs(el.currentTime - target) > 0.05) { rec.early = null; try { el.currentTime = target; } catch {} } // a cued clip is already on its frame: seeking again would blank it
+          if (Math.abs(el.currentTime - target) > 0.05) { rec.early = null; this.move(rec, target); } // a cued clip is already on its frame: seeking again would blank it
           else if (c.start > 0.01 && t - c.start < 0.1 && el.readyState >= 3 && !el.seeking) this.watch(rec, c.start - t);
           el.play().catch(() => {}); rec.moved = performance.now();
         }
         else this.fetch(rec, target, fast);
       } else {
         if (!el.paused) el.pause();
-        if (Math.abs(el.currentTime - target) > 0.02) { try { el.currentTime = target; } catch {} }
+        if (Math.abs(el.currentTime - target) > 0.02) this.move(rec, target);
       }
     }
     // cue up the clips that start in the next few seconds: load them and park them on their first frame, so a cut shows the
@@ -593,7 +609,7 @@ export class Engine {
           early.add(c.id); continue;
         }
         rec.early = null; if (!el.paused) el.pause();
-        if (el.readyState >= 1 && !el.seeking && Math.abs(el.currentTime - c.in) > 0.03) { try { el.currentTime = c.in; } catch {} }
+        if (el.readyState >= 1 && !el.seeking && Math.abs(el.currentTime - c.in) > 0.03) this.move(rec, c.in);
       }
     }
     for (const tag of ['VIDEO', 'AUDIO']) {
@@ -609,7 +625,7 @@ export class Engine {
       if (el.seeking || now - (rec.moved || 0) < 700 || (el.tagName === 'VIDEO' && rec.off)) return; // or it is catching up already, see pace()
       rec.cost = clamp((rec.cost || 0) + off, 0, 1);
     }
-    el.currentTime = target + (this.placed ? 0 : (rec.cost || 0) * fast); rec.moved = now;
+    this.move(rec, target + (this.placed ? 0 : (rec.cost || 0) * fast)); rec.moved = now;
   }
   // A picture player shows its first new frame only a moment after it is told to play, so at every cut the picture would run behind the
   // sound. It is therefore told that much earlier (this.lead), and as the players of the sound are late too (this.drag), only by so much
@@ -656,7 +672,7 @@ export class Engine {
   // ---------- transport ----------
   // before: how many seconds before the edit the clock starts (for an export, so that its players are on the move when it begins)
   play(before = 0) {
-    if (!this.p || this.playing) return;
+    if (!this.p || this.playing || this.film) return;
     if (clipsComing(this.p).length) return bus.emit('notyet', {}); // its clip is still on the way
     if (this.t >= this.duration() - 0.01) this.t = 0;
     this.ensureAudio(); this.updateMix(); this.lead[this.way()] ??= this.most() === 2 ? 0.12 : 0.05; // a 4K clip on a phone takes longer
@@ -712,7 +728,7 @@ export class Engine {
   step(frames) { this.pause(); this.seek(Math.round(this.t * this.p.settings.fps + frames) / this.p.settings.fps); }
 
   // ---------- drawing ----------
-  draw() { if (this.p) this.renderFrame(this.ctx, this.canvas.width, this.canvas.height, this.viewT()); }
+  draw() { if (this.p && !this.film) this.renderFrame(this.ctx, this.canvas.width, this.canvas.height, this.viewT()); }
   layer(key, W, H) {
     const k = `${key}${W}x${H}`;
     let c = this.layers[k];
@@ -816,7 +832,7 @@ export class Engine {
   drawSlide(ctx, W, H, c, lt) {
     const m = mediaOf(this.p, c.mediaId); let src = null, sw = 0, sh = 0;
     if (c.type === 'image') { src = this.imgFor(c.mediaId); if (src) { sw = src.naturalWidth; sh = src.naturalHeight; } }
-    else { const rec = this.els[c.id]; if (rec && rec.el.readyState >= 2) { src = rec.el; sw = src.videoWidth; sh = src.videoHeight; } }
+    else { src = this.picture(c); if (src) { sw = src.videoWidth; sh = src.videoHeight; } }
     if (!src || !m) return;
     const u = Math.min(W, H) / 1080, ar = sw / sh, w = Math.min(W * (ar > 1 ? 0.88 : 0.7), H * 0.5 * ar), h = w / ar, b = 10 * u;
     const q = clamp(lt / c.duration, 0, 1) * 2 - 1, x = W / 2 + (0.1 * q + 0.9 * q ** 5) * (W / 2 + w / 2 + 40 * u), y = H * (ar > 1.2 ? 0.2 : 0.4); // a wide picture passes above the speaker's eyes
@@ -836,7 +852,7 @@ export class Engine {
         let img = this.imgs[c.mediaId];
         if (!img) { img = this.imgs[c.mediaId] = new Image(); img.onload = () => this.draw(); img.src = mediaURL[c.mediaId]; }
         if (img.complete && img.naturalWidth) media = img;
-      } else if (m?.type === 'video') { const rec = this.els[c.id]; if (rec && rec.el.readyState >= 2) media = rec.el; }
+      } else if (m?.type === 'video') media = this.picture(c);
     }
     const st = STYLES[p.settings.style];
     if (this._board && modeOf(c)) return drawBoardGraphic(ctx, W, H, g, lt, c.duration, this._board.T, this._board, { media, hit: (x, y, w, h) => hit('title', c, x, y, w, h, String(g.headline || g.quote || g.stat || g.name || '').replace(/\*/g, '')) });
@@ -906,11 +922,11 @@ export class Engine {
         if (!img) { img = this.imgs[c.mediaId] = new Image(); img.onload = () => this.draw(); img.src = mediaURL[c.mediaId]; }
         if (img.complete) put(img, img.naturalWidth, img.naturalHeight);
       } else {
-        const rec = this.els[c.id];
-        if (rec && rec.el.readyState >= 2) { put(rec.el, rec.el.videoWidth, rec.el.videoHeight); (this._held ||= {})[c.trackId] = rec.el; }
+        const el = this.picture(c);
+        if (el) { put(el, el.videoWidth, el.videoHeight); if (!this.film) this._held[c.trackId] = el; }
         else {
           // not decoded yet: hold the last frame shown on this track rather than flashing black
-          const held = this._held?.[c.trackId];
+          const held = this._held[c.trackId]; this.missed++;
           if (held && held.readyState >= 2) put(held, held.videoWidth, held.videoHeight);
           else if (this.poster(media)?.naturalWidth) { const im = this.poster(media); put(im, im.naturalWidth, im.naturalHeight); } // the clip's own still until it has loaded
           else if (B) put(null);

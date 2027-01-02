@@ -109,3 +109,5 @@ export const LOGO_SVG = (size = 26) => `<img class="zlogo" src="assets/zhorts-ma
 export const WORDMARK = `<span class="wordmark">Zhorts</span>`;
 // A phone or tablet: little memory, and players that wait for a tap. (An iPad says it is a Mac.)
 export const PHONE = /iPhone|iPod|Android/.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform));
+// Safari's engine: Safari itself, and every browser on an iPhone
+export const SAFARI = /AppleWebKit/.test(navigator.userAgent) && !/Chrome|Chromium|Android/.test(navigator.userAgent);

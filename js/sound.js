@@ -70,8 +70,8 @@ export async function soundIndex(blob) {
     }
     if (!i) continue;
     const mh = get(trak, 'mdia', 'mdhd'), long = u[mh.a] === 1, scale = d.getUint32(mh.a + (long ? 20 : 12)), all = (long ? Number(d.getBigUint64(mh.a + 24)) : d.getUint32(mh.a + 16)) / scale;
-    const el = get(trak, 'edts', 'elst'), start = el && u[el.a] === 0 && d.getUint32(el.a + 4) === 1 ? d.getInt32(el.a + 12) : 0, skip = start > 0 ? start / scale : 0;
-    return { blob, n: i, at, size, type, rate, ch, skip, length: all - skip, scale, d, tt, el, mv: top.find(b => b.type === 'mvhd') };
+    const el = get(trak, 'edts', 'elst'), start = el && u[el.a] === 0 && d.getUint32(el.a + 4) === 1 ? d.getInt32(el.a + 12) : 0, skip = start > 0 ? start / scale : 0, mv = top.find(b => b.type === 'mvhd');
+    return { blob, n: i, at, size, type, rate, ch, skip, length: all - skip, scale, d, tt, edits: editsOf(d, el, d.getUint32(mv.a + (u[mv.a] === 1 ? 20 : 12)), scale) };
   }
   return null;
 }
@@ -89,31 +89,44 @@ async function frames({ blob, at, size, type, rate, ch }, a, b) {
   }
   return data;
 }
-// The second of the clip at which each frame begins, and the last one ends → or null when the file joins its sound in a way not known here
-const HZ = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
-function findStarts({ n, d, tt, el, mv, scale }) {
-  const v1 = b => d.getUint8(b.a) === 1; let shift = 0;
-  if (el) {
-    const rows = Array.from({ length: d.getUint32(el.a + 4) }, (_, i) => v1(el) ? [Number(d.getBigUint64(el.a + 8 + i * 20)), Number(d.getBigInt64(el.a + 16 + i * 20))] : [d.getUint32(el.a + 8 + i * 12), d.getInt32(el.a + 12 + i * 12)]);
-    if (rows[0]?.[1] === -1) shift += rows.shift()[0] / d.getUint32(mv.a + (v1(mv) ? 20 : 12)); // the sound begins later than the picture
-    if (rows.length > 1) return null;
-    if (rows[0]) shift -= rows[0][1] / scale;
+// A file can say that only a part of a track is played, or several one after the other (a clip that was cut and joined without making it anew).
+// el: that list · v1: how it is written · movie, scale: ticks per second of the file and of the track → [{ from, at, long }], in seconds: from second
+// `from` of the clip on, `long` seconds are played that begin at second `at` of the track
+export function editsOf(d, el, movie, scale) {
+  const v1 = el && d.getUint8(el.a) === 1, out = []; let from = 0;
+  for (let i = 0, n = el ? d.getUint32(el.a + 4) : 0; i < n; i++) {
+    const [long, at] = v1 ? [Number(d.getBigUint64(el.a + 8 + i * 20)), Number(d.getBigInt64(el.a + 16 + i * 20))] : [d.getUint32(el.a + 8 + i * 12), d.getInt32(el.a + 12 + i * 12)];
+    if (at >= 0) out.push({ from, at: at / scale, long: long / movie }); from += long / movie; // at < 0: nothing for so long, because the other track begins earlier
   }
+  if (!out.length) out.push({ from, at: 0, long: Infinity }); else if (out.length === 1) out[0].long = Infinity; // the end is known from the clip
+  return out;
+}
+// The second of the track at which each frame begins, and the last one ends → or null when the index is broken
+const HZ = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
+function findStarts({ n, d, tt, scale }) {
   const out = new Float64Array(n + 1); let i = 0, t = 0;
-  for (let k = 0; k < d.getUint32(tt.a + 4) && i < n; k++) for (let j = d.getUint32(tt.a + 8 + k * 8); j && i < n; j--) { out[i++] = t / scale + shift; t += d.getUint32(tt.a + 12 + k * 8); }
-  out[n] = t / scale + shift; return i < n ? null : out;
+  for (let k = 0; k < d.getUint32(tt.a + 4) && i < n; k++) for (let j = d.getUint32(tt.a + 8 + k * 8); j && i < n; j--) { out[i++] = t / scale; t += d.getUint32(tt.a + 12 + k * 8); }
+  out[n] = t / scale; return i < n ? null : out;
 }
 const startsOf = x => x.starts ??= (x.tt && findStarts(x)) || false;
 // A part of a clip's sound, opened by itself → { buffer, at }, at: the second of the clip at which the buffer begins; or null when the
 // sound in it does not run evenly (a hole, or a recorder whose clock went a little wrong): then smaller parts have to do
 export async function openPart(x, from, to, ctx) {
-  const t = startsOf(x); if (!t) return null;
+  const parts = []; for (const e of x.edits) if (x.edits.length === 1 || (e.from < to && e.from + e.long > from)) { const p = await openRun(x, e, Math.max(from, x.edits.length === 1 ? from : e.from), Math.min(to, e.from + e.long), ctx); if (!p) return null; parts.push([e, p]); }
+  if (x.edits.length === 1 || !parts.length) return parts[0]?.[1] || null;
+  const { sampleRate: sr, numberOfChannels: ch } = parts[0][1].buffer, n = Math.ceil((to - from) * sr), out = new AudioBuffer({ length: n, numberOfChannels: ch, sampleRate: sr }); // joined: each where it belongs
+  for (const [e, p] of parts) { const a = Math.max(0, Math.round((Math.max(from, e.from, p.at) - from) * sr)), skip = Math.max(0, Math.round((from - p.at) * sr) + a), m = Math.min(n, Math.round((e.from + e.long - from) * sr)) - a; for (let c = 0; c < ch && m > 0; c++) out.copyToChannel(p.buffer.getChannelData(Math.min(c, p.buffer.numberOfChannels - 1)).subarray(skip, skip + m), c, a); }
+  return { buffer: out, at: from };
+}
+// … within one run of the track; from, to: seconds of the clip
+async function openRun(x, e, from, to, ctx) {
+  const t = startsOf(x), shift = e.from - e.at; if (!t) return null; from -= shift; to -= shift;
   let a = 0, b = x.n; for (let z = x.n; a < z;) { const m = (a + z + 1) >> 1; if (t[m] <= from) a = m; else z = m - 1; }
   for (let z = a; z < b;) { const m = (z + b) >> 1; if (t[m] >= to) b = m; else z = m + 1; }
   a = Math.max(0, a - 3); b = Math.min(x.n, b + 2); // a frame needs the ones before it to sound right
   const secs = (b - a) * 1024 / HZ[x.rate]; if (to - from > 0.3 && Math.abs(t[b] - t[a] - secs) > 0.02) return null;
   const buffer = await ctx.decodeAudioData((await frames(x, a, b)).buffer);
-  return { buffer, at: t[a] + Math.max(0, secs - buffer.duration) }; // what a browser leaves out, it leaves out at the beginning
+  return { buffer, at: shift + t[a] + Math.max(0, secs - buffer.duration) }; // what a browser leaves out, it leaves out at the beginning
 }
 // → { data: Uint8Array, skip, length } (seconds), or null
 export async function soundOnly(blob) {
@@ -145,7 +158,7 @@ export class Placed {
   async way(id, secs) {
     try {
       const blob = await this.file(id), x = blob && await soundIndex(blob), dec = () => this.ac || QUIET(); if (!blob) return;
-      if (x && startsOf(x)) { x.d = x.tt = x.el = x.mv = null; return (a, b) => openPart(x, a, b, dec()).catch(async () => { x.blob = await this.file(id); return openPart(x, a, b, dec()); }); } // after a sleep a phone may ask to have the file handed over anew
+      if (x && startsOf(x)) { x.d = x.tt = null; return (a, b) => openPart(x, a, b, dec()).catch(async () => { x.blob = await this.file(id); return openPart(x, a, b, dec()); }); } // after a sleep a phone may ask to have the file handed over anew
       if (secs(id) <= this.whole() && blob.size < this.whole() * 5e5) { const buffer = await openSound(blob, dec); return async () => ({ buffer, at: 0 }); }
     } catch (e) { console.warn('this sound stays with its player', e?.message); }
     return null;
@@ -210,6 +223,50 @@ export class Placed {
     const q = a - this.zero; this.now = Math.abs(q - t) > 0.12 ? q : t + (q - t) * 0.1;
     this.read(); return this.now;
   }
+}
+
+// ---------------------------------------------------------------- the sound of an export that is not played
+// The same parts, put together without a sound card and faster than they sound (js/frames.js). A clip that runs faster or slower keeps
+// its voice, as it does in a player.
+export const HEAR = 48000;
+export class Mixed extends Placed {
+  constructor(file) { super(null, file, id => this.outs[id]); this.outs = {}; this.until = 0; }
+  has(c) { return c.type === 'audio' && this.open.has(c.mediaId) && !this.bad.has(c.id); }
+  near(b) { return b.start < this.until && b.start + b.duration > this.now; }
+  past(b) { return b.start + b.duration < this.now; }
+  take(clips) {
+    const plain = clips.filter(c => (c.speed || 1) === 1); super.take(plain);
+    for (const c of clips) if (!c.disabled && !plain.includes(c) && this.has(c)) { // in pieces that are each opened and stretched by themselves
+      const open = this.open.get(c.mediaId), v = c.speed, key = 'x' + c.id; this.open.set(key, async (a, b) => { // a, b: as if the clip ran at its usual speed from c.in on
+        const from = c.in + (a - c.in) * v, p = await open(Math.max(0, from - 0.1), c.in + (b - c.in) * v + 0.1); if (!p) return null;
+        const skip = Math.round((from - p.at) * p.buffer.sampleRate); return { buffer: stretch(p.buffer, Math.max(0, skip), v, b - a), at: a + Math.max(0, -skip) / p.buffer.sampleRate / v };
+      });
+      for (let a = 0; a < c.duration; a += LONG) this.bits.push({ id: key + ' ' + a, key, c: { ...c, mediaId: key }, loud: c.volume ?? 1, in: c.in + a, start: c.start + a, duration: Math.min(LONG, c.duration - a) });
+    }
+  }
+  // Seconds a to b of the edit. pre: it begins that much earlier, and what that gives is thrown away. wires(ac, at, from, to) → the way out of each
+  // track, { id: AudioNode }; at(t) → when second t of the edit is there
+  async part(a, b, pre, wires) {
+    this.stop(); this.ac = null; this.now = a - pre; this.until = b; this.read(); while (this.queue) { await this.queue; this.read(); }
+    if (this.bad.size) throw Object.assign(new Error('a sound can’t be read by itself'), { never: true });
+    const ac = this.ac = new OfflineAudioContext(2, Math.round((b - a + pre) * HEAR), HEAR); this.outs = wires(ac, t => Math.max(0, t - a + pre), a - pre, b);
+    this.start(a - pre); const all = await ac.startRendering(); this.stop(); this.ac = null;
+    const from = Math.round(pre * HEAR), out = new AudioBuffer({ length: all.length - from, numberOfChannels: 2, sampleRate: HEAR }); for (let c = 0; c < 2; c++) out.copyToChannel(all.getChannelData(c).subarray(from), c); return out;
+  }
+  rest() { this.stop(); this.parts.clear(); this.bits = []; this.open.clear(); }
+}
+// Faster or slower without changing the voice: short pieces of the sound are laid over each other, each moved a little to where it goes on
+// best from the one before (WSOLA). from: the sample to begin with · v: how much faster · secs: how long the result is
+function stretch(buf, from, v, secs) {
+  const sr = buf.sampleRate, n = Math.ceil(secs * sr), H = Math.round(sr * 0.015), far = Math.round(sr * 0.01), C = Array.from({ length: buf.numberOfChannels }, (_, c) => buf.getChannelData(c)), len = buf.length, mono = C.length > 1 ? C[0].map((x, i) => x + C[1][i]) : C[0];
+  const out = new AudioBuffer({ length: n, numberOfChannels: C.length, sampleRate: sr }), O = C.map((_, c) => out.getChannelData(c)); let was = from; // was: what would have come next
+  for (let k = 0; k * H < n; k++) {
+    const goal = Math.round(from + k * H * v); let best = goal, most = -Infinity;
+    if (k) for (let d = -far; d <= far; d += 4) { let s = 0; const q = goal + d; if (q < 0) continue; for (let i = 0; i < H; i += 4) s += (mono[q + i] || 0) * (mono[was + i] || 0); if (s > most) { most = s; best = q; } }
+    for (let c = 0; c < C.length; c++) for (let i = 0, o = k * H; i < H && o < n; i++, o++) { const w = k ? i / H : 1; O[c][o] = (C[c][best + i] || 0) * w + (C[c][was + i] || 0) * (1 - w); }
+    was = best + H; if (was >= len) break;
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------- the sound while playing in the app

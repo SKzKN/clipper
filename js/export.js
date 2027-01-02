@@ -2,11 +2,12 @@
 import { themeFonts } from './captions.js';
 import { drawnReady } from './drawn.js';
 import { canvasSize, clipsOn, end, timelineDuration, mediaOf, mediaStore, roleTrack } from './store.js';
-import { slug, download, tc, bus } from './util.js';
+import { slug, download, tc, bus, PHONE, SAFARI } from './util.js';
 import { note, doing, crumb, clean } from './journal.js';
 import { renderMusicWav } from './music.js';
 import { Placed, STILL } from './sound.js';
 import { keepAwake, onWoke } from './awake.js';
+import { filmVideo } from './frames.js';
 
 const x = s => String(s ?? '').replace(/[<>&"']/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', '"': '&quot;', "'": '&apos;' }[c]));
 const plain = s => String(s || '').replace(/\*/g, '');
@@ -241,7 +242,44 @@ export function exportProjectFile(p) {
   download(`${slug(p.name)}.zhorts.json`, JSON.stringify(copy, null, 2), 'application/json');
 }
 
-// ------------------------------------------------------------------ realtime render via MediaRecorder
+// ------------------------------------------------------------------ render
+// The video is made picture by picture (js/frames.js), so the file is right on every computer however slow it is. Where that can't be
+// done (an old browser, a clip that can't be read that way), it is recorded while it plays.
+// onWay('film' | 'live'): how it is made, known before the first onProgress · onAgain(why): it starts from the beginning again
+// → { done: a promise of { blob, ext, late: seconds that show a wrong picture, because the computer was too slow }, cancel() }
+const MARK = 'zhorts.film', WEEK = 7 * 864e5; // on a phone: an export is being made. Still there at the next one: the page ran out of memory over it
+const mark = on => { if (!PHONE) return; try { if (on) localStorage.setItem(MARK, Date.now()); else localStorage.removeItem(MARK); } catch { /* no storage here */ } };
+const fell = () => { try { return PHONE && Date.now() - (+localStorage.getItem(MARK) || 0) < WEEK; } catch { return false; } };
+// An iPhone or iPad records: there every picture that is drawn stays in memory for seconds (1 GB and more of them), and the page would be reloaded
+export const canFilm = () => !(PHONE && SAFARI) && ['VideoEncoder', 'VideoDecoder', 'AudioEncoder', 'AudioDecoder', 'OfflineAudioContext'].every(k => window[k]);
+export const makes = () => (canFilm() || pickMime().includes('mp4') ? 'MP4' : 'WebM');
+export function renderVideo(engine, { onWay, onAgain, ...o } = {}) {
+  const not = !canFilm() ? PHONE && SAFARI ? 'an iPhone or iPad' : 'not in this browser' : fell() ? 'the page crashed over the last one' : '';
+  let job = null, off = false; engine.ensureAudio(); // within the click: later a phone would not let a recording have its sound
+  const live = why => { onWay?.('live'); job = recordVideo(engine, { ...o, onAgain, why }); return job.done; };
+  const done = not ? live(not) : film(engine, { ...o, onAgain, started: j => { job = j; if (off) j.cancel(); } }, onWay).catch(e => { if (off || !e.live) throw e; return live(e.live); });
+  return { done, cancel: () => { off = true; job?.cancel(); } };
+}
+async function film(engine, { scale = 1, bitrate = 12e6, onProgress, onAgain, started }, onWay) {
+  const p = engine.p, size = engine.scale, at = engine.t, since = Date.now(), release = keepAwake(), over = doing('export'), fails = []; let slept = 0, woke = false;
+  const offWoke = onWoke(() => { woke = true; }), gone = () => mark(false); addEventListener('pagehide', gone); mark(true);
+  const told = (how, more, level) => note('export', { how, way: 'film', secs: Math.round(engine.duration()), took: Math.round((Date.now() - since) / 1000), ...more, scale, ...(slept ? { slept } : {}), ...(fails.length ? { fails } : {}) }, level || (fails.length ? 'warn' : 'info'), { p: p.id });
+  const back = () => { mark(false); removeEventListener('pagehide', gone); offWoke(); release(); over(); if (engine.p === p) { engine.resize(size); engine.refresh(); engine.seek(at); } };
+  engine.pause(); engine.rate = 1; engine.loop = false; engine.live.rest(); engine.resize(scale); onWay?.('film');
+  for (;;) {
+    woke = false; const job = filmVideo(engine, { bitrate, soft: fails.length > 0, onProgress }); started(job);
+    try { const { blob } = await job.done; told('done', { mb: +(blob.size / 1e6).toFixed(1), type: blob.type }); back(); bus.emit('exported', p); return { blob, ext: 'mp4', late: 0 }; }
+    catch (e) {
+      if (e.message === 'cancelled') { told('cancelled'); back(); throw e; }
+      if (woke && slept++ < 5) { onAgain?.('sleep'); continue; } // a sleep can take the decoders away: that is no reason to give up
+      fails.push(clean(`${e.name}: ${e.message}`)); crumb(`export: ${fails.at(-1)}`);
+      if (!e.never && fails.length < 2) continue; // once more, without the graphics card
+      if (!e.never) told('not this way', {}, 'warn'); back(); throw Object.assign(e, { live: fails.join(' · ') });
+    }
+  }
+}
+
+// ------------------------------------------------------------------ … recorded while it plays (MediaRecorder)
 export function pickMime() {
   const c = ['video/mp4;codecs=avc3.640028,mp4a.40.2', 'video/mp4;codecs=avc3.42E01E,mp4a.40.2', 'video/mp4;codecs=avc1.640028,mp4a.40.2', 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', 'video/mp4', 'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
   return c.find(m => window.MediaRecorder && MediaRecorder.isTypeSupported(m)) || 'video/webm';
@@ -261,7 +299,7 @@ async function appleLabel(blob) {
 // only the beginning of the video, so it is never handed over: once more from the start ('stopped'), and after RETRIES times it is an error.
 // The clock starts a moment before the video (LEAD): by the time it begins, the sound card, the first player and the recorder are all under way.
 const LEAD = 0.35, JOIN = 0.1, RETRIES = 2;
-export function renderVideo(engine, { scale = 1, bitrate = 12e6, onProgress, onAgain } = {}) {
+function recordVideo(engine, { scale = 1, bitrate = 12e6, onProgress, onAgain, why: not } = {}) {
   let cancel;
   const done = new Promise((resolve, reject) => {
     const p = engine.p, prevScale = engine.scale, fps = p.settings.fps;
@@ -271,14 +309,15 @@ export function renderVideo(engine, { scale = 1, bitrate = 12e6, onProgress, onA
     let stream; const capture = () => { stream?.getVideoTracks().forEach(t => t.stop()); stream = engine.canvas.captureStream(fps); engine.recordDest.stream.getAudioTracks().forEach(t => stream.addTrack(t)); };
     capture();
     const mimeType = pickMime();
-    let rec, chunks, joined, whole = false, closed = false, run = 0, fails = 0, why; const stops = [], release = keepAwake(), over = doing('export'), since = Date.now();
-    const told = (how, size, level = stops.length ? 'warn' : 'info') => { over(); note('export', { how, secs: Math.round(engine.duration()), took: Math.round((Date.now() - since) / 1000), ...(size ? { mb: +(size / 1e6).toFixed(1) } : {}), type: mimeType, scale, ...(run > 1 ? { starts: run } : {}), ...(stops.length ? { stops, why } : {}) }, level, { p: p.id }); };
+    let rec, chunks, joined, whole = false, closed = false, run = 0, fails = 0, why, missed = 0, last = 0, wrong = 0; const stops = [], release = keepAwake(), over = doing('export'), since = Date.now();
+    const told = (how, size, level = stops.length || wrong > 1 ? 'warn' : 'info') => { over(); note('export', { how, way: 'live', not, secs: Math.round(engine.duration()), took: Math.round((Date.now() - since) / 1000), ...(size ? { mb: +(size / 1e6).toFixed(1) } : {}), type: mimeType, scale, ...(run > 1 ? { starts: run } : {}), ...(wrong > 0.2 ? { late: +wrong.toFixed(1) } : {}), ...(stops.length ? { stops, why } : {}) }, level, { p: p.id }); };
     const off = engine.onTime(t => {
       if (engine.playing && cuts < 3 && (ran ? sound.still > STILL : sound.runs())) { cuts++; ran = true; return again('sound'); } // it stopped, or has only now begun
-      if (engine.playing) join(engine.t); onProgress?.(t / Math.max(0.01, engine.duration()));
+      if (engine.playing) join(engine.t); if (joined && engine.missed !== missed) wrong += Math.max(0, t - last); missed = engine.missed; last = t; // a player was not there in time: a still or an older picture is in the file
+      onProgress?.(t / Math.max(0.01, engine.duration()));
     });
     const finish = error => { closed = true; off(); offWoke(); release(); engine.onEnded = engine.placed = null; engine.resize(prevScale); engine.refresh(); if (error) reject(new Error(error)); };
-    const stopped = async () => { const size = chunks.reduce((n, b) => n + b.size, 0); if (!whole || !size) return lost(whole ? 'the file is empty' : 'stopped by the browser'); told('done', size); finish(); resolve({ blob: await appleLabel(new Blob(chunks, { type: mimeType.split(';')[0] })), ext: mimeType.includes('mp4') ? 'mp4' : 'webm' }); bus.emit('exported', p); };
+    const stopped = async () => { const size = chunks.reduce((n, b) => n + b.size, 0); if (!whole || !size) return lost(whole ? 'the file is empty' : 'stopped by the browser'); told('done', size); finish(); resolve({ blob: await appleLabel(new Blob(chunks, { type: mimeType.split(';')[0] })), ext: mimeType.includes('mp4') ? 'mp4' : 'webm', late: wrong }); bus.emit('exported', p); };
     const drop = () => { engine.onEnded = null; engine.pause(); if (!rec) return; rec.onstop = rec.onerror = rec.ondataavailable = null; try { rec.stop(); } catch {} };
     cancel = () => { if (closed) return; told('cancelled'); drop(); finish('cancelled'); };
     const again = reason => { drop(); if (reason === 'stopped') capture(); onAgain?.(reason); start(); }, offWoke = onWoke(() => { fails = 0; again('sleep'); }); // a sleep can stop the recorder too: that is no reason to give up
@@ -322,7 +361,7 @@ export function renderVideo(engine, { scale = 1, bitrate = 12e6, onProgress, onA
       joined = true; if (rec.state === 'paused') rec.resume(); // or it is gone, and lost() is on its way
     };
     function start() {
-      const parts = chunks = []; joined = whole = false;
+      const parts = chunks = []; joined = whole = false; wrong = 0;
       try { rec = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: bitrate, audioBitsPerSecond: 192000 }); } catch (e) { return lost(e); }
       rec.ondataavailable = e => e.data.size && parts.push(e.data); rec.onstop = stopped; rec.onerror = e => lost(e.error || 'recorder error');
       engine.ensureAudio(); engine.seek(0); t0 = performance.now(); drawn = 0; proof.clear(); begin(++run);
