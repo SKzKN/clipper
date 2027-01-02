@@ -112,7 +112,6 @@ const site = {
   'Design tips': 'Disaininipid', 'Minimal short with 4 design tips for beginners': 'Minimalistlik lühivideo: 4 disaininippi algajale', 'Four *design* tips': 'Neli *disaininippi*',
   '90s game facts': 'Faktid 90ndate mängudest', 'Retro short about retro game facts from the 90s': 'Retrostiilis lühivideo faktidest 90ndate mängude kohta', 'Games of the *90s*': '*90ndate* mängud',
   'How to sleep better': 'Kuidas paremini magada', 'How to *sleep better*': 'Kuidas *paremini magada*',
-  'Explainer about black holes': 'Selgitav video mustadest aukudest', 'Launch teaser for my app': 'Tutvustav video minu rakendusest', 'Recap video from my clips': 'Kokkuvõttev video minu klippidest', 'Top 3 tips for public speaking': '3 parimat nippi avalikuks esinemiseks', 'Recipe short: 10-minute ramen': 'Retseptivideo: ramen 10 minutiga',
   'Describe the video': 'Kirjelda videot', 'Type what you want, paste a YouTube link, or attach your own clips, photos and audio.': 'Kirjuta, mida soovid, kleebi YouTube’i link või lisa oma klipid, fotod ja heli.', 'Get a finished cut': 'Saa valmis montaaž', 'Zhorts builds it with a hook, captions and graphics, in the aspect ratio you picked.': 'Zhorts paneb kokku haarava alguse, subtiitrid ja graafika just sinu valitud kuvasuhtes.',
   'Change anything by asking': 'Muuda kõike küsides', 'Post it, or finish in your editor': 'Postita või viimistle oma programmis', 'Download an MP4 for Shorts, TikTok and Reels, or send the timeline to DaVinci Resolve or Premiere Pro.': 'Laadi alla MP4 Shortsi, TikToki ja Reelsi jaoks või saada ajajoon DaVinci Resolve’i või Premiere Prosse.',
   'How Zhorts works': 'Kuidas Zhorts töötab', 'Which one are you?': 'Kumb oled sina?', 'Describe the cut and get a real timeline. Finish it in Studio, or send it to DaVinci Resolve or Premiere Pro.': 'Kirjelda montaaži ja saad päris ajajoone. Viimistle see Stuudios või saada DaVinci Resolve’i või Premiere Prosse.',
@@ -212,7 +211,7 @@ const site = {
   // the menu at the side and the start page
   'AI credits left': 'AI-krediiti alles', 'Free plan': 'Tasuta pakett', 'Creator plan': 'Creatori pakett',
   'Pro plan': 'Pro pakett', 'Refills {0}': 'Uuenevad {0:d}', 'Get more': 'Võta juurde',
-  'Keep going': 'Jätka tööd', 'Ideas to start from': 'Ideed alustuseks',
+  'Keep going': 'Jätka tööd',
 };
 
 // ---------------------------------------------------------------- the style library: what each is for, and the words drawn in its picture
