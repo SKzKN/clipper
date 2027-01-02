@@ -1,12 +1,12 @@
 // Shared UI bits: icons, settings modal, export menu, render dialog
 import { langHTML, translate } from './i18n.js';
-import { modal, toast, download, slug, esc, bus } from './util.js';
+import { modal, toast, download, slug, esc, bus, PHONE } from './util.js';
 import { aiSettings, zhortsModel, zhortsModels, setModel } from './ai.js';
 import { listTaste, forgetTaste } from './taste.js';
 import { EDITOR_MODELS, DEFAULT_EDITOR, PIPELINES, pipelineOf } from './config.js';
 import { LIBRARY } from './style-library.js';
 import { serverAIAvailable, creditsNow, fmtCredits } from './cloud.js';
-import { FORMATS, exportTimeline, exportMusic, exportProjectFile, renderVideo, pickMime } from './export.js';
+import { FORMATS, exportTimeline, exportMusic, exportProjectFile, renderVideo, makes } from './export.js';
 import { engine } from './engine.js';
 import { S, clipLoad, clipsComing, bringAgain } from './store.js';
 
@@ -153,7 +153,7 @@ export function modelMenu(anchor, done) {
 
 export function exportMenu(anchor, { onStudio } = {}) {
   const p = S.project;
-  const fmt = pickMime().includes('mp4') ? 'MP4' : 'WebM';
+  const fmt = makes();
   dropdown(anchor, `
     <div class="it" data-x="render">${I.film}<div>Render video<small>${fmt} · full resolution with music</small></div></div>
     <div class="sep"></div><div class="lbl">Send timeline to an editor</div>
@@ -207,6 +207,7 @@ export function notYet(p = S.project) {
   const s = clipsLoading(p); toast(s.failed ? 'Your clip hasn’t loaded. Check your internet connection and press “Try again”.' : `Your clip is still loading (${s.percent}%).`, s.failed ? 'error' : undefined); return true;
 }
 
+export const SLOW = 'This computer was too slow to record the whole video: in some places the picture stands still. Close other programs and export again.';
 const AGAIN = { sound: 'The sound was cut off for a moment, so the export started again.', sleep: 'The screen went dark, so the export started again.', stopped: 'The browser stopped the export, so it started again.' };
 export function renderDialog({ scale = 1, bitrate = 12e6, name } = {}) {
   const p = S.project;
@@ -215,19 +216,19 @@ export function renderDialog({ scale = 1, bitrate = 12e6, name } = {}) {
   let job;
   const close = modal(`
     <h3>Rendering “${esc(p.name)}”</h3>
-    <p>Rendering in real time (${Math.ceil(engine.duration())}s). Keep this tab visible until it finishes.</p>
+    <p id="how"></p>
     <div class="progress"><div id="bar"></div></div>
     <div class="row" style="margin-top:14px"><span id="pct" class="tiny">0%</span><div class="spacer"></div><button class="btn" id="cancel">Cancel</button></div>
   `, {
     width: 420,
     onMount(m) {
-      job = renderVideo(engine, { scale, bitrate, onProgress: f => { m.querySelector('#bar').style.width = (f * 100).toFixed(1) + '%'; m.querySelector('#pct').textContent = Math.round(f * 100) + '%'; }, onAgain: why => toast(AGAIN[why], 'info', 6000) });
+      job = renderVideo(engine, { scale, bitrate, onProgress: f => { m.querySelector('#bar').style.width = (f * 100).toFixed(1) + '%'; m.querySelector('#pct').textContent = Math.round(f * 100) + '%'; }, onAgain: why => toast(AGAIN[why], 'info', 6000), onWay: way => { m.querySelector('#how').textContent = way === 'film' ? (PHONE ? 'Your video is being made. Keep this page open until it’s done.' : 'Your video is being made. You can use other tabs meanwhile, but don’t close this one.') : `Rendering in real time (${Math.ceil(engine.duration())}s). Keep this tab visible until it finishes.`; } });
       m.querySelector('#cancel').onclick = () => { job.cancel(); close(); };
       // a click beside the dialog closes it: stop the render too, or it keeps playing and downloads out of sight
       m.parentNode.addEventListener('mousedown', e => { if (e.target === m.parentNode) job.cancel(); });
-      job.done.then(({ blob, ext }) => { download(`${name || slug(p.name)}.${ext}`, blob); toast('Render complete — downloaded'); close(); }).catch(e => {
+      job.done.then(({ blob, ext, late }) => { download(`${name || slug(p.name)}.${ext}`, blob); toast('Render complete — downloaded'); close(); if (late > 1) toast(SLOW, 'error', 12000); }).catch(e => {
         if (e.message === 'cancelled') return;
-        m.querySelector('p').textContent = e.message; m.querySelector('.progress').remove(); m.querySelector('#pct').remove(); m.querySelector('#cancel').textContent = 'Close'; // it stays until it is read
+        m.querySelector('#how').textContent = e.message; m.querySelector('.progress').remove(); m.querySelector('#pct').remove(); m.querySelector('#cancel').textContent = 'Close'; // it stays until it is read
       });
     },
   });

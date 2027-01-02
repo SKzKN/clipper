@@ -47,13 +47,15 @@ No build step and no dependencies. Projects and media are saved in IndexedDB.
 
 ## Export
 
-- Render: real-time MP4 (H.264/AAC) or WebM via MediaRecorder.
+- Render: MP4 (H.264/AAC), made picture by picture with WebCodecs (`js/frames.js`): every clip is decoded up to exactly the moment that is drawn, and the sound is put together by itself (`Mixed` in `js/sound.js`). So the file is the same on a slow computer as on a fast one; only the time it takes differs. It goes on in a tab nobody looks at.
+- Each encoder is tried out on eight pictures first: some say they can and give nothing back (Safari's, unless it is told `realtime`).
+- Where that can't be done (an iPhone or iPad, where every drawn picture stays in memory for seconds; no WebCodecs or no AAC encoder; a clip that is not an MP4 or MOV the browser can decode; two failures in a row; on an Android phone a page that crashed over the last one), the video is recorded while it plays, as MP4 or WebM via MediaRecorder. On a slow computer such a file can have pictures that stand still: their length is in the log (`late`), and the person is told. The log says `way` (`film` or `live`) and, for a recording, `not` (why it was not made picture by picture).
 - When the browser stops the recorder before the end (its graphics process restarts, the encoder fails), the export starts again, twice at most, and then ends with an error: a cut-off file is never handed over. Its line in the log says `stops` (the seconds it got to) and `why`.
 - Timelines: DaVinci Resolve (FCPXML 1.10), Premiere Pro (FCP7 XML), CMX3600 EDL, OpenTimelineIO, plus a WAV music stem. Media is referenced by file name, so relink after import. AI scenes and captions come across as text titles.
 
 ## Code map
 
-`js/store.js` model + persistence + undo · `js/engine.js` canvas compositor/playback/grading · `js/music.js` procedural music · `js/ai.js` prompt → operations · `js/small-edits.js` what plain requests say · `js/export.js` interchange + render · `js/home.js`, `js/marketing.js` pages for visitors + shared header/footer · `js/site.js`, `js/take.js` their shared pieces and sample video · `js/landing.js` prompt box, signed-in home, templates · `js/dashboard.js` side menu + projects · `js/vibe.js`, `js/studio.js`, `js/timeline.js` UI
+`js/store.js` model + persistence + undo · `js/engine.js` canvas compositor/playback/grading · `js/music.js` procedural music · `js/ai.js` prompt → operations · `js/small-edits.js` what plain requests say · `js/export.js` interchange + render · `js/frames.js` the video picture by picture, and the MP4 file · `js/home.js`, `js/marketing.js` pages for visitors + shared header/footer · `js/site.js`, `js/take.js` their shared pieces and sample video · `js/landing.js` prompt box, signed-in home, templates · `js/dashboard.js` side menu + projects · `js/vibe.js`, `js/studio.js`, `js/timeline.js` UI
 
 ## Accounts (Supabase)
 

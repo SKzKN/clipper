@@ -5,13 +5,13 @@ import { engine, transformAt } from './engine.js';
 import { isDrawn, drawnWords, reword } from './drawn.js';
 import { openCaptionGallery } from './caption-ui.js';
 import { createTimeline, TL, dropItem } from './timeline.js';
-import { I, openSettings, exportMenu, dropdown, clipLoadCard, notYet } from './ui.js';
+import { I, openSettings, exportMenu, dropdown, clipLoadCard, notYet, SLOW } from './ui.js';
 import { finalize, syncCaptions, syncMusic, plan, applyOps, notFound, stepIn, takeStep, plainEdit } from './ai.js';
 import { saysYes } from './small-edits.js';
 import { ensureTranscripts } from './transcribe.js';
 import { stepLabel } from './progress.js';
 import { tr } from './i18n.js';
-import { FORMATS, exportTimeline, exportMusic, exportProjectFile, renderVideo, pickMime } from './export.js';
+import { FORMATS, exportTimeline, exportMusic, exportProjectFile, renderVideo, makes, canFilm } from './export.js';
 
 const PAGES = [['media', 'Media', I.media], ['edit', 'Edit', I.edit], ['fusion', 'Fusion', I.fusion], ['fairlight', 'Fairlight', I.fairlight], ['deliver', 'Deliver', I.deliver]];
 // Pages kept in code but not shown in the page bar (still reachable via #/studio/:id/<page>).
@@ -456,13 +456,13 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
         <div class="presets">${PRESETS.map(([k, n, r]) => `<div class="preset" data-pre="${k}"><b>${n}</b>${r}</div>`).join('')}</div>
         <div class="insp"><div class="sec-b">
           ${field('Filename', `<input type="text" id="d-name" value="${esc(slug(p.name))}">`)}
-          ${field('Format', `<input type="text" disabled value="${pickMime().includes('mp4') ? 'MP4 (H.264 / AAC)' : 'WebM (VP9 / Opus)'}">`)}
+          ${field('Format', `<input type="text" disabled value="${makes() === 'MP4' ? 'MP4 (H.264 / AAC)' : 'WebM (VP9 / Opus)'}">`)}
           ${field('Resolution', `<select id="d-res"><option value="1">Full (${canvasSize(p).w}×${canvasSize(p).h})</option><option value="0.5">Half</option></select>`)}
           ${field('Quality', `<select id="d-q"><option value="16000000">High (16 Mb/s)</option><option value="8000000" selected>Medium (8 Mb/s)</option><option value="4000000">Low (4 Mb/s)</option></select>`)}
           ${field('Frame rate', `<input type="text" disabled value="${p.settings.fps} fps">`)}
           <button class="sbtn acc" data-d="add" style="margin-top:8px;justify-content:center;padding:7px">Add to Render Queue</button>
         </div></div>
-        <div class="note">Rendering happens in real time inside the browser (canvas + WebAudio), so keep this tab visible while it runs.</div></div></div>
+        <div class="note">${canFilm() ? 'Videos are made in your browser. You can use other tabs meanwhile, but don’t close this one until they’re done.' : 'Rendering happens in real time inside the browser (canvas + WebAudio), so keep this tab visible while it runs.'}</div></div></div>
       ${viewerHTML('Timeline')}
       <div class="pnl"><div class="pnl-h">Render Queue<div class="spacer"></div><button class="sbtn acc" data-d="renderall">Render All</button></div>
         <div class="pnl-b"><div id="d-queue"></div>
@@ -491,7 +491,7 @@ export function mountStudio(root, { home, vibe, page: startPage }) {
         for (const j of jobs) {
           j.status = 'Rendering';
           const r = renderVideo(engine, { scale: j.scale, bitrate: j.bitrate, onProgress: f => { j.progress = f; drawQueue(); } });
-          try { const { blob, ext } = await r.done; download(`${j.name}.${ext}`, blob); j.status = 'Complete'; j.progress = 1; } catch (err) { j.status = err.message === 'cancelled' ? 'Cancelled' : 'Failed'; if (j.status === 'Failed') toast(err.message, 'error', 8000); }
+          try { const { blob, ext, late } = await r.done; download(`${j.name}.${ext}`, blob); if (late > 1) toast(SLOW, 'error', 12000); j.status = 'Complete'; j.progress = 1; } catch (err) { j.status = err.message === 'cancelled' ? 'Cancelled' : 'Failed'; if (j.status === 'Failed') toast(err.message, 'error', 8000); }
           drawQueue();
         }
       }
